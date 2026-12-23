@@ -3,11 +3,12 @@
 #![targets("x86_64-linux")]
 #![total]
 
+mod fold;
 mod product;
 
+pub use fold::{Fold, fold, line};
 pub use product::matmul;
 use std::num::MaybeNan;
-use std::simd::f64x8;
 
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
 ghost { from native.List use length };
@@ -188,41 +189,4 @@ fn map_loop(op: Unary, a: &[f64]) -> Vec<f64>
         i += 1;
     }
     out
-}
-
-/// Eight cells from `at` on.
-#[inline(always)]
-fn eight(list: &[f64], at: usize) -> f64x8
-    requires { at + 8 ≤ length list.now }
-    ensures { (c : ℕ) → c < 8 → specs.item result c ≡ specs.item list.now (at + c) }
-{
-    f64x8::from_slice(list.split_at(at).1)
-}
-
-/// The sum of all cells. Eight sums each take every eighth cell. Then they are
-/// added in order, and then the cells that are left. An empty list has sum zero.
-pub fn sum(values: &[f64]) -> f64
-    ensures { specs.number result ≡ specs.total values.now }
-{
-    let mut lanes = f64x8::splat(0.0);
-    let mut i = 0usize;
-    while values.len() - i >= 8 {
-        lanes = lanes + eight(values, i);
-        i += 8;
-    }
-    let first = in_order(0.0, &lanes.to_array());
-    in_order(first, values.split_at(i).1)
-}
-
-/// Add each cell to a number, from the first to the last.
-fn in_order(start: f64, values: &[f64]) -> f64
-    ensures { specs.number result ≡ specs.summed (specs.number start) values.now }
-{
-    let mut total = MaybeNan::new(start);
-    let mut i = 0usize;
-    while i < values.len() {
-        total = total + MaybeNan::new(values[i]);
-        i += 1;
-    }
-    plain(total)
 }

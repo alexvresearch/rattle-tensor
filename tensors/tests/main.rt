@@ -1,4 +1,4 @@
-use tensors::{Binary, Error, Tensor};
+use tensors::{Binary, Error, Fold, Tensor};
 
 fn main() {
     let table = |n: usize| Tensor::new(vec![n, n], (0..n * n).map(|i| i as f64 / 7.0).collect()).unwrap();
@@ -25,6 +25,7 @@ fn main() {
     let zero = none.matmul(&Tensor::new(vec![0, 2], vec![]).unwrap()).unwrap();
     assert_eq!(zero.data(), &[0.0, 0.0, 0.0, 0.0]);
     broadcasts();
+    folds();
     println!("tensors ok");
 }
 
@@ -67,4 +68,56 @@ fn broadcasts() {
     assert!(fitted > 60);
     assert_eq!(make(&[3], 1.0).broadcast_to(vec![4]), Err(Error::Mismatch));
     assert_eq!(make(&[2, 3], 1.0).broadcast_to(vec![3]), Err(Error::Mismatch));
+}
+
+/// Compare folds with a slow version that looks up each cell.
+fn folds() {
+    let shapes: [&[usize]; 12] = [
+        &[1], &[9], &[0], &[30], &[4, 3], &[3, 40], &[5, 0], &[0, 5], &[2, 3, 4], &[2, 1, 17], &[3, 2, 1], &[2, 3, 2, 9],
+    ];
+    for shape in shapes {
+        let count = shape.iter().product::<usize>();
+        let values: Vec<f64> = (0..count).map(|i| ((i * 37 + 11) % 101) as f64 - 50.0).collect();
+        let a = Tensor::new(shape.to_vec(), values).unwrap();
+        for axis in 0..shape.len() {
+            let mut to = shape.to_vec();
+            to[axis] = 1;
+            let made = |op: Fold| {
+                let out = a.fold(op, axis).unwrap();
+                assert_eq!(out.shape(), &to[..]);
+                out
+            };
+            let (sums, most, least, mean) = (made(Fold::Sum), made(Fold::Largest), made(Fold::Smallest), a.mean(axis).unwrap());
+            for cell in 0..to.iter().product::<usize>() {
+                let mut index = vec![0usize; to.len()];
+                let mut rest = cell;
+                for k in (0..to.len()).rev() { index[k] = rest % to[k]; rest /= to[k]; }
+                let (mut sum, mut high, mut low) = (0.0, f64::NEG_INFINITY, f64::INFINITY);
+                for k in 0..shape[axis] {
+                    let mut at = index.clone();
+                    at[axis] = k;
+                    let x = a.get(&at).unwrap();
+                    sum += x;
+                    high = high.max(x);
+                    low = low.min(x);
+                }
+                // These are whole numbers, so every order gives the same sum.
+                assert_eq!((sums.data()[cell], most.data()[cell], least.data()[cell]), (sum, high, low));
+                let average = sum / shape[axis] as f64;
+                assert!(mean.data()[cell] == average || average.is_nan());
+            }
+            assert_eq!(a.combine(Binary::Sub, &sums).unwrap().shape(), shape);
+        }
+        assert_eq!(a.fold(Fold::Sum, shape.len()), Err(Error::Mismatch));
+        assert_eq!(a.mean(shape.len()), Err(Error::Mismatch));
+        assert_eq!(a.fold_all(Fold::Largest), a.data().iter().fold(f64::NEG_INFINITY, |x, y| x.max(*y)));
+        assert_eq!(a.fold_all(Fold::Smallest), a.data().iter().fold(f64::INFINITY, |x, y| x.min(*y)));
+    }
+    let nan = f64::NAN;
+    let b = Tensor::new(vec![2, 2], vec![nan, 1.0, nan, nan]).unwrap();
+    assert_eq!(b.fold(Fold::Largest, 1).unwrap().data(), &[1.0, f64::NEG_INFINITY]);
+    assert_eq!(b.fold(Fold::Smallest, 0).unwrap().data(), &[f64::INFINITY, 1.0]);
+    assert!(b.fold(Fold::Sum, 0).unwrap().data()[0].is_nan());
+    let huge = Tensor::new(vec![1 << 40, 1 << 40, 0], vec![]);
+    assert!(huge == Err(Error::Shape) || huge.unwrap().fold(Fold::Sum, 2) == Err(Error::Shape));
 }

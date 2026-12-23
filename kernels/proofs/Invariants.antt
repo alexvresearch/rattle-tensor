@@ -132,23 +132,6 @@ scale_loop = record {
   loop-i-measure = λ now. length now.a - now.i;
 }
 
-abbrev pub sum : goal.sum-given {0}
-sum = record {
-  loop-values = λ now. record {
-    inside : now.i ≤ length now.values.now;
-    whole : now.i / 8 * 8 ≡ now.i;
-    eight : length now.lanes ≡ 8;
-    lanes : (c : ℕ) → c < 8 → specs.number (specs.item now.lanes c) ≡ specs.lane now.values.now c (now.i / 8);
-  };
-  loop-values-measure = λ now. length now.values - now.i;
-}
-
-abbrev pub in_order : goal.in_order-given {0}
-in_order = record {
-  loop-i = λ now. specs.summed now.total (drop now.i now.values.now) ≡ specs.summed (specs.number now.start) now.values.now;
-  loop-i-measure = λ now. length now.values - now.i;
-}
-
 abbrev pub map_loop : goal.map_loop-given {0}
 map_loop = record {
   loop-i = λ now. record {
@@ -157,4 +140,54 @@ map_loop = record {
     each : (k : ℕ) → k < now.i → specs.One now.op (specs.item now.a.now k) (specs.item now.out k);
   };
   loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub fold-line_loop : goal.fold-line_loop-given {0}
+fold-line_loop = record {
+  loop-values = λ now. record {
+    inside : now.i ≤ length now.values.now;
+    whole : now.i / 8 * 8 ≡ now.i;
+    eight : length now.lanes ≡ 8;
+    lanes : (c : ℕ) → c < 8 → specs.number (specs.item now.lanes c) ≡ specs.lane now.op now.values.now c (now.i / 8);
+  };
+  loop-values-measure = λ now. length now.values - now.i;
+}
+
+abbrev pub fold-in_order : goal.fold-in_order-given {0}
+fold-in_order = record {
+  loop-i = λ now.
+    specs.in_order now.op (specs.number now.so_far) (drop now.i now.values.now)
+      ≡ specs.in_order now.op (specs.number now.start) now.values.now;
+  loop-i-measure = λ now. length now.values - now.i;
+}
+
+abbrev pub fold-add_row : goal.fold-add_row-given {0}
+fold-add_row = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.sums.old;
+    long : length now.sums.old ≡ length now.args.sums.old;
+    done : (k : ℕ) → k < now.i
+      → specs.number (specs.item now.sums.old k)
+        ≡ specs.next now.op (specs.number (specs.item now.args.sums.old k)) (specs.item now.row.now k);
+    left : (k : ℕ) → now.i ≤ k → specs.item now.sums.old k ≡ specs.item now.args.sums.old k;
+  };
+  loop-i-measure = λ now. length now.args.sums - now.i;
+}
+
+abbrev pub fold-fold_loop : goal.fold-fold_loop-given {0}
+fold-fold_loop = record {
+  loop-o = λ now. record {
+    inside : now.o ≤ now.outer;
+    folded : specs.Folded now.op now.values.now now.o now.count now.inner now.out;
+  };
+  loop-o-measure = λ now. now.outer - now.o;
+  loop-k = λ now. record {
+    inside : now.k ≤ now.count;
+    long : length now.sums ≡ now.inner;
+    sums : (i : ℕ) → i < now.inner
+      → specs.number (specs.item now.sums i)
+        ≡ specs.in_order now.op (specs.first now.op)
+            (specs.listed (λ k. specs.item now.values.now ((now.o * now.count + k) * now.inner + i)) now.k);
+  };
+  loop-k-measure = λ now. now.count - now.k;
 }

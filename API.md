@@ -19,6 +19,9 @@ A shape and its cells in row-major order. A shape without axes has one cell.
 | `map(op)` | A function of each cell |
 | `broadcast_to(shape)` | The array repeated to fill a larger shape, or `Error::Mismatch` if it doesn't fit |
 | `scale(op, number)` | `op` on each cell and the number to its right |
+| `fold(op, axis)` | The cells along an axis folded into one. The axis stays, with length one, so the result broadcasts against the array. `Error::Mismatch` if there is no such axis |
+| `mean(axis)` | The sum along an axis over its length. The axis stays, with length one |
+| `fold_all(op)` | All cells folded into one |
 | `sum()` | All cells added up. Eight running sums each take every eighth cell, and are then added in order with the cells that are left. An empty array gives zero |
 
 Dividing by zero gives an infinity or
@@ -29,7 +32,7 @@ a NaN, as for any 64-bit float.
 The shape that two shapes broadcast to, as in NumPy, or `None`. Axes are matched
 from the last one. An axis of length one stretches to the other length.
 
-## `Binary` and `Unary`
+## `Binary`, `Unary` and `Fold`
 
 `Binary` has `Add`, `Sub`, `Mul`, `Div`, `Max`, `Min`, `Less`, `AtMost` and
 `Equal`. A comparison gives one or zero, and zero next to a NaN. `Max` and `Min`
@@ -37,3 +40,8 @@ ignore a NaN next to a number, like NumPy's `fmax` and `fmin`.
 
 `Unary` has `Negate`, `Abs`, `Sqrt`, `Exp`, `Ln`, `Tanh`, `Sigmoid` and `Relu`.
 Each keeps a NaN.
+
+`Fold` has `Sum`, `Largest` and `Smallest`. The last two ignore NaNs, and give
+minus infinity and infinity if there is no number. Along the last axis, eight
+folds each take every eighth cell, as in `sum`. Along any other axis, the cells
+are folded in order.

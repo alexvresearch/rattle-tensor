@@ -4,4 +4,4 @@
 #![never_panics]
 
 pub use shapes::broadcast;
-pub use tensors::{Binary, Error, Tensor, Unary};
+pub use tensors::{Binary, Error, Fold, Tensor, Unary};

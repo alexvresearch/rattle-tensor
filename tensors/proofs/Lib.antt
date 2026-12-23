@@ -5,14 +5,22 @@ use Rattle.kernels.specs as kernel_specs
 use Rattle.shapes.specs as shape_specs
 use Rattle.stretching.specs as stretch_specs
 use Rattle.tensors.specs as specs
-from Rattle.kernels.types use Binary
-from Rattle.stretching.specs.Covering use covers-left, covers-right, place-inside, source-whole
-from RattleIeee.Float use Float
-from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.kernels.types use Binary, fold-Fold as Fold
+from Rattle.stretching.specs.Covering use covers-left, covers-right, source-whole
+from Rattle.shapes.specs.Places use
+    after-inside, before-inside, cells-split, drop-set-same, place-inside, place-split, take-set-same
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
+from RattleIeee.Arithmetic use div
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from RattleGenerated.Prelude use Some
-from native.List use get_elem?, length
-from std.List use List, [], ◌∷◌
+from native.List use
+    drop, drop-drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-drop, get_or-set_same, length, length-set, set, take
+from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
 
 pub ruleset default_tactic = (auto)
@@ -139,3 +147,166 @@ zip_wide-returns-clause-combined known =
         (known.widen-2.ensures.full, λ index inside. known.widen-2.ensures.cells index inside.0 inside.1))
       (each-of known.args.op known.deref-5.result.now known.deref-8.result.now known.widen-left.result known.widen-2.result known.zip-2.result
         known.deref-5.ensures.value known.deref-8.ensures.value known.zip-2.ensures.value)
+
+-- ---- Folding an axis
+
+nat-read : (list : List ℕ) (i x : ℕ) → get_elem? list i ≡ Some x → get_or list i 0 ≡ x
+nat-read list i x at =
+    let same = get_elem?-eq-get_or list 0 (at_bound list i at) in grind only (same, at)
+
+listed-same : (f g : ℕ → Float) (n : ℕ) → ((k : ℕ) → k < n → f k ≡ g k) → kernel_specs.listed f n ≡ kernel_specs.listed g n
+listed-same f g zero each = refl
+listed-same f g (suc n) each =
+    ap₂ (λ a b. a ++ b ∷ []) (listed-same f g n (λ k less. each k (omega only less))) (each n omega)
+
+-- What the kernel folds, in terms of an index.
+folded-at : (op : Fold) (axis : ℕ) (shape : List ℕ) (values out : List Float) → axis < length shape
+    → kernel_specs.Folded op values (shape_specs.cells (take axis shape)) (get_or shape axis 0) (shape_specs.cells (drop (suc axis) shape)) out
+    → specs.Folded op axis shape values (set shape axis 1) out
+folded-at op axis shape values out less folds =
+    let to = set shape axis 1 in
+    let block = shape_specs.cells (drop (suc axis) shape) in
+    let count = get_or shape axis 0 in
+    let long-to : length to ≡ length shape = length-set shape axis 1 in
+    let one : get_or to axis 0 ≡ 1 = get_or-set_same shape axis 1 0 less in
+    (less, refl, λ index inside.
+      let long : length index ≡ length shape = inside.0 ∙ long-to in
+      let less-to : axis < length to = omega only (less, long-to) in
+      let o = shape_specs.place (take axis shape) (take axis index) in
+      let i = shape_specs.place (drop (suc axis) shape) (drop (suc axis) index) in
+      let o-less : o < shape_specs.cells (take axis shape) =
+        subst (λ it. shape_specs.place it (take axis index) < shape_specs.cells it) (take-set-same shape axis 1)
+          (before-inside to index axis less-to inside.0 inside.1) in
+      let i-less : i < block =
+        subst (λ it. shape_specs.place it (drop (suc axis) index) < shape_specs.cells it) (drop-set-same shape axis 1)
+          (after-inside to index (suc axis) inside.0 inside.1) in
+      let still : get_or index axis 0 ≡ 0 = let there = inside.1 axis less-to in omega only (there, one) in
+      let head : shape_specs.place (take axis to) (take axis index) * get_or to axis 0 + get_or index axis 0 ≡ o =
+        let a = ap₂ (λ x y. shape_specs.place x (take axis index) * y) (take-set-same shape axis 1) one in
+        omega only (a, still) in
+      let place : shape_specs.place to index ≡ o * block + i =
+        place-split to index axis less-to inside.0
+          ∙ ap₂ (λ x y. x * shape_specs.cells y + shape_specs.place y (drop (suc axis) index)) head (drop-set-same shape axis 1) in
+      let each : (k : ℕ) → k < count
+          → kernel_specs.item values ((o * count + k) * block + i) ≡ kernel_specs.item values (shape_specs.place shape (set index axis k)) =
+        λ k small.
+          let long-set : length (set index axis k) ≡ length shape = length-set index axis k ∙ long in
+          let here : get_or (set index axis k) axis 0 ≡ k = get_or-set_same index axis k 0 (omega only (less, long)) in
+          ap (kernel_specs.item values) (sym (place-split shape (set index axis k) axis less long-set
+            ∙ ap₂ (λ x y. (shape_specs.place (take axis shape) x * count + y) * block
+                + shape_specs.place (drop (suc axis) shape) (drop (suc axis) (set index axis k))) (take-set-same index axis k) here
+            ∙ ap (λ x. (o * count + k) * block + shape_specs.place (drop (suc axis) shape) x) (drop-set-same index axis k))) in
+      ap (λ it. kernel_specs.number (kernel_specs.item out it)) place ∙ folds.1 o i o-less i-less
+        ∙ ap (kernel_specs.along op block)
+            (listed-same (λ k. kernel_specs.item values ((o * count + k) * block + i))
+              (λ k. kernel_specs.item values (shape_specs.place shape (set index axis k))) count each))
+
+-- What the code reads off the shape.
+outer-is : (shape slice front : List ℕ) (axis outer : ℕ) → slice ≡ shape → front ≡ take axis slice → outer ≡ shape_specs.cells front
+    → outer ≡ shape_specs.cells (take axis shape)
+outer-is shape slice front axis outer a b is = is ∙ ap shape_specs.cells (b ∙ ap (take axis) a)
+
+inner-is : (shape slice rest more : List ℕ) (axis inner : ℕ) → slice ≡ shape → rest ≡ drop axis slice → more ≡ drop 1 rest
+    → inner ≡ shape_specs.cells more → inner ≡ shape_specs.cells (drop (suc axis) shape)
+inner-is shape slice rest more axis inner a b c is =
+    is ∙ ap shape_specs.cells (c ∙ ap (drop 1) (b ∙ ap (drop axis) a) ∙ drop-drop 1 axis shape
+      ∙ ap (λ it. drop it shape) (let it : axis + 1 ≡ suc axis = omega in it))
+
+count-is : (shape slice rest : List ℕ) (axis count : ℕ) → slice ≡ shape → rest ≡ drop axis slice → get_elem? rest 0 ≡ Some count
+    → count ≡ get_or shape axis 0
+count-is shape slice rest axis count a b at =
+    sym (nat-read rest 0 count at) ∙ ap (λ it. get_or it 0 0) (b ∙ ap (drop axis) a) ∙ get_or-drop axis shape 0 0
+      ∙ ap (λ it. get_or shape it 0) (let it : axis + 0 ≡ axis = omega in it)
+
+pub impl-Tensor-fold-fold-requires-clause-full : goal.impl-Tensor-fold-fold-requires-clause-full-goal
+impl-Tensor-fold-fold-requires-clause-full known =
+    let shape = known.args.self.now.shape in
+    let axis = known.args.axis in
+    let slice = known.deref.result.now in
+    let same = known.deref.ensures.value in
+    let front = known.split_at-front in
+    let less : axis < length shape = let a = known.if-axis-len.is in let b = known.len.ensures.value in omega only (a, b) in
+    let outer = outer-is shape slice front.result.0.now axis known.in-Some.field-0 same front.ensures.front
+      (known.count-outer.ensures.value known.in-Some.field-0 known.in-Some.is) in
+    let inner = inner-is shape slice front.result.1.now known.split_at.result.1.now axis known.in-Some-count.field-0 same front.ensures.rest
+      known.split_at.ensures.rest (known.count-inner.ensures.value known.in-Some-count.field-0 known.in-Some-count.is) in
+    let count = count-is shape slice front.result.1.now axis known.element-rest.value same front.ensures.rest known.element-rest.is in
+    ap length known.deref-2.ensures.value ∙ sym known.ranges.self-invariant.full ∙ cells-split shape axis 1 less
+      ∙ sym (ap₂ (λ a b. a * b) (ap₂ (λ a b. a * b) outer count) inner)
+
+pub impl-Tensor-fold-returns-clause-folded : goal.impl-Tensor-fold-returns-clause-folded-goal
+impl-Tensor-fold-returns-clause-folded known it is =
+    let shape = known.args.self.now.shape in
+    let values = known.args.self.now.values in
+    let axis = known.args.axis in
+    let op = known.args.op in
+    let slice = known.deref.result.now in
+    let same = known.deref.ensures.value in
+    let front = known.split_at-front in
+    let out = known.fold.result in
+    let less : axis < length shape = let a = known.if-axis-len.is in let b = known.len.ensures.value in omega only (a, b) in
+    let outer = outer-is shape slice front.result.0.now axis known.in-Some.field-0 same front.ensures.front
+      (known.count-outer.ensures.value known.in-Some.field-0 known.in-Some.is) in
+    let inner = inner-is shape slice front.result.1.now known.split_at.result.1.now axis known.in-Some-count.field-0 same front.ensures.rest
+      known.split_at.ensures.rest (known.count-inner.ensures.value known.in-Some-count.field-0 known.in-Some-count.is) in
+    let count = count-is shape slice front.result.1.now axis known.element-rest.value same front.ensures.rest known.element-rest.is in
+    let to : known.borrow-deref_mut.new ≡ set shape axis 1 =
+      sym known.deref_mut.ensures.after ∙ known.end-value
+        ∙ ap (λ it. set it axis 1) (known.deref_mut.ensures.before ∙ all_equal same-number _ _ known.clone-shape.ensures.value) in
+    let folds =
+      subst (λ x. kernel_specs.Folded op values x (get_or shape axis 0) (shape_specs.cells (drop (suc axis) shape)) out) outer
+        (subst (λ x. kernel_specs.Folded op values known.in-Some.field-0 x (shape_specs.cells (drop (suc axis) shape)) out) count
+          (subst (λ x. kernel_specs.Folded op values known.in-Some.field-0 known.element-rest.value x out) inner
+            (subst (λ x. kernel_specs.Folded op x known.in-Some.field-0 known.element-rest.value known.in-Some-count.field-0 out)
+              known.deref-2.ensures.value known.fold.ensures.value))) in
+    let made : specs.Folded op axis shape values known.borrow-deref_mut.new out =
+      subst (λ x. specs.Folded op axis shape values x out) (sym to) (folded-at op axis shape values out less folds) in
+    let same-it : it ≡ record { shape = known.borrow-deref_mut.new; values = out; } = grind only is in
+    subst (λ x. specs.Folded op axis shape values x.shape x.values) (sym same-it) made
+
+pub impl-Tensor-fold-invariant_of-result : goal.impl-Tensor-fold-invariant_of-result-goal
+impl-Tensor-fold-invariant_of-result known =
+    let shape = known.args.self.now.shape in
+    let axis = known.args.axis in
+    let slice = known.deref.result.now in
+    let same = known.deref.ensures.value in
+    let front = known.split_at-front in
+    let less : axis < length shape = let a = known.if-axis-len.is in let b = known.len.ensures.value in omega only (a, b) in
+    let outer = outer-is shape slice front.result.0.now axis known.in-Some.field-0 same front.ensures.front
+      (known.count-outer.ensures.value known.in-Some.field-0 known.in-Some.is) in
+    let inner = inner-is shape slice front.result.1.now known.split_at.result.1.now axis known.in-Some-count.field-0 same front.ensures.rest
+      known.split_at.ensures.rest (known.count-inner.ensures.value known.in-Some-count.field-0 known.in-Some-count.is) in
+    let to : known.borrow-deref_mut.new ≡ set shape axis 1 =
+      sym known.deref_mut.ensures.after ∙ known.end-value
+        ∙ ap (λ it. set it axis 1) (known.deref_mut.ensures.before ∙ all_equal same-number _ _ known.clone-shape.ensures.value) in
+    let less-to : axis < length (set shape axis 1) = let a = length-set shape axis 1 in omega only (a, less) in
+    let front-cells = shape_specs.cells (take axis shape) in
+    record {
+      full = ap shape_specs.cells to ∙ cells-split (set shape axis 1) axis 1 less-to
+        ∙ ap₂ (λ a b. a * b) (ap₂ (λ a b. a * b) (ap shape_specs.cells (take-set-same shape axis 1)) (get_or-set_same shape axis 1 0 less))
+            (ap shape_specs.cells (drop-set-same shape axis 1))
+        ∙ ap (λ it. it * shape_specs.cells (drop (suc axis) shape)) (let it : front-cells * 1 ≡ front-cells = omega in it)
+        ∙ sym (known.fold.ensures.value.0 ∙ ap₂ (λ a b. a * b) outer inner);
+    }
+
+pub impl-Tensor-mean-returns-clause-averaged : goal.impl-Tensor-mean-returns-clause-averaged-goal
+impl-Tensor-mean-returns-clause-averaged known it is =
+    let shape = known.args.self.now.shape in
+    let axis = known.args.axis in
+    let sums = known.in-Ok.field-0 in
+    let folded = known.fold.ensures.folded sums known.in-Ok.is in
+    let scaled = known.scale.ensures.cells in
+    let count : known.element-value.value ≡ get_or shape axis 0 =
+      sym (nat-read known.deref.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref.ensures.value in
+    let same-it : it ≡ known.scale.result = grind only is in
+    let made : specs.Averaged axis shape known.args.self.now.values sums.shape known.scale.result.values =
+      (folded.0, folded.1, λ index inside.
+        let place = shape_specs.place sums.shape index in
+        let small : place < length sums.values =
+          subst (λ it. place < it) known.ranges-sums.sums-invariant.full (place-inside sums.shape index inside.0 inside.1) in
+        scaled.1 place small
+          ∙ ap₂ (div binary64) (folded.2 index inside)
+              (known.count_of.ensures.value ∙ ap (λ it. kernel_specs.number (of_int binary64 (pos it))) count)) in
+    subst (λ x. specs.Averaged axis shape known.args.self.now.values x.shape x.values) (sym same-it)
+      (subst (λ x. specs.Averaged axis shape known.args.self.now.values x known.scale.result.values) (sym known.scale.ensures.shape) made)

@@ -1,0 +1,124 @@
+-- Facts about cells and places.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.shapes.specs use cells, place, scaled, walked
+from native.List use drop, get_or, get_or-drop, get_or-take, length, length-drop, length-take_of_le, set, take
+from native.Nat use add-mul, mul-le-mul_right
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, sym
+
+pub assoc : (a b c : ℕ) → a * b * c ≡ a * (b * c)
+assoc zero b c = omega
+assoc (suc a) b c =
+    let before = assoc a b c in
+    let one : suc a * b ≡ a * b + b = omega in
+    let both = ap (λ it. it * c) one ∙ add-mul (a * b) b c in
+    omega only (before, both)
+
+pub scaled-by : (total : ℕ) (sizes : List ℕ) → scaled total sizes ≡ total * cells sizes
+scaled-by total [] = omega
+scaled-by total (size ∷ sizes) =
+    scaled-by (total * size) sizes
+      ∙ assoc total size (cells sizes)
+      ∙ ap (λ it. total * it) (sym (scaled-by (1 * size) sizes ∙ ap (λ it. it * cells sizes) (let it : 1 * size ≡ size = omega in it)))
+
+pub cells-next : (size : ℕ) (sizes : List ℕ) → cells (size ∷ sizes) ≡ size * cells sizes
+cells-next size sizes =
+    scaled-by (1 * size) sizes ∙ ap (λ it. it * cells sizes) (let it : 1 * size ≡ size = omega in it)
+
+pub walked-by : (sizes index : List ℕ) (at : ℕ) → length index ≡ length sizes
+    → walked at sizes index ≡ at * cells sizes + place sizes index
+walked-by [] index at long = omega
+walked-by (size ∷ sizes) [] at long = absurd (let no : ⊥ = omega only long in no)
+walked-by (size ∷ sizes) (i ∷ index) at long =
+    let block = cells sizes in
+    let rest : length index ≡ length sizes = omega only long in
+    let one : walked (at * size + i) sizes index ≡ (at * size + i) * block + place sizes index =
+      walked-by sizes index (at * size + i) rest in
+    let two : walked (0 * size + i) sizes index ≡ (0 * size + i) * block + place sizes index =
+      walked-by sizes index (0 * size + i) rest in
+    let three : (0 * size + i) * block ≡ i * block = ap (λ it. it * block) (let it : 0 * size + i ≡ i = omega in it) in
+    let four = add-mul (at * size) i block in
+    let five = assoc at size block in
+    let six : at * cells (size ∷ sizes) ≡ at * (size * block) = ap (λ it. at * it) (cells-next size sizes) in
+    omega only (one, two, three, four, five, six)
+
+pub place-next : (size i : ℕ) (sizes index : List ℕ) → length index ≡ length sizes
+    → place (size ∷ sizes) (i ∷ index) ≡ i * cells sizes + place sizes index
+place-next size i sizes index long =
+    walked-by sizes index (0 * size + i) long
+      ∙ ap (λ it. it * cells sizes + place sizes index) (let it : 0 * size + i ≡ i = omega in it)
+
+pub place-inside : (sizes index : List ℕ) → length index ≡ length sizes
+    → ((k : ℕ) → k < length sizes → get_or index k 0 < get_or sizes k 0)
+    → place sizes index < cells sizes
+place-inside [] index long each = omega
+place-inside (size ∷ sizes) [] long each = absurd (let no : ⊥ = omega only long in no)
+place-inside (size ∷ sizes) (i ∷ index) long each =
+    let block = cells sizes in
+    let here : i < size = each 0 omega in
+    let far : (i + 1) * block ≤ size * block = mul-le-mul_right block (let it : i + 1 ≤ size = omega only here in it) in
+    let rest = place-inside sizes index (omega only long) (λ k less. each (suc k) (omega only less)) in
+    let one = place-next size i sizes index (omega only long) in
+    let two = cells-next size sizes in
+    omega only (far, rest, one, two)
+
+-- ---- Around one axis
+
+pub cells-split : (shape : List ℕ) (axis total : ℕ) → axis < length shape
+    → scaled total shape ≡ scaled total (take axis shape) * get_or shape axis 0 * cells (drop (suc axis) shape)
+cells-split [] axis total less = absurd (let no : ⊥ = omega only less in no)
+cells-split (size ∷ sizes) zero total less = scaled-by (total * size) sizes
+cells-split (size ∷ sizes) (suc axis) total less = cells-split sizes axis (total * size) (omega only less)
+
+walked-split : (shape index : List ℕ) (axis at : ℕ) → axis < length shape → length index ≡ length shape
+    → walked at shape index
+        ≡ (walked at (take axis shape) (take axis index) * get_or shape axis 0 + get_or index axis 0) * cells (drop (suc axis) shape)
+          + place (drop (suc axis) shape) (drop (suc axis) index)
+walked-split [] index axis at less long = absurd (let no : ⊥ = omega only less in no)
+walked-split (_ ∷ _) [] axis at less long = absurd (let no : ⊥ = omega only long in no)
+walked-split (size ∷ sizes) (i ∷ index) zero at less long = walked-by sizes index (at * size + i) (omega only long)
+walked-split (size ∷ sizes) (i ∷ index) (suc axis) at less long =
+    walked-split sizes index axis (at * size + i) (omega only less) (omega only long)
+
+pub place-split : (shape index : List ℕ) (axis : ℕ) → axis < length shape → length index ≡ length shape
+    → place shape index
+        ≡ (place (take axis shape) (take axis index) * get_or shape axis 0 + get_or index axis 0) * cells (drop (suc axis) shape)
+          + place (drop (suc axis) shape) (drop (suc axis) index)
+place-split shape index axis less long = walked-split shape index axis 0 less long
+
+pub take-set-same : (list : List ℕ) (axis x : ℕ) → take axis (set list axis x) ≡ take axis list
+take-set-same [] axis x = refl
+take-set-same (y ∷ list) zero x = refl
+take-set-same (y ∷ list) (suc axis) x = ap (λ it. y ∷ it) (take-set-same list axis x)
+
+pub drop-set-same : (list : List ℕ) (axis x : ℕ) → drop (suc axis) (set list axis x) ≡ drop (suc axis) list
+drop-set-same [] axis x = refl
+drop-set-same (y ∷ list) zero x = refl
+drop-set-same (y ∷ list) (suc axis) x = drop-set-same list axis x
+
+-- The parts of an index lie inside the parts of its shape.
+pub before-inside : (shape index : List ℕ) (axis : ℕ) → axis < length shape → length index ≡ length shape
+    → ((k : ℕ) → k < length shape → get_or index k 0 < get_or shape k 0)
+    → place (take axis shape) (take axis index) < cells (take axis shape)
+before-inside shape index axis less long each =
+    let one : length (take axis shape) ≡ axis = length-take_of_le axis shape (omega only less) in
+    let two : length (take axis index) ≡ axis = length-take_of_le axis index (omega only (less, long)) in
+    place-inside (take axis shape) (take axis index) (two ∙ sym one) (λ k small.
+      let below : k < axis = omega only (small, one) in
+      let there = each k (omega only (below, less)) in
+      let a = get_or-take axis index k 0 below in
+      let b = get_or-take axis shape k 0 below in
+      omega only (there, a, b))
+
+pub after-inside : (shape index : List ℕ) (from : ℕ) → length index ≡ length shape
+    → ((k : ℕ) → k < length shape → get_or index k 0 < get_or shape k 0)
+    → place (drop from shape) (drop from index) < cells (drop from shape)
+after-inside shape index from long each =
+    let one = length-drop from shape in
+    let two = length-drop from index in
+    place-inside (drop from shape) (drop from index) (omega only (one, two, long)) (λ k small.
+      let there = each (from + k) (omega only (small, one)) in
+      let a = get_or-drop from index k 0 in
+      let b = get_or-drop from shape k 0 in
+      omega only (there, a, b))

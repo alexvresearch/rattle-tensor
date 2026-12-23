@@ -1,0 +1,164 @@
+//! Folding an axis of a table into one cell.
+
+use crate::plain;
+use std::num::MaybeNan;
+use std::simd::f64x8;
+use std::simd::num::SimdFloat;
+
+ghost { use Rattle.kernels.specs as specs };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from native.List use length };
+ghost { from std.Path use ◌≡◌ };
+
+/// How cells are folded into one.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub enum Fold {
+    /// The sum, from zero.
+    Sum,
+    /// The largest number, from minus infinity. It ignores NaNs.
+    Largest,
+    /// The smallest number, from infinity. It ignores NaNs.
+    Smallest,
+}
+
+#[inline(always)]
+fn start(op: Fold) -> f64
+    ensures { specs.number result ≡ specs.first op }
+{
+    match op {
+        Fold::Sum => 0.0,
+        Fold::Largest => f64::NEG_INFINITY,
+        Fold::Smallest => f64::INFINITY,
+    }
+}
+
+#[inline(always)]
+fn step(op: Fold, so_far: f64, cell: f64) -> f64
+    ensures { specs.number result ≡ specs.next op (specs.number so_far) cell }
+{
+    match op {
+        Fold::Sum => plain(MaybeNan::new(so_far) + MaybeNan::new(cell)),
+        Fold::Largest => cell.max(so_far),
+        Fold::Smallest => cell.min(so_far),
+    }
+}
+
+/// The same step in eight lanes.
+#[inline(always)]
+fn step_eight(op: Fold, so_far: f64x8, cells: f64x8) -> f64x8
+    ensures {
+        (c : ℕ) → c < 8
+          → specs.number (specs.item result c) ≡ specs.next op (specs.number (specs.item so_far c)) (specs.item cells c)
+    }
+{
+    match op {
+        Fold::Sum => so_far + cells,
+        Fold::Largest => cells.simd_max(so_far),
+        Fold::Smallest => cells.simd_min(so_far),
+    }
+}
+
+/// Fold the middle axis of a table with `outer * count * inner` cells.
+pub fn fold(op: Fold, values: &[f64], outer: usize, count: usize, inner: usize) -> Vec<f64>
+    requires full { length values.now ≡ outer * count * inner }
+    requires fits { outer * inner < 2 ^ 64 }
+    ensures { specs.Folded op values.now outer count inner result }
+{
+    match op {
+        Fold::Sum => fold_loop(Fold::Sum, values, outer, count, inner),
+        Fold::Largest => fold_loop(Fold::Largest, values, outer, count, inner),
+        Fold::Smallest => fold_loop(Fold::Smallest, values, outer, count, inner),
+    }
+}
+
+#[inline(always)]
+fn fold_loop(op: Fold, values: &[f64], outer: usize, count: usize, inner: usize) -> Vec<f64>
+    requires full { length values.now ≡ outer * count * inner }
+    requires fits { outer * inner < 2 ^ 64 }
+    ensures { specs.Folded op values.now outer count inner result }
+{
+    if inner == 0 { return Vec::new(); }
+    let mut out = Vec::with_capacity(outer * inner);
+    let mut o = 0usize;
+    while o < outer {
+        if inner == 1 {
+            out.push(line_loop(op, values.split_at(o * count).1.split_at(count).0));
+        } else {
+            let mut sums = vec![start(op); inner];
+            let mut k = 0usize;
+            while k < count {
+                add_row(op, &mut sums, values.split_at((o * count + k) * inner).1.split_at(inner).0);
+                k += 1;
+            }
+            out.extend_from_slice(&sums);
+        }
+        o += 1;
+    }
+    out
+}
+
+/// Fold a list into one cell. Eight folds each take every eighth cell. Then they
+/// are folded in order, and then the cells that are left.
+pub fn line(op: Fold, values: &[f64]) -> f64
+    ensures { specs.number result ≡ specs.total op values.now }
+{
+    match op {
+        Fold::Sum => line_loop(Fold::Sum, values),
+        Fold::Largest => line_loop(Fold::Largest, values),
+        Fold::Smallest => line_loop(Fold::Smallest, values),
+    }
+}
+
+#[inline(always)]
+fn line_loop(op: Fold, values: &[f64]) -> f64
+    ensures { specs.number result ≡ specs.total op values.now }
+{
+    let mut lanes = f64x8::splat(start(op));
+    let mut i = 0usize;
+    while values.len() - i >= 8 {
+        lanes = step_eight(op, lanes, eight(values, i));
+        i += 8;
+    }
+    let first = in_order(op, start(op), &lanes.to_array());
+    in_order(op, first, values.split_at(i).1)
+}
+
+/// Eight cells from `at` on.
+#[inline(always)]
+fn eight(list: &[f64], at: usize) -> f64x8
+    requires { at + 8 ≤ length list.now }
+    ensures { (c : ℕ) → c < 8 → specs.item result c ≡ specs.item list.now (at + c) }
+{
+    f64x8::from_slice(list.split_at(at).1)
+}
+
+/// Fold each cell into a number, from the first to the last.
+#[inline(always)]
+fn in_order(op: Fold, start: f64, values: &[f64]) -> f64
+    ensures { specs.number result ≡ specs.in_order op (specs.number start) values.now }
+{
+    let mut so_far = start;
+    let mut i = 0usize;
+    while i < values.len() {
+        so_far = step(op, so_far, values[i]);
+        i += 1;
+    }
+    so_far
+}
+
+/// Take one more row into the folds of each column.
+#[inline(always)]
+fn add_row(op: Fold, sums: &mut [f64], row: &[f64])
+    requires { length row.now ≡ length sums.old }
+    ensures long { length sums.new ≡ length sums.old }
+    ensures cells {
+        (i : ℕ) → i < length sums.old
+          → specs.number (specs.item sums.new i) ≡ specs.next op (specs.number (specs.item sums.old i)) (specs.item row.now i)
+    }
+{
+    let mut i = 0usize;
+    while i < sums.len() {
+        sums[i] = step(op, sums[i], row[i]);
+        i += 1;
+    }
+}

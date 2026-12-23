@@ -32,6 +32,8 @@ operation is proved as it is added.
 | Add, subtract, multiply or divide two arrays, with broadcasting | `combine` |
 | Take the larger or smaller cell, or compare two arrays | `combine` |
 | Apply `exp`, `ln`, `tanh`, `sqrt`, `sigmoid` or `relu` to each cell | `map` |
+| Take sums, extremes or means along an axis | `fold`, `mean` |
+| Fold all cells into one | `fold_all`, `sum` |
 | Repeat an array to fill a larger shape | `broadcast_to` |
 | Do the same with one number | `scale` |
 | Add up all cells | `sum` |
@@ -141,7 +143,16 @@ Functions of each cell, on one thread:
 | `Max` with a number | 0.7 µs | 1.3 µs | 60.5 µs | 53.1 µs | 0.66 ms | 0.84 ms |
 | `Less` than a number | 0.2 µs | 1.5 µs | 23.3 µs | 39.5 µs | 0.25 ms | 0.41 ms |
 
-Run `./run bench` with `matmul`, `elementwise` or `functions` for this library's
+Folds of a square matrix along one axis, on one thread:
+
+| `fold` | 32 x 32 | NumPy | 316 x 316 | NumPy | 1,000 x 1,000 | NumPy |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Sum` down each column | 0.2 µs | 2.5 µs | 15.7 µs | 21.9 µs | 0.16 ms | 0.18 ms |
+| `Sum` along each row | 0.2 µs | 2.5 µs | 10.7 µs | 22.4 µs | 0.11 ms | 0.18 ms |
+| `Largest` down each column | 0.3 µs | 2.0 µs | 28.9 µs | 33.0 µs | 0.29 ms | 0.30 ms |
+| `Largest` along each row | 0.6 µs | 2.5 µs | 31.4 µs | 36.7 µs | 0.32 ms | 0.24 ms |
+
+Run `./run bench` with `matmul`, `elementwise`, `functions` or `axes` for this library's
 times, and the Python files in [`benches`](benches) for NumPy's.
 
 ## Contributing

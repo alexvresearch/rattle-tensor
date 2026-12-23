@@ -3,12 +3,19 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
-pub use kernels::{Binary, Unary};
+use std::num::MaybeNan;
+use std::num::casts::FloatCast;
+
+pub use kernels::{Binary, Fold, Unary};
 
 ghost { use Rattle.shapes.specs as shape_specs };
 ghost { use Rattle.kernels.specs as kernel_specs };
+ghost { use Rattle.kernels.types as kernel_types };
 ghost { use Rattle.tensors.specs as specs };
 ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
+ghost { from RattleIeee.Convert use of_int };
+ghost { from RattleIeee.Float use binary64 };
+ghost { from RattleIntegers.Integer use pos };
 ghost { from RattleGenerated.Prelude use Ok, Some };
 ghost { from native.List use get_elem?, length };
 ghost { from std.Bool use true };
@@ -138,11 +145,55 @@ impl Tensor {
         Self { shape: self.shape.clone(), values: kernels::map(op, &self.values) }
     }
 
-    /// The sum of all cells. Eight sums each take every eighth cell, and then
-    /// they and the cells that are left are added in order.
+    /// Fold an axis into one cell each. The axis stays, with length one, so the
+    /// result broadcasts against the array.
+    pub fn fold(&self, op: Fold, axis: usize) -> Result<Self, Error>
+        ensures folded {
+            (it : _) → result ≡ Ok it → specs.Folded op axis self.now.shape self.now.values it.shape it.values
+        }
+    {
+        if axis >= self.shape.len() { return Err(Error::Mismatch); }
+        let (front, rest) = self.shape.split_at(axis);
+        let Some(outer) = shapes::count(front) else { return Err(Error::Shape); };
+        let Some(inner) = shapes::count(rest.split_at(1).1) else { return Err(Error::Shape); };
+        if outer.checked_mul(inner).is_none() { return Err(Error::Shape); }
+        let mut shape = self.shape.clone();
+        shape[axis] = 1;
+        Ok(Self { shape, values: kernels::fold(op, &self.values, outer, rest[0], inner) })
+    }
+
+    /// The mean along an axis: its sum over its length, rounded once more. The
+    /// axis stays, with length one.
+    pub fn mean(&self, axis: usize) -> Result<Self, Error>
+        ensures averaged {
+            (it : _) → result ≡ Ok it → specs.Averaged axis self.now.shape self.now.values it.shape it.values
+        }
+    {
+        let sums = match self.fold(Fold::Sum, axis) {
+            Ok(sums) => sums,
+            Err(error) => return Err(error),
+        };
+        Ok(sums.scale(Binary::Div, count_of(self.shape[axis])))
+    }
+
+    /// Fold all cells into one. Eight folds each take every eighth cell, and then
+    /// they and the cells that are left are folded in order.
+    pub fn fold_all(&self, op: Fold) -> f64
+        ensures { kernel_specs.number result ≡ kernel_specs.total op self.now.values }
+    { kernels::line(op, &self.values) }
+
+    /// The sum of all cells, as `fold_all` gives it.
     pub fn sum(&self) -> f64
-        ensures { kernel_specs.number result ≡ kernel_specs.total self.now.values }
-    { kernels::sum(&self.values) }
+        ensures { kernel_specs.number result ≡ kernel_specs.total kernel_types.Sum self.now.values }
+    { self.fold_all(Fold::Sum) }
+}
+
+/// The float nearest to a count.
+fn count_of(count: usize) -> f64
+    ensures { kernel_specs.number result ≡ kernel_specs.number (of_int binary64 (pos count)) }
+{
+    let near: MaybeNan<f64> = FloatCast::cast(count);
+    f64::from_bits(near.to_bits())
 }
 
 /// The cells of `combine`. An array that already has the shape isn't copied.

@@ -4,6 +4,7 @@ use Rattle.stretching.crate.needs {𝓁} as goal
 use Rattle.stretching.specs as specs
 use Rattle.kernels.specs as kernel_specs
 use Rattle.shapes.specs as shape_specs
+from Rattle.shapes.specs.Places use cells-next, place-inside, place-next
 from Rattle.stretching.specs.Covering use fits-each, padded-long
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
@@ -33,25 +34,6 @@ joined [] b c = refl
 joined (x ∷ xs) b c = ap (λ it. x ∷ it) (joined xs b c)
 
 -- ---- Counting cells
-
-assoc : (a b c : ℕ) → a * b * c ≡ a * (b * c)
-assoc zero b c = omega
-assoc (suc a) b c =
-    let before = assoc a b c in
-    let one : suc a * b ≡ a * b + b = omega in
-    let both = ap (λ it. it * c) one ∙ add-mul (a * b) b c in
-    omega only (before, both)
-
-scaled-by : (total : ℕ) (sizes : List ℕ) → shape_specs.scaled total sizes ≡ total * shape_specs.cells sizes
-scaled-by total [] = omega
-scaled-by total (size ∷ sizes) =
-    scaled-by (total * size) sizes
-      ∙ assoc total size (shape_specs.cells sizes)
-      ∙ ap (λ it. total * it) (sym (scaled-by (1 * size) sizes ∙ ap (λ it. it * shape_specs.cells sizes) (let it : 1 * size ≡ size = omega in it)))
-
-cells-next : (size : ℕ) (sizes : List ℕ) → shape_specs.cells (size ∷ sizes) ≡ size * shape_specs.cells sizes
-cells-next size sizes =
-    scaled-by (1 * size) sizes ∙ ap (λ it. it * shape_specs.cells sizes) (let it : 1 * size ≡ size = omega in it)
 
 step-one : (own : ℕ) (rest : List ℕ) → own ≡ 1 → specs.step own rest ≡ 0
 step-one own rest is = ap (λ it. cond it 0 (shape_specs.cells rest)) ((eqb-eq-true_iff own 1).1 is)
@@ -123,43 +105,6 @@ stretched-long values (own ∷ from) (count ∷ to) base fits =
       ∙ sym (cells-next count to)
 
 -- ---- Places
-
-walked-by : (sizes index : List ℕ) (at : ℕ) → length index ≡ length sizes
-    → shape_specs.walked at sizes index ≡ at * shape_specs.cells sizes + shape_specs.place sizes index
-walked-by [] index at long = omega
-walked-by (size ∷ sizes) [] at long = absurd (let no : ⊥ = omega only long in no)
-walked-by (size ∷ sizes) (i ∷ index) at long =
-    let cells = shape_specs.cells sizes in
-    let rest : length index ≡ length sizes = omega only long in
-    let one : shape_specs.walked (at * size + i) sizes index ≡ (at * size + i) * cells + shape_specs.place sizes index =
-      walked-by sizes index (at * size + i) rest in
-    let two : shape_specs.walked (0 * size + i) sizes index ≡ (0 * size + i) * cells + shape_specs.place sizes index =
-      walked-by sizes index (0 * size + i) rest in
-    let three : (0 * size + i) * cells ≡ i * cells = ap (λ it. it * cells) (let it : 0 * size + i ≡ i = omega in it) in
-    let four = add-mul (at * size) i cells in
-    let five = assoc at size cells in
-    let six : at * shape_specs.cells (size ∷ sizes) ≡ at * (size * cells) = ap (λ it. at * it) (cells-next size sizes) in
-    omega only (one, two, three, four, five, six)
-
-place-next : (size i : ℕ) (sizes index : List ℕ) → length index ≡ length sizes
-    → shape_specs.place (size ∷ sizes) (i ∷ index) ≡ i * shape_specs.cells sizes + shape_specs.place sizes index
-place-next size i sizes index long =
-    walked-by sizes index (0 * size + i) long
-      ∙ ap (λ it. it * shape_specs.cells sizes + shape_specs.place sizes index) (let it : 0 * size + i ≡ i = omega in it)
-
-place-inside : (sizes index : List ℕ) → length index ≡ length sizes
-    → ((k : ℕ) → k < length sizes → get_or index k 0 < get_or sizes k 0)
-    → shape_specs.place sizes index < shape_specs.cells sizes
-place-inside [] index long each = omega
-place-inside (size ∷ sizes) [] long each = absurd (let no : ⊥ = omega only long in no)
-place-inside (size ∷ sizes) (i ∷ index) long each =
-    let cells = shape_specs.cells sizes in
-    let here : i < size = each 0 omega in
-    let far : (i + 1) * cells ≤ size * cells = mul-le-mul_right cells (let it : i + 1 ≤ size = omega only here in it) in
-    let rest = place-inside sizes index (omega only long) (λ k less. each (suc k) (omega only less)) in
-    let one = place-next size i sizes index (omega only long) in
-    let two = cells-next size sizes in
-    omega only (far, rest, one, two)
 
 held-long : (from index : List ℕ) → length index ≡ length from → length (specs.held from index) ≡ length from
 held-long [] [] long = refl

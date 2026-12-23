@@ -7,11 +7,15 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
 from RattleGenerated.Prelude use Some
+from Rattle.kernels.types use fold-Fold as Fold, Largest, Smallest, Sum
+use Rattle.core.specs.Numbers.F64.Plain as plain
 from RattleIeee.Arithmetic use add, mul, mul_add
 from RattleIeee.Float use Float, binary64, fin, inf, nan
 from Rattle.core.specs.Lemmas.Numbers.Simd use get_or-zip_with, get_or-zip_with3
 from Rattle.core.specs.Numbers.Simd use floats, zip_with3
-from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
+from Rattle.core.specs.Traits.Clone use Equal, IsEquality, all_equal, or_itself, same as same-number
+from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff
+from std.Bool use cond
 from native.List use
     drop, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-map,
     get_or-replicate, get_or-set-ne, get_or-set_same, get_or-take, length, length-append, length-replicate, length-take_of_le,
@@ -859,10 +863,10 @@ map_loop-loop-i-preserved known =
           ]);
     }
 
--- ---- The sum
+-- ---- Folds
 
-pub eight-returns : goal.eight-returns-goal
-eight-returns known c less =
+pub fold-eight-returns : goal.fold-eight-returns-goal
+fold-eight-returns known c less =
     ap (λ it. specs.item it c) (known.from_slice.ensures.value ∙ ap (take 8) known.split_at.ensures.rest)
       ∙ part known.args.list.now known.args.at 8 c less
 
@@ -876,21 +880,50 @@ number-twice (nan _ _ _) = refl
 number-twice (inf _) = refl
 number-twice (fin _ _ _) = refl
 
--- Lists with the same numbers have one sum.
-same-summed : (start : Float) (xs ys : List Float) → length xs ≡ length ys
-    → ((c : ℕ) → c < length xs → specs.number (specs.item xs c) ≡ specs.number (specs.item ys c))
-    → specs.summed start xs ≡ specs.summed start ys
-same-summed start [] [] _ _ = refl
-same-summed start [] (y ∷ ys) long _ = absurd (omega only long)
-same-summed start (x ∷ xs) [] long _ = absurd (omega only long)
-same-summed start (x ∷ xs) (y ∷ ys) long each =
-    ap (λ it. specs.summed (add binary64 start it) xs) (each 0 omega)
-      ∙ same-summed (add binary64 start (specs.number y)) xs ys (omega only long) (λ c less. each (suc c) (omega only less))
+-- The number that a step gives doesn't depend on which NaNs it is given.
+from-left : (op : Fold) (so_far cell : Float) → specs.next op so_far cell ≡ specs.next op (specs.number so_far) cell
+from-left Sum so_far cell =
+    both-number so_far (specs.number cell) ∙ ap (add binary64 (specs.number so_far)) (number-twice cell)
+from-left Largest (nan _ _ _) (nan _ _ _) = refl
+from-left Largest (nan _ _ _) (inf _) = refl
+from-left Largest (nan _ _ _) (fin _ _ _) = refl
+from-left Largest (inf _) cell = refl
+from-left Largest (fin _ _ _) cell = refl
+from-left Smallest (nan _ _ _) (nan _ _ _) = refl
+from-left Smallest (nan _ _ _) (inf _) = refl
+from-left Smallest (nan _ _ _) (fin _ _ _) = refl
+from-left Smallest (inf _) cell = refl
+from-left Smallest (fin _ _ _) cell = refl
 
-lanes-at : (values : List Float) (n c : ℕ) → c < 8 → specs.item (specs.lanes values n) c ≡ specs.lane values c n
-lanes-at values n c less =
+from-right : (op : Fold) (so_far cell : Float) → specs.next op so_far cell ≡ specs.next op so_far (specs.number cell)
+from-right Sum so_far cell = ap (add binary64 so_far) (sym (number-twice cell))
+from-right Largest (nan _ _ _) (nan _ _ _) = refl
+from-right Largest (inf _) (nan _ _ _) = refl
+from-right Largest (fin _ _ _) (nan _ _ _) = refl
+from-right Largest so_far (inf _) = refl
+from-right Largest so_far (fin _ _ _) = refl
+from-right Smallest (nan _ _ _) (nan _ _ _) = refl
+from-right Smallest (inf _) (nan _ _ _) = refl
+from-right Smallest (fin _ _ _) (nan _ _ _) = refl
+from-right Smallest so_far (inf _) = refl
+from-right Smallest so_far (fin _ _ _) = refl
+
+-- Lists with the same numbers have one fold.
+same-fold : (op : Fold) (start : Float) (xs ys : List Float) → length xs ≡ length ys
+    → ((c : ℕ) → c < length xs → specs.number (specs.item xs c) ≡ specs.number (specs.item ys c))
+    → specs.in_order op start xs ≡ specs.in_order op start ys
+same-fold op start [] [] _ _ = refl
+same-fold op start [] (y ∷ ys) long _ = absurd (omega only long)
+same-fold op start (x ∷ xs) [] long _ = absurd (omega only long)
+same-fold op start (x ∷ xs) (y ∷ ys) long each =
+    ap (λ it. specs.in_order op it xs)
+        (from-right op start x ∙ ap (specs.next op start) (each 0 omega) ∙ sym (from-right op start y))
+      ∙ same-fold op (specs.next op start y) xs ys (omega only long) (λ c less. each (suc c) (omega only less))
+
+lanes-at : (op : Fold) (values : List Float) (n c : ℕ) → c < 8 → specs.item (specs.lanes op values n) c ≡ specs.lane op values c n
+lanes-at op values n c less =
     let cases : (c ≡ 0) ⊎ (c ≡ 1) ⊎ (c ≡ 2) ⊎ (c ≡ 3) ⊎ (c ≡ 4) ⊎ (c ≡ 5) ⊎ (c ≡ 6) ⊎ (c ≡ 7) = omega only less in
-    let at : ℕ → Type 0 = λ it. specs.item (specs.lanes values n) it ≡ specs.lane values it n in
+    let at : ℕ → Type 0 = λ it. specs.item (specs.lanes op values n) it ≡ specs.lane op values it n in
     elim cases [
     | inl is ↦ subst at (sym is) refl
     | inr (inl is) ↦ subst at (sym is) refl
@@ -902,18 +935,45 @@ lanes-at values n c less =
     | inr (inr (inr (inr (inr (inr (inr is)))))) ↦ subst at (sym is) refl
     ]
 
-pub sum-loop-values-init : goal.sum-loop-values-init-goal
-sum-loop-values-init known = record {
+pub fold-step_eight-returns : goal.fold-step_eight-returns-goal
+fold-step_eight-returns known c less =
+    let old = known.args.so_far in
+    let cells = known.args.cells in
+    let long-old : c < length old = omega only (less, known.ranges.so_far-length) in
+    let long-cells : c < length cells = omega only (less, known.ranges.cells-length) in
+    let same : (op : Fold) → known.args.op ≡ op → specs.number (specs.item known.match-op.value c) ≡ specs.next op (specs.item old c) (specs.item cells c)
+        → specs.number (specs.item known.match-op.value c) ≡ specs.next known.args.op (specs.number (specs.item old c)) (specs.item cells c) =
+      λ op is gives. gives ∙ from-left op (specs.item old c) (specs.item cells c)
+        ∙ ap (λ it. specs.next it (specs.number (specs.item old c)) (specs.item cells c)) (sym is) in
+    elim known.match-op.branch [
+      | inl way ↦ same Sum way.in-Sum.is
+          (ap (λ it. specs.number (specs.item it c)) way.value-is
+            ∙ sym (get_or-map way.add.result specs.none c specs.number)
+            ∙ ap (λ it. specs.item it c) way.add.ensures.value
+            ∙ get_or-zip_with (add binary64) old cells c specs.none specs.none specs.none long-old long-cells
+            ∙ add-number (specs.item old c) (specs.item cells c))
+      | inr (inl way) ↦ same Largest way.in-Largest.is
+          (ap (λ it. specs.number (specs.item it c)) (way.value-is ∙ way.simd_max.ensures.value)
+            ∙ ap specs.number (get_or-zip_with plain.greatest cells old c specs.none specs.none specs.none long-cells long-old))
+      | inr (inr way) ↦ same Smallest way.in-Smallest.is
+          (ap (λ it. specs.number (specs.item it c)) (way.value-is ∙ way.simd_min.ensures.value)
+            ∙ ap specs.number (get_or-zip_with plain.least cells old c specs.none specs.none specs.none long-cells long-old))
+      ]
+
+pub fold-line_loop-loop-values-init : goal.fold-line_loop-loop-values-init-goal
+fold-line_loop-loop-values-init known = record {
     inside = omega;
     whole = refl;
     eight = known.splat-lanes.range-length;
-    lanes = λ c less. ap specs.number (blank known.splat-lanes.result known.splat-lanes.ensures.value c less);
+    lanes = λ c less.
+      ap (λ it. specs.number (specs.item it c)) known.splat-lanes.ensures.value
+        ∙ ap specs.number (get_or-replicate known.start.result specs.none 8 less) ∙ known.start.ensures.value;
   }
 
-pub sum-loop-values-preserved : goal.sum-loop-values-preserved-goal
-sum-loop-values-preserved known =
+pub fold-line_loop-loop-values-preserved : goal.fold-line_loop-loop-values-preserved-goal
+fold-line_loop-loop-values-preserved known =
+    let op = known.args.op in
     let values = known.args.values.now in
-    let old = known.loop-values.lanes in
     let cells = known.eight.result in
     let i = known.loop-values.i in
     let before = known.loop-values.invariant in
@@ -921,30 +981,24 @@ sum-loop-values-preserved known =
     let long = known.len.ensures.value in
     let next = known.i.is in
     let whole = before.whole in
-    let long-old = before.eight in
-    let long-cells = known.eight.range-length in
     let up : known.i.result / 8 ≡ suc (i / 8) = omega only next in
     record {
       inside = omega only (test, long, next);
       whole = omega only (whole, next);
-      eight = known.add-lanes.range-length;
+      eight = known.step_eight-lanes.range-length;
       lanes = λ c less.
         let place : i + c ≡ i / 8 * 8 + c = omega only whole in
-        sym (get_or-map known.add-lanes.result specs.none c specs.number)
-          ∙ ap (λ it. specs.item it c) known.add-lanes.ensures.value
-          ∙ get_or-zip_with (add binary64) old cells c specs.none specs.none specs.none
-              (omega only (less, long-old)) (omega only (less, long-cells))
-          ∙ both-number (specs.item old c) (specs.item cells c)
-          ∙ ap₂ (add binary64) (before.lanes c less)
-              (ap specs.number (known.eight.ensures.value c less ∙ ap (specs.item values) place))
-          ∙ ap (specs.lane values c) (sym up);
+        known.step_eight-lanes.ensures.value c less
+          ∙ ap₂ (specs.next op) (before.lanes c less) (known.eight.ensures.value c less ∙ ap (specs.item values) place)
+          ∙ ap (specs.lane op values c) (sym up);
     }
 
-pub sum-returns : goal.sum-returns-goal
-sum-returns known =
+pub fold-line_loop-returns : goal.fold-line_loop-returns-goal
+fold-line_loop-returns known =
+    let op = known.args.op in
     let values = known.args.values.now in
     let i = known.loop-values.i in
-    let sums = known.loop-values.lanes in
+    let lanes = known.loop-values.lanes in
     let before = known.loop-values.invariant in
     let test = known.loop-values-test.is in
     let long = known.len.ensures.value in
@@ -953,13 +1007,212 @@ sum-returns known =
     let blocks : i / 8 ≡ length values / 8 = omega only (test, long, whole, inside) in
     let place : i ≡ length values / 8 * 8 = omega only (blocks, whole) in
     let size = before.eight in
-    let cells : specs.summed specs.none sums ≡ specs.summed specs.none (specs.lanes values (i / 8)) =
-      same-summed specs.none sums (specs.lanes values (i / 8)) size
+    let cells : specs.in_order op (specs.first op) lanes ≡ specs.in_order op (specs.first op) (specs.lanes op values (i / 8)) =
+      same-fold op (specs.first op) lanes (specs.lanes op values (i / 8)) size
         (λ c less.
           let small : c < 8 = omega only (less, size) in
-          sym (number-twice (specs.item sums c)) ∙ ap specs.number (before.lanes c small ∙ sym (lanes-at values (i / 8) c small))) in
+          sym (number-twice (specs.item lanes c)) ∙ ap specs.number (before.lanes c small ∙ sym (lanes-at op values (i / 8) c small))) in
     known.in_order.ensures.value
-      ∙ ap (specs.summed (specs.number known.in_order-first.result)) (known.split_at.ensures.rest ∙ ap (λ it. drop it values) place)
-      ∙ ap (λ it. specs.summed it (drop (length values / 8 * 8) values))
-          (known.in_order-first.ensures.value ∙ ap (specs.summed specs.none) known.to_array.ensures.value ∙ cells
-            ∙ ap (λ it. specs.summed specs.none (specs.lanes values it)) blocks)
+      ∙ ap (specs.in_order op (specs.number known.in_order-first.result)) (known.split_at.ensures.rest ∙ ap (λ it. drop it values) place)
+      ∙ ap (λ it. specs.in_order op it (drop (length values / 8 * 8) values))
+          (known.in_order-first.ensures.value ∙ ap₂ (specs.in_order op) known.start-2.ensures.value known.to_array.ensures.value ∙ cells
+            ∙ ap (λ it. specs.in_order op (specs.first op) (specs.lanes op values it)) blocks)
+
+pub fold-add_row-loop-i-preserved : goal.fold-add_row-loop-i-preserved-goal
+fold-add_row-loop-i-preserved known =
+    let op = known.args.op in
+    let start = known.args.sums.old in
+    let row = known.args.row.now in
+    let old = known.loop-i.sums in
+    let i = known.loop-i.i in
+    let x = known.step-sums.result in
+    let before = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let next = known.i.is in
+    let inside : i < length old = omega only (test, long) in
+    let here : specs.number (specs.item (set old i x) i) ≡ specs.next op (specs.number (specs.item start i)) (specs.item row i) =
+      ap specs.number (get_or-set_same old i x specs.none inside) ∙ known.step-sums.ensures.value
+        ∙ ap₂ (λ a b. specs.next op (specs.number a) b)
+            (sym (read old i known.element-sums.value known.element-sums.is) ∙ before.left i omega)
+            (sym (read row i known.element-row.value known.element-row.is)) in
+    record {
+      inside = omega only (inside, next, length-set old i x);
+      long = length-set old i x ∙ before.long;
+      done = λ k less.
+        let cases : (k < i) ⊎ (k ≡ i) = omega only (less, next) in
+        elim cases [
+          | inl was ↦
+              let other : ¬ (i ≡ k) = omega only was in
+              ap specs.number (get_or-set-ne old i k x specs.none other) ∙ before.done k was
+          | inr is ↦
+              subst (λ it. specs.number (specs.item (set old i x) it) ≡ specs.next op (specs.number (specs.item start it)) (specs.item row it))
+                (sym is) here
+          ];
+      left = λ k past.
+        let other : ¬ (i ≡ k) = omega only (past, next) in
+        get_or-set-ne old i k x specs.none other ∙ before.left k (omega only (past, next));
+    }
+
+in-order-last : (op : Fold) (start : Float) (xs : List Float) (x : Float)
+    → specs.in_order op start (xs ++ x ∷ []) ≡ specs.next op (specs.in_order op start xs) x
+in-order-last op start [] x = refl
+in-order-last op start (y ∷ xs) x = in-order-last op (specs.next op start y) xs x
+
+listed-long : (f : ℕ → Float) (n : ℕ) → length (specs.listed f n) ≡ n
+listed-long f zero = refl
+listed-long f (suc n) =
+    let both = length-append (specs.listed f n) (f n ∷ []) in
+    let before = listed-long f n in
+    let single : length (f n ∷ []) ≡ 1 = refl in
+    omega only (both, before, single)
+
+listed-at : (f : ℕ → Float) (n k : ℕ) → k < n → specs.item (specs.listed f n) k ≡ f k
+listed-at f zero k less = absurd (omega only less)
+listed-at f (suc n) k less =
+    let long = listed-long f n in
+    let cases : (k < n) ⊎ (k ≡ n) = omega only less in
+    elim cases [
+      | inl old ↦ get_or-append (specs.listed f n) (f n ∷ []) specs.none k (omega only (old, long)) ∙ listed-at f n k old
+      | inr new ↦ last-item (specs.listed f n) (f n) k (omega only (new, long)) ∙ ap f (sym new)
+      ]
+
+same-lists : (xs ys : List Float) → length xs ≡ length ys → ((k : ℕ) → k < length xs → specs.item xs k ≡ specs.item ys k) → xs ≡ ys
+same-lists [] [] _ _ = refl
+same-lists [] (y ∷ ys) long _ = absurd (omega only long)
+same-lists (x ∷ xs) [] long _ = absurd (omega only long)
+same-lists (x ∷ xs) (y ∷ ys) long each =
+    ap₂ (λ a b. a ∷ b) (each 0 omega) (same-lists xs ys (omega only long) (λ k less. each (suc k) (omega only less)))
+
+is-listed : (list : List Float) (f : ℕ → Float) (n : ℕ) → length list ≡ n → ((k : ℕ) → k < n → specs.item list k ≡ f k) → list ≡ specs.listed f n
+is-listed list f n long each =
+    same-lists list (specs.listed f n) (long ∙ sym (listed-long f n))
+      (λ k less. let small : k < n = omega only (less, long) in each k small ∙ sym (listed-at f n k small))
+
+or-same : IsEquality (or_itself (Equal {A = Float}))
+or-same x y given = elim given [
+    | inl is ↦ is
+    | inr is ↦ same-number x y is
+    ]
+
+-- One more block of folds.
+folded-next : (op : Fold) (values : List Float) (o count inner : ℕ) (out block : List Float) → length block ≡ inner
+    → specs.Folded op values o count inner out
+    → ((i : ℕ) → i < inner → specs.number (specs.item block i)
+        ≡ specs.along op inner (specs.listed (λ k. specs.item values ((o * count + k) * inner + i)) count))
+    → specs.Folded op values (o + 1) count inner (out ++ block)
+folded-next op values o count inner out block size before each =
+    let both = length-append out block in
+    let long = before.0 in
+    (omega only (both, long, size), λ p i less small.
+      let cases : (p < o) ⊎ (p ≡ o) = omega only less in
+      let gives : ℕ → Float = λ q. specs.along op inner (specs.listed (λ k. specs.item values ((q * count + k) * inner + i)) count) in
+      elim cases [
+        | inl old ↦
+            let far : (p + 1) * inner ≤ o * inner = mul-le-mul_right inner (let it : p + 1 ≤ o = omega only old in it) in
+            ap specs.number (get_or-append out block specs.none (p * inner + i) (omega only (far, small, long))) ∙ before.1 p i old small
+        | inr new ↦
+            let start : p * inner ≡ o * inner = ap (λ it. it * inner) new in
+            ap specs.number (get_or-append_right out block specs.none (p * inner + i) (omega only (start, long))
+                ∙ ap (specs.item block) (let it : p * inner + i - length out ≡ i = omega only (start, long) in it))
+              ∙ each i small ∙ ap gives (sym new)
+        ])
+
+pub fold-fold_loop-loop-k-init : goal.fold-fold_loop-loop-k-init-goal
+fold-fold_loop-loop-k-init known =
+    let filled = known.vec!from_elem-sums.ensures in
+    let is = all_equal or-same _ _ filled.elements in
+    record {
+      inside = omega;
+      long = filled.len;
+      sums = λ i less.
+        ap (λ it. specs.number (specs.item it i)) is
+          ∙ ap specs.number (get_or-replicate known.vec!start.result specs.none known.args.inner less) ∙ known.vec!start.ensures.value;
+    }
+
+pub fold-fold_loop-loop-k-preserved : goal.fold-fold_loop-loop-k-preserved-goal
+fold-fold_loop-loop-k-preserved known =
+    let op = known.args.op in
+    let values = known.args.values.now in
+    let inner = known.args.inner in
+    let k = known.loop-k.k in
+    let old = known.loop-k.sums in
+    let slice = known.deref_mut.result in
+    let row = known.split_at-else-inner-eq1-2.result.0.now in
+    let from = (known.loop-o.o * known.args.count + k) * inner in
+    let before = known.loop-k.invariant in
+    let test = known.loop-k-test.is in
+    let next = known.k.is in
+    let was : slice.old ≡ old = known.deref_mut.ensures.before in
+    let now : slice.new ≡ known.borrow-deref_mut.new = known.deref_mut.ensures.after in
+    let size : length slice.old ≡ inner = ap length was ∙ before.long in
+    let taken : row ≡ take inner (drop from values) =
+      known.split_at-else-inner-eq1-2.ensures.front ∙ ap (take inner) known.split_at-else-inner-eq1.ensures.rest in
+    record {
+      inside = omega only (test, next);
+      long = ap length (sym now) ∙ known.add_row.ensures.long ∙ size;
+      sums = λ i less.
+        let f : ℕ → Float = λ k. specs.item values ((known.loop-o.o * known.args.count + k) * inner + i) in
+        ap (λ it. specs.number (specs.item it i)) (sym now)
+          ∙ known.add_row.ensures.cells i (omega only (less, size))
+          ∙ ap₂ (specs.next op) (ap (λ it. specs.number (specs.item it i)) was ∙ before.sums i less)
+              (ap (λ it. specs.item it i) taken ∙ part values from inner i less)
+          ∙ sym (in-order-last op (specs.first op) (specs.listed f k) (f k))
+          ∙ ap (λ it. specs.in_order op (specs.first op) (specs.listed f it)) (sym (next ∙ (let it : k + 1 ≡ suc k = omega in it)));
+    }
+
+pub fold-fold_loop-loop-o-preserved : goal.fold-fold_loop-loop-o-preserved-goal
+fold-fold_loop-loop-o-preserved known =
+    let op = known.args.op in
+    let values = known.args.values.now in
+    let outer = known.args.outer in
+    let count = known.args.count in
+    let inner = known.args.inner in
+    let o = known.loop-o.o in
+    let out = known.loop-o.out in
+    let before = known.loop-o.invariant in
+    let test = known.loop-o-test.is in
+    let next = known.o.is in
+    let folded : specs.Folded op values (o + 1) count inner known.if-inner-eq1.out = elim known.if-inner-eq1.branch [
+      | inl way ↦
+          let one : inner ≡ 1 = way.if-inner-eq1.is in
+          let x = way.line_loop.result in
+          let list = way.split_at-then-inner-eq1.result.0.now in
+          let taken : list ≡ take count (drop (o * count) values) =
+            way.split_at-then-inner-eq1.ensures.front ∙ ap (take count) way.split_at.ensures.rest in
+          let far : (o + 1) * count ≤ outer * count = mul-le-mul_right count (let it : o + 1 ≤ outer = omega only test in it) in
+          let all : length values ≡ outer * count * 1 = known.requires.full ∙ ap (λ it. outer * count * it) one in
+          let left = length-drop (o * count) values in
+          let long : length list ≡ count =
+            ap length taken ∙ length-take_of_le count (drop (o * count) values) (omega only (left, all, far)) in
+          let single : length (x ∷ []) ≡ inner = sym one in
+          subst (specs.Folded op values (o + 1) count inner) (sym (way.out-is ∙ way.push.ensures.value))
+            (folded-next op values o count inner out (x ∷ []) single before.folded (λ i less.
+              let first : i ≡ 0 = omega only (less, one) in
+              let f : ℕ → Float = λ k. specs.item values ((o * count + k) * inner + i) in
+              let cells : list ≡ specs.listed f count = is-listed list f count long (λ k small.
+                let place : (o * count + k) * inner + i ≡ o * count + k =
+                  ap (λ it. (o * count + k) * it + i) one ∙ (let it : (o * count + k) * 1 + i ≡ o * count + k = omega only first in it) in
+                ap (λ it. specs.item it k) taken ∙ part values (o * count) count k small ∙ ap (specs.item values) (sym place)) in
+              ap (λ it. specs.number (specs.item (x ∷ []) it)) first ∙ way.line_loop.ensures.value ∙ ap (specs.total op) cells
+                ∙ sym (ap (λ it. cond it (specs.total op (specs.listed f count)) (specs.in_order op (specs.first op) (specs.listed f count)))
+                    ((eqb-eq-true_iff inner 1).1 one))))
+      | inr way ↦
+          let sums = way.loop-k.sums in
+          let done = way.loop-k-test.is in
+          let within = way.loop-k.invariant.inside in
+          let last : way.loop-k.k ≡ count = omega only (done, within) in
+          let grown = way.extend_from_slice.ensures.value in
+          let is : way.borrow-extend_from_slice.new ≡ out ++ sums =
+            grown.2 ∙ ap (λ it. out ++ it) (all_equal same-number _ _ grown.1 ∙ way.deref.ensures.value) in
+          subst (specs.Folded op values (o + 1) count inner) (sym (way.out-is ∙ is))
+            (folded-next op values o count inner out sums way.loop-k.invariant.long before.folded (λ i less.
+              let f : ℕ → Float = λ k. specs.item values ((o * count + k) * inner + i) in
+              way.loop-k.invariant.sums i less ∙ ap (λ it. specs.in_order op (specs.first op) (specs.listed f it)) last
+                ∙ sym (ap (λ it. cond it (specs.total op (specs.listed f count)) (specs.in_order op (specs.first op) (specs.listed f count)))
+                    ((eqb-eq-false_iff inner 1).1 way.if-inner-eq1.is))))
+      ] in
+    record {
+      inside = omega only (test, next);
+      folded = subst (λ it. specs.Folded op values it count inner known.if-inner-eq1.out) (sym next) folded;
+    }

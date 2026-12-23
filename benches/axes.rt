@@ -1,0 +1,27 @@
+//! Times folds along an axis. Prints the fold, the axis, the number of cells
+//! and the best time in nanoseconds.
+
+use std::hint::black_box;
+use std::time::Instant;
+use tensor::{Fold, Tensor};
+
+fn main() {
+    for n in [32usize, 316, 1_000] {
+        let values: Vec<f64> = (0..n * n).map(|i| ((i * 7919) % 1000 + 1) as f64 / 200.0).collect();
+        let a = Tensor::new(vec![n, n], values).unwrap();
+        for (op, name) in [(Fold::Sum, "sum"), (Fold::Largest, "max")] {
+            for axis in 0..2 {
+                let start = Instant::now();
+                let mut best = u128::MAX;
+                let mut runs = 0usize;
+                while runs < 3 || (start.elapsed().as_millis() < 300 && runs < 10_000) {
+                    let one = Instant::now();
+                    let _ = black_box(black_box(&a).fold(op, axis).unwrap());
+                    best = best.min(one.elapsed().as_nanos());
+                    runs += 1;
+                }
+                println!("{name}{axis} {} {best}", n * n);
+            }
+        }
+    }
+}

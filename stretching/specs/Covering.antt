@@ -77,20 +77,6 @@ covers-right a b to is =
 
 -- ---- Indices inside a shape
 
-walked-inside : (sizes index : List ℕ) (at total : ℕ) → length index ≡ length sizes → at < total
-    → ((k : ℕ) → k < length sizes → get_or index k 0 < get_or sizes k 0) → walked at sizes index < scaled total sizes
-walked-inside [] index at total long less each = less
-walked-inside (size ∷ sizes) [] at total long less each = absurd (let no : ⊥ = omega only long in no)
-walked-inside (size ∷ sizes) (i ∷ index) at total long less each =
-    let here : i < size = each 0 omega in
-    let far : (at + 1) * size ≤ total * size = mul-le-mul_right size (let it : at + 1 ≤ total = omega only less in it) in
-    walked-inside sizes index (at * size + i) (total * size) (omega only long) (omega only (here, far))
-      (λ k inside. each (suc k) (omega only inside))
-
-pub place-inside : (shape index : List ℕ) → length index ≡ length shape
-    → ((k : ℕ) → k < length shape → get_or index k 0 < get_or shape k 0) → place shape index < cells shape
-place-inside shape index long each = walked-inside shape index 0 1 long omega each
-
 held-inside : (shape index : List ℕ) → length index ≡ length shape
     → ((k : ℕ) → k < length shape → get_or index k 0 < get_or shape k 0) → held shape index ≡ index
 held-inside [] [] long each = refl

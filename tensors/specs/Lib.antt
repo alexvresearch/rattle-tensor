@@ -1,10 +1,13 @@
-from Prim.Native.Nat use ℕ, ◌<◌
-from Rattle.kernels.types use Binary
-from Rattle.kernels.specs use apply, item, number
+from Prim.Native.Nat use suc, ℕ, ◌<◌
+from Rattle.kernels.types use Binary, fold-Fold as Fold, Sum
+from Rattle.kernels.specs use along, apply, item, listed, number
 from Rattle.shapes.specs use Broadcast, cells, place
 from Rattle.stretching.specs use Covers, source
-from RattleIeee.Float use Float
-from native.List use get_or, length
+from RattleIeee.Arithmetic use div
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from native.List use drop, get_or, length, set
 from std.List use List
 from std.Path use ◌≡◌
 
@@ -28,3 +31,23 @@ Combined op a left b right shape out =
     Broadcast a b shape
       × ((index : List ℕ) → Inside shape index
           → number (item out (place shape index)) ≡ apply op (cell a left index) (cell b right index))
+
+-- The cells along one axis, at an index of the others.
+abbrev pub across : (shape : List ℕ) (values : List Float) (axis : ℕ) (index : List ℕ) → List Float
+across shape values axis index = listed (λ k. item values (place shape (set index axis k))) (get_or shape axis 0)
+
+-- The axis has length one in `to`, and each cell of `out` folds the cells along it.
+abbrev pub Folded : (op : Fold) (axis : ℕ) (shape : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
+Folded op axis shape values to out =
+    (axis < length shape) × (to ≡ set shape axis 1)
+      × ((index : List ℕ) → Inside to index
+          → number (item out (place to index)) ≡ along op (cells (drop (suc axis) shape)) (across shape values axis index))
+
+-- The sum along the axis over its length, each rounded.
+abbrev pub Averaged : (axis : ℕ) (shape : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
+Averaged axis shape values to out =
+    (axis < length shape) × (to ≡ set shape axis 1)
+      × ((index : List ℕ) → Inside to index
+          → number (item out (place to index))
+              ≡ div binary64 (along Sum (cells (drop (suc axis) shape)) (across shape values axis index))
+                  (number (of_int binary64 (pos (get_or shape axis 0)))))
