@@ -1,0 +1,196 @@
+//! Records operations on arrays, and passes changes back through them.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use kernels::{Binary, Fold, Unary};
+use tensors::{Error, Tensor};
+
+ghost { use Rattle.tapes.specs as specs };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌ };
+ghost { from Rattle.tapes.types use Along, Cells, Input, Pairs, Product };
+ghost { from RattleGenerated.Prelude use None, Ok, Some };
+ghost { from native.List use get_elem?, length, replicate, set };
+ghost { from std.List use [], ◌∷◌, ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// How an array was made. Each number is the place of an earlier array.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub enum Step {
+    Input,
+    Cells(Unary, usize),
+    Pairs(Binary, usize, usize),
+    Product(usize, usize),
+    /// The sum along an axis, and then the array.
+    Along(usize, usize),
+}
+
+/// Arrays in the order that they were made, and how.
+#[derive(Clone, Debug, Drop)]
+pub struct Tape {
+    steps: Vec<Step>,
+    values: Vec<Tensor>,
+    ghost paired: { length steps ≡ length values },
+}
+
+impl Tape {
+    pub fn new() -> Self
+        ensures { (result.steps ≡ []) × (result.values ≡ []) }
+    { Self { steps: Vec::new(), values: Vec::new() } }
+
+    fn record(&mut self, step: Step, made: Tensor) -> usize
+        ensures {
+            (result ≡ length self.old.values)
+              × (self.new.steps ≡ self.old.steps ++ «step» ∷ []) × (self.new.values ≡ self.old.values ++ «made» ∷ [])
+        }
+    {
+        let at = self.values.len();
+        self.steps.push(step);
+        self.values.push(made);
+        at
+    }
+
+    /// Record an array that isn't made from others. Returns its place.
+    pub fn input(&mut self, value: Tensor) -> usize
+        ensures {
+            (result ≡ length self.old.values)
+              × (self.new.steps ≡ self.old.steps ++ Input ∷ []) × (self.new.values ≡ self.old.values ++ «value» ∷ [])
+        }
+    { self.record(Step::Input, value) }
+
+    /// Apply a function to each cell of the array at `x`. Returns the place of
+    /// the result.
+    pub fn map(&mut self, op: Unary, x: usize) -> Result<usize, Error>
+        ensures mapped {
+            (at : _) → result ≡ Ok at → specs.Recorded (Cells op x)
+              (specs.Maps op x self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
+        }
+    {
+        let Some(x_value) = self.values.get(x) else { return Err(Error::Mismatch); };
+        let made = x_value.map(op);
+        Ok(self.record(Step::Cells(op, x), made))
+    }
+
+    /// Combine the arrays at `a` and `b` cell by cell, with broadcasting.
+    pub fn combine(&mut self, op: Binary, a: usize, b: usize) -> Result<usize, Error>
+        ensures combined {
+            (at : _) → result ≡ Ok at → specs.Recorded (Pairs op a b)
+              (specs.Combines op a b self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
+        }
+    {
+        let Some(a_value) = self.values.get(a) else { return Err(Error::Mismatch); };
+        let Some(b_value) = self.values.get(b) else { return Err(Error::Mismatch); };
+        let made = match a_value.combine(op, b_value) { Ok(it) => it, Err(error) => return Err(error) };
+        Ok(self.record(Step::Pairs(op, a, b), made))
+    }
+
+    /// The matrix product of the arrays at `a` and `b`.
+    pub fn matmul(&mut self, a: usize, b: usize, threads: usize) -> Result<usize, Error>
+        ensures product {
+            (at : _) → result ≡ Ok at → specs.Recorded (Product a b)
+              (specs.Multiplies a b self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
+        }
+    {
+        let Some(a_value) = self.values.get(a) else { return Err(Error::Mismatch); };
+        let Some(b_value) = self.values.get(b) else { return Err(Error::Mismatch); };
+        let made = match a_value.matmul_on(b_value, threads) { Ok(it) => it, Err(error) => return Err(error) };
+        Ok(self.record(Step::Product(a, b), made))
+    }
+
+    /// The sum along an axis of the array at `x`. The axis stays, with length
+    /// one.
+    pub fn sum(&mut self, x: usize, axis: usize) -> Result<usize, Error>
+        ensures added {
+            (at : _) → result ≡ Ok at → specs.Recorded (Along axis x)
+              (specs.Adds axis x self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
+        }
+    {
+        let Some(x_value) = self.values.get(x) else { return Err(Error::Mismatch); };
+        let made = match x_value.fold(Fold::Sum, axis) { Ok(it) => it, Err(error) => return Err(error) };
+        Ok(self.record(Step::Along(axis, x), made))
+    }
+
+    /// The array at a place, or none.
+    pub fn value(&self, at: usize) -> Option<&Tensor>
+        ensures { (it : _) → result ≡ Some it → get_elem? self.now.values at ≡ Some it.now }
+    { self.values.get(at) }
+
+    /// Pass a change of one back from the array at `from`, which must have one
+    /// cell. The result has the gradient of each array that `from` depends on.
+    pub fn backward(&self, from: usize, threads: usize) -> Result<Vec<Option<Tensor>>, Error>
+        ensures walked {
+            (it : _) → result ≡ Ok it → specs.Backward self.now.steps self.now.values from it
+        }
+    {
+        if from >= self.values.len() { return Err(Error::Mismatch); }
+        let shape = self.values[from].shape().to_vec();
+        let mut one = Vec::new();
+        one.push(1.0);
+        let seed = match Tensor::new(shape, one) { Ok(it) => it, Err(error) => return Err(error) };
+        let mut grads: Vec<Option<Tensor>> = Vec::new();
+        while grads.len() < self.values.len() {
+            grads.push(None);
+        }
+        grads[from] = Some(seed);
+        let mut k = from + 1;
+        while k > 0 {
+            k -= 1;
+            grads = match send(&self.steps, &self.values, k, grads, threads) {
+                Ok(next) => next,
+                Err(error) => return Err(error),
+            };
+        }
+        Ok(grads)
+    }
+}
+
+/// Pass the change of the array at `k` back to the arrays that it was made from.
+fn send(steps: &[Step], values: &[Tensor], k: usize, grads: Vec<Option<Tensor>>, threads: usize) -> Result<Vec<Option<Tensor>>, Error>
+    ensures long { (it : _) → result ≡ Ok it → length it ≡ length «grads» }
+    ensures sent { (it : _) → result ≡ Ok it → specs.Sent steps.now values.now k «grads» it }
+{
+    if k >= steps.len() || k >= values.len() || k >= grads.len() { return Err(Error::Mismatch); }
+    let Some(g) = &grads[k] else { return Ok(grads); };
+    match steps[k] {
+        Step::Input => return Ok(grads),
+        Step::Cells(op, x) => {
+            if x >= values.len() { return Err(Error::Mismatch); }
+            let change = match gradients::through_map(op, &values[x], &values[k], g) { Ok(it) => it, Err(error) => return Err(error) };
+            return add(grads, x, change);
+        }
+        Step::Pairs(op, a, b) => {
+            if a >= values.len() || b >= values.len() { return Err(Error::Mismatch); }
+            let left = match gradients::through_left(op, &values[a], &values[b], &values[k], g) { Ok(it) => it, Err(error) => return Err(error) };
+            let right = match gradients::through_right(op, &values[a], &values[b], &values[k], g) { Ok(it) => it, Err(error) => return Err(error) };
+            let next = match add(grads, a, left) { Ok(it) => it, Err(error) => return Err(error) };
+            return add(next, b, right);
+        }
+        Step::Product(a, b) => {
+            if a >= values.len() || b >= values.len() { return Err(Error::Mismatch); }
+            let left = match gradients::through_rows(&values[b], g, threads) { Ok(it) => it, Err(error) => return Err(error) };
+            let right = match gradients::through_columns(&values[a], g, threads) { Ok(it) => it, Err(error) => return Err(error) };
+            let next = match add(grads, a, left) { Ok(it) => it, Err(error) => return Err(error) };
+            return add(next, b, right);
+        }
+        Step::Along(_, x) => {
+            if x >= values.len() { return Err(Error::Mismatch); }
+            let change = match gradients::through_sum(&values[x], g) { Ok(it) => it, Err(error) => return Err(error) };
+            return add(grads, x, change);
+        }
+    }
+}
+
+/// Add a change to the ones that already reached an array.
+fn add(grads: Vec<Option<Tensor>>, at: usize, change: Tensor) -> Result<Vec<Option<Tensor>>, Error>
+    ensures long { (it : _) → result ≡ Ok it → length it ≡ length «grads» }
+    ensures added { (it : _) → result ≡ Ok it → specs.Added at «change» «grads» it }
+{
+    if at >= grads.len() { return Err(Error::Mismatch); }
+    let mut grads = grads;
+    let total = match &grads[at] {
+        None => change,
+        Some(before) => match before.combine(Binary::Add, &change) { Ok(it) => it, Err(error) => return Err(error) },
+    };
+    grads[at] = Some(total);
+    Ok(grads)
+}

@@ -1,0 +1,28 @@
+use tensor::{Binary, Error, Tape, Tensor};
+
+fn main() -> Result<(), Error> {
+    // Four points on the line y = 2x + 1.
+    let x = Tensor::new(vec![4, 1], vec![0.0, 1.0, 2.0, 3.0])?;
+    let y = Tensor::new(vec![4, 1], vec![1.0, 3.0, 5.0, 7.0])?;
+    let mut slope = Tensor::new(vec![1, 1], vec![0.0])?;
+    let mut start = Tensor::new(vec![1], vec![0.0])?;
+
+    for _ in 0..500 {
+        let mut tape = Tape::new();
+        let (a, b) = (tape.input(slope.clone()), tape.input(start.clone()));
+        let (points, want) = (tape.input(x.clone()), tape.input(y.clone()));
+        let line = tape.matmul(points, a, 1)?;
+        let line = tape.combine(Binary::Add, line, b)?;
+        let miss = tape.combine(Binary::Sub, line, want)?;
+        let squares = tape.combine(Binary::Mul, miss, miss)?;
+        let loss = tape.sum(squares, 0)?;
+
+        let grads = tape.backward(loss, 1)?;
+        if let (Some(da), Some(db)) = (&grads[a], &grads[b]) {
+            slope = slope.combine(Binary::Sub, &da.scale(Binary::Mul, 0.02))?;
+            start = start.combine(Binary::Sub, &db.scale(Binary::Mul, 0.02))?;
+        }
+    }
+    println!("y = {:.3}x + {:.3}", slope.sum(), start.sum());
+    Ok(())
+}

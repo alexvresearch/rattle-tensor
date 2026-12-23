@@ -1,0 +1,93 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.gradients.specs use Columns, Left, Multiplied, Right, Rows
+from Rattle.kernels.specs use Each, Mapped, item, number, one
+from Rattle.kernels.types use Add, Binary, Sum, Unary
+from Rattle.slopes.specs use backs
+from Rattle.tapes.types use Along, Cells, Input, Pairs, Product, Step
+from Rattle.tensors.specs use Combined, Folded, Spread
+from Rattle.tensors.types use Tensor
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use get_elem?, length, replicate, set
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- The change that has reached each array so far.
+abbrev pub Changes : Type 0
+Changes = List (Option Tensor)
+
+-- `change` is the first one to reach the array at `at`, or is added to the others.
+abbrev pub Added : (at : ℕ) (change : Tensor) (old new : Changes) → Type 0
+Added at change old new =
+    ((get_elem? old at ≡ Some None) × (new ≡ set old at (Some change)))
+      ⊎ ((before : Tensor) × (total : Tensor) × (get_elem? old at ≡ Some (Some before))
+          × Combined Add before.shape before.values change.shape change.values total.shape total.values
+          × (new ≡ set old at (Some total)))
+
+-- What an array with the change `g`, made by a step, adds to the arrays before it.
+abbrev pub Passes : (step : Step) (values : List Tensor) (y g : Tensor) (old new : Changes) → Type 0
+Passes Input values y g old new = new ≡ old
+Passes (Cells op a) values y g old new =
+    (x : Tensor) × (change : Tensor) × (get_elem? values a ≡ Some x) × (change.shape ≡ x.shape)
+      × Each (backs op x.values y.values g.values) (length x.values) change.values × Added a change old new
+Passes (Pairs op a b) values y g old new =
+    (x : Tensor) × (z : Tensor) × (left : Tensor) × (right : Tensor) × (mid : Changes)
+      × (get_elem? values a ≡ Some x) × (get_elem? values b ≡ Some z)
+      × (left.shape ≡ x.shape) × Left op x.shape x.values z.shape z.values y.shape g.values left.values
+      × (right.shape ≡ z.shape) × Right op x.shape x.values z.shape z.values y.shape y.values g.values right.values
+      × Added a left old mid × Added b right mid new
+Passes (Product a b) values y g old new =
+    (x : Tensor) × (z : Tensor) × (left : Tensor) × (right : Tensor) × (mid : Changes)
+      × (get_elem? values a ≡ Some x) × (get_elem? values b ≡ Some z)
+      × Rows z.shape z.values g.shape g.values left.shape left.values
+      × Columns x.shape x.values g.shape g.values right.shape right.values
+      × Added a left old mid × Added b right mid new
+Passes (Along axis a) values y g old new =
+    (x : Tensor) × (change : Tensor) × (get_elem? values a ≡ Some x) × (change.shape ≡ x.shape)
+      × Spread g.shape g.values change.shape change.values × Added a change old new
+
+-- The array at `k` passes its change on, if one has reached it.
+abbrev pub Sent : (steps : List Step) (values : List Tensor) (k : ℕ) (old new : Changes) → Type 0
+Sent steps values k old new =
+    ((get_elem? old k ≡ Some None) × (new ≡ old))
+      ⊎ ((step : Step) × (y : Tensor) × (g : Tensor)
+          × (get_elem? steps k ≡ Some step) × (get_elem? values k ≡ Some y) × (get_elem? old k ≡ Some (Some g))
+          × Passes step values y g old new)
+
+-- The first `count` arrays pass their changes on, from the last to the first.
+abbrev pub Walked : (steps : List Step) (values : List Tensor) (count : ℕ) (old new : Changes) → Type 0
+Walked steps values zero old new = new ≡ old
+Walked steps values (suc k) old new = (mid : Changes) × Sent steps values k old mid × Walked steps values k mid new
+
+-- The array at `from` starts with a change of one, and no other has any.
+abbrev pub Backward : (steps : List Step) (values : List Tensor) (from : ℕ) (out : Changes) → Type 0
+Backward steps values from out =
+    (y : Tensor) × (seed : Tensor) × (get_elem? values from ≡ Some y) × (seed.shape ≡ y.shape)
+      × (length seed.values ≡ 1) × (number (item seed.values 0) ≡ one)
+      × Walked steps values (suc from) (set (replicate (length values) None) from (Some seed)) out
+
+-- What an array made by an operation has to be.
+abbrev pub Maps : (op : Unary) (a : ℕ) (values : List Tensor) (made : Tensor) → Type 0
+Maps op a values made =
+    (x : Tensor) × (get_elem? values a ≡ Some x) × (made.shape ≡ x.shape) × Mapped op x.values made.values
+
+abbrev pub Combines : (op : Binary) (a b : ℕ) (values : List Tensor) (made : Tensor) → Type 0
+Combines op a b values made =
+    (x : Tensor) × (z : Tensor) × (get_elem? values a ≡ Some x) × (get_elem? values b ≡ Some z)
+      × Combined op x.shape x.values z.shape z.values made.shape made.values
+
+abbrev pub Multiplies : (a b : ℕ) (values : List Tensor) (made : Tensor) → Type 0
+Multiplies a b values made =
+    (x : Tensor) × (z : Tensor) × (get_elem? values a ≡ Some x) × (get_elem? values b ≡ Some z)
+      × Multiplied x.shape x.values z.shape z.values made.shape made.values
+
+abbrev pub Adds : (axis a : ℕ) (values : List Tensor) (made : Tensor) → Type 0
+Adds axis a values made =
+    (x : Tensor) × (get_elem? values a ≡ Some x) × Folded Sum axis x.shape x.values made.shape made.values
+
+-- One more step and the array that it made are at the end, and the rest is the same.
+abbrev pub Recorded : (step : Step) (Made : Tensor → Type 0) (steps : List Step) (values : List Tensor)
+    (steps-new : List Step) (values-new : List Tensor) (at : ℕ) → Type 0
+Recorded step Made steps values steps-new values-new at =
+    (made : Tensor) × Made made × (at ≡ length values)
+      × (steps-new ≡ steps ++ step ∷ []) × (values-new ≡ values ++ made ∷ [])

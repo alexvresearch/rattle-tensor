@@ -5,7 +5,8 @@ workers kernels
 slopes kernels
 stretching kernels,shapes
 tensors kernels,shapes,stretching,workers
-gradients kernels,shapes,slopes,stretching,tensors,workers'
+gradients kernels,shapes,slopes,stretching,tensors,workers
+tapes gradients,kernels,shapes,slopes,stretching,tensors,workers'
 
 names=$(echo "$crates" | cut -d' ' -f1)
 sources=$(for name in $names; do echo "$name/src"; done)

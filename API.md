@@ -32,6 +32,27 @@ A shape and its cells in row-major order. A shape without axes has one cell.
 Dividing by zero gives an infinity or
 a NaN, as for any 64-bit float.
 
+## `Tape`
+
+Records operations on arrays. Each array has a place, counted from zero, and
+operations take and return places.
+
+| Method | Result |
+| --- | --- |
+| `Tape::new()` | A tape without arrays |
+| `input(value)` | The place of an array that isn't made from others |
+| `map(op, x)` | The place of a function of each cell |
+| `combine(op, a, b)` | The place of `op` on each pair of cells, with broadcasting |
+| `matmul(a, b, threads)` | The place of a matrix product |
+| `sum(x, axis)` | The place of a sum along an axis. The axis stays, with length one |
+| `value(place)` | The array at a place, or `None` |
+| `backward(place, threads)` | How the array at `place` changes with each array on the tape. It must have one cell, or the result is `Error::Shape`. An array that it doesn't depend on has `None` |
+
+An operation gives the same errors as on `Tensor`, and `Error::Mismatch` for a
+place that doesn't exist. `Relu` and `Abs` have slope zero at zero, and
+comparisons have slope zero everywhere. When both cells are equal, `Max` and
+`Min` pass the whole change to the right one.
+
 ## `broadcast(a, b)`
 
 The shape that two shapes broadcast to, as in NumPy, or `None`. Axes are matched

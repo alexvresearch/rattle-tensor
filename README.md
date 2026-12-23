@@ -19,8 +19,7 @@ operation is proved as it is added.
 
 > [!NOTE]
 > This is an early version without a release. Names can still change.
-> Gradients and neural network layers are [planned](ROADMAP.md) and not
-> available yet.
+> Neural network layers are [planned](ROADMAP.md) and not available yet.
 
 ## What works today
 
@@ -43,6 +42,7 @@ operation is proved as it is added.
 | Do the same with one number | `scale` |
 | Add up all cells | `sum` |
 | Find the shape that two shapes broadcast to | `broadcast` |
+| Record operations and find the gradient of each input | `Tape` |
 
 `combine` matches axes from the last one, and repeats an axis of length one.
 
@@ -93,6 +93,16 @@ Some(11.0)
 
 The first order costs 9 and weighs 1. The second costs 22 and weighs 3.5.
 
+## Gradients
+
+A `Tape` records operations and then finds how its result changes with each
+input. [This example](examples/gradients.rt) fits a line to four points by
+following the gradient. Run it with `./run examples/gradients.rt`:
+
+```text
+y = 2.000x + 1.000
+```
+
 ## What the proofs say
 
 A contract names the exact 64-bit operations behind a result and their
@@ -100,6 +110,10 @@ order. For `matmul`, each cell is its row times its column, summed from the
 first term to the last, and each step multiplies and adds with one rounding.
 The proofs make no claim about the distance to a real-number result, and they
 don't cover speed.
+
+For `Tape`, they cover each recorded operation and the whole walk backwards.
+That the slope formula of each operation is its true derivative is only tested,
+against small numeric steps.
 
 ## Speed
 

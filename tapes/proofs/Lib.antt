@@ -1,0 +1,167 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.tapes.crate.needs {𝓁} as goal
+use Rattle.tapes.specs as specs
+use Rattle.gradients.specs as gradient_specs
+use Rattle.kernels.specs as kernel_specs
+use Rattle.tensors.specs as tensor_specs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
+from Rattle.tapes.types use Along, Input, Pairs, Product, Step
+from Rattle.tensors.types use Tensor
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, length-append, length-replicate, replicate, set
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+pub ruleset default_tactic = (auto)
+
+-- One more at the end of equal items.
+more : (n : ℕ) (x : Option Tensor) → replicate n x ++ x ∷ [] ≡ replicate (suc n) x
+unfolding replicate
+more zero x = refl
+more (suc n) x = ap (λ it. x ∷ it) (more n x)
+
+pub impl-Tape-backward-loop-grads-preserved : goal.impl-Tape-backward-loop-grads-preserved-goal
+impl-Tape-backward-loop-grads-preserved known =
+    let old = known.loop-grads.grads in
+    let pushed = known.push-2.ensures.value in
+    let grown : length known.borrow-push-2.new ≡ suc (length old) =
+      ap length pushed ∙ length-append old (None ∷ []) ∙ (let it : length old + 1 ≡ suc (length old) = omega in it) in
+    let test = known.loop-grads-test.is in
+    let a = known.len-2.ensures.value in
+    let b = known.len-3.ensures.value in
+    record {
+      inside = omega only (grown, test, a, b);
+      empty = pushed ∙ ap (λ it. it ++ None ∷ []) known.loop-grads.invariant.empty ∙ more (length old) None
+        ∙ ap (λ it. replicate it None) (sym grown);
+    }
+
+pub impl-Tape-backward-loop-k-preserved : goal.impl-Tape-backward-loop-k-preserved-goal
+impl-Tape-backward-loop-k-preserved known =
+    let steps = known.args.self.now.steps in
+    let values = known.args.self.now.values in
+    let j = known.k-2.result in
+    let old = known.loop-k.grads in
+    let mid = known.in-Ok-send.field-0 in
+    let before = known.loop-k.invariant in
+    let inside = before.inside in
+    let next = known.k-2.is in
+    let test = known.loop-k-test.is in
+    let up : suc j ≡ known.loop-k.k = omega only (next, test) in
+    let sent : specs.Sent steps values j old mid =
+      subst (λ x. specs.Sent x values j old mid) known.deref-2.ensures.value
+        (subst (λ x. specs.Sent known.deref-2.result.now x j old mid) known.deref-3.ensures.value (known.send.ensures.sent mid known.in-Ok-send.is)) in
+    record {
+      inside = omega only (inside, next);
+      long = known.send.ensures.long mid known.in-Ok-send.is ∙ before.long;
+      rest = λ new walked. before.rest new (subst (λ n. specs.Walked steps values n old new) up (mid, sent, walked));
+    }
+
+pub impl-Tape-backward-returns-clause-walked : goal.impl-Tape-backward-returns-clause-walked-goal
+impl-Tape-backward-returns-clause-walked known it is =
+    let steps = known.args.self.now.steps in
+    let values = known.args.self.now.values in
+    let from = known.args.from in
+    let seed = known.in-Ok.field-0 in
+    let last = known.loop-k.grads in
+    let same : it ≡ last = grind only is in
+    let kept = known.new.ensures.kept seed known.in-Ok.is in
+    let one : seed.values ≡ _ ∷ [] = kept.1 ∙ known.push.ensures.value ∙ ap (λ x. x ++ _ ∷ []) known.new-one.ensures.value in
+    let filled : known.loop-grads.grads ≡ replicate (length values) None =
+      known.loop-grads.invariant.empty
+        ∙ ap (λ n. replicate n None) (let inside = known.loop-grads.invariant.inside in let test = known.loop-grads-test.is in
+            let a = known.len-2.ensures.value in let b = known.len-3.ensures.value in
+            let it : length known.loop-grads.grads ≡ length values = omega only (inside, test, a, b) in it) in
+    let start : known.borrow-deref_mut.new ≡ set (replicate (length values) None) from (Some seed) =
+      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ x. set x from (Some seed)) (known.deref_mut.ensures.before ∙ filled) in
+    let end : 0 ≡ known.loop-k.k = let test = known.loop-k-test.is in omega only test in
+    let walked : specs.Walked steps values (suc from) known.borrow-deref_mut.new last =
+      known.loop-k.invariant.rest last (subst (λ n. specs.Walked steps values n last last) end refl) in
+    ( known.element-value.value, seed
+    , ap (λ x. get_elem? x from) (sym known.deref.ensures.value) ∙ known.element-value.is
+    , kept.0 ∙ all_equal same-number _ _ known.to_vec-shape.ensures.value ∙ known.shape.ensures.value
+    , ap length one
+    , ap (λ x. kernel_specs.number (kernel_specs.item x 0)) one
+    , subst (specs.Walked steps values (suc from) (set (replicate (length values) None) from (Some seed))) (sym same)
+        (subst (λ x. specs.Walked steps values (suc from) x last) start walked))
+
+-- ---- One step back
+
+-- The step is the one that was matched, and the change is the one that was found.
+
+pub send-returns-in-Input-clause-sent : goal.send-returns-in-Input-clause-sent-goal
+send-returns-in-Input-clause-sent known it is =
+    let old = known.args.grads in
+    let k = known.args.k in
+    let values = known.args.values.now in
+    let g = known.in-Some.field-0 in
+    let changed : get_elem? old k ≡ Some (Some g) =
+      ap (λ x. get_elem? x k) (sym known.deref-g.ensures.value) ∙ known.element-value.is ∙ ap Some known.in-Some.is in
+    let there : get_elem? values k ≡ Some (get_or values k g) =
+      get_elem?-eq-get_or values g (let a = known.if-k-len-else-k-len.is in let b = known.len-else-k-len.ensures.value in
+        let it : k < length values = omega only (a, b) in it) in
+    let same : it ≡ old = grind only is in
+    inr (Input, get_or values k g, g, known.element-steps.is ∙ ap Some known.in-Input.is, there, changed, same)
+
+pub send-returns-in-Pairs-clause-sent : goal.send-returns-in-Pairs-clause-sent-goal
+send-returns-in-Pairs-clause-sent known it is =
+    let old = known.args.grads in
+    let k = known.args.k in
+    let values = known.args.values.now in
+    let g = known.in-Some.field-0 in
+    let changed : get_elem? old k ≡ Some (Some g) =
+      ap (λ x. get_elem? x k) (sym known.deref-g.ensures.value) ∙ known.element-value.is ∙ ap Some known.in-Some.is in
+    let made = known.in-Pairs in
+    let left = known.in-Ok-through_left.field-0 in
+    let right = known.in-Ok-through_right.field-0 in
+    let mid = known.in-Ok-add.field-0 in
+    let one = known.through_left.ensures.passed left known.in-Ok-through_left.is in
+    let two = known.through_right.ensures.passed right known.in-Ok-through_right.is in
+    inr (Pairs made.field-0 made.field-1 made.field-2, known.element-values-3.value, g
+      , known.element-steps.is ∙ ap Some made.is, known.element-values-3.is, changed
+      , (known.element-values.value, known.element-values-2.value, left, right, mid
+        , known.element-values.is, known.element-values-2.is, one.0, one.1, two.0, two.1
+        , known.add-in-Pairs.ensures.added mid known.in-Ok-add.is, known.add-in-Pairs-2.ensures.added it is))
+
+pub send-returns-in-Product-clause-sent : goal.send-returns-in-Product-clause-sent-goal
+send-returns-in-Product-clause-sent known it is =
+    let old = known.args.grads in
+    let k = known.args.k in
+    let values = known.args.values.now in
+    let g = known.in-Some.field-0 in
+    let changed : get_elem? old k ≡ Some (Some g) =
+      ap (λ x. get_elem? x k) (sym known.deref-g.ensures.value) ∙ known.element-value.is ∙ ap Some known.in-Some.is in
+    let there : get_elem? values k ≡ Some (get_or values k g) =
+      get_elem?-eq-get_or values g (let a = known.if-k-len-else-k-len.is in let b = known.len-else-k-len.ensures.value in
+        let it : k < length values = omega only (a, b) in it) in
+    let made = known.in-Product in
+    let left = known.in-Ok-through_rows.field-0 in
+    let right = known.in-Ok-through_columns.field-0 in
+    let mid = known.in-Ok-add-2.field-0 in
+    inr (Product made.field-0 made.field-1, get_or values k g, g
+      , known.element-steps.is ∙ ap Some made.is, there, changed
+      , (known.element-values-2.value, known.element-values.value, left, right, mid
+        , known.element-values-2.is, known.element-values.is
+        , known.through_rows.ensures.passed left known.in-Ok-through_rows.is, known.through_columns.ensures.passed right known.in-Ok-through_columns.is
+        , known.add-in-Product.ensures.added mid known.in-Ok-add-2.is, known.add-in-Product-2.ensures.added it is))
+
+pub send-returns-in-Along-clause-sent : goal.send-returns-in-Along-clause-sent-goal
+send-returns-in-Along-clause-sent known it is =
+    let old = known.args.grads in
+    let k = known.args.k in
+    let values = known.args.values.now in
+    let g = known.in-Some.field-0 in
+    let changed : get_elem? old k ≡ Some (Some g) =
+      ap (λ x. get_elem? x k) (sym known.deref-g.ensures.value) ∙ known.element-value.is ∙ ap Some known.in-Some.is in
+    let there : get_elem? values k ≡ Some (get_or values k g) =
+      get_elem?-eq-get_or values g (let a = known.if-k-len-else-k-len.is in let b = known.len-else-k-len.ensures.value in
+        let it : k < length values = omega only (a, b) in it) in
+    let made = known.in-Along in
+    let change = known.in-Ok-through_sum.field-0 in
+    let one = known.through_sum.ensures.passed change known.in-Ok-through_sum.is in
+    inr (Along made.field-0 made.field-1, get_or values k g, g
+      , known.element-steps.is ∙ ap Some made.is, there, changed
+      , (known.element-values.value, change, known.element-values.is, one.0, one.1, known.add-in-Along.ensures.added it is))

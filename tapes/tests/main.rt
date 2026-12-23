@@ -1,0 +1,83 @@
+use tapes::Tape;
+use tensors::{Binary, Error, Tensor, Unary};
+
+fn numbers(shape: &[usize], add: usize) -> Tensor {
+    let count = shape.iter().product::<usize>();
+    Tensor::new(shape.to_vec(), (0..count).map(|i| ((i * 37 + add) % 101) as f64 / 100.0 - 0.4).collect()).unwrap()
+}
+
+/// Two layers and a mean of squares. `w` is used twice.
+fn network(inputs: &[Tensor], threads: usize) -> (Tape, usize) {
+    let mut tape = Tape::new();
+    let places: Vec<usize> = inputs.iter().map(|it| tape.input(it.clone())).collect();
+    let (x, w, b, v, want) = (places[0], places[1], places[2], places[3], places[4]);
+    let first = tape.matmul(x, w, threads).unwrap();
+    let first = tape.combine(Binary::Add, first, b).unwrap();
+    let first = tape.map(Unary::Tanh, first).unwrap();
+    let second = tape.matmul(first, v, threads).unwrap();
+    let miss = tape.combine(Binary::Sub, second, want).unwrap();
+    let squares = tape.combine(Binary::Mul, miss, miss).unwrap();
+    let rows = tape.sum(squares, 1).unwrap();
+    let loss = tape.sum(rows, 0).unwrap();
+    let sizes = tape.combine(Binary::Mul, w, w).unwrap();
+    let sizes = tape.sum(sizes, 0).unwrap();
+    let sizes = tape.sum(sizes, 1).unwrap();
+    let total = tape.combine(Binary::Add, loss, sizes).unwrap();
+    (tape, total)
+}
+
+fn main() {
+    let inputs = [numbers(&[6, 3], 1), numbers(&[3, 4], 20), numbers(&[4], 50), numbers(&[4, 2], 70), numbers(&[6, 2], 90)];
+    let (tape, total) = network(&inputs, 1);
+    let grads = tape.backward(total, 1).unwrap();
+    assert_eq!(tape.backward(total, 4).unwrap(), grads);
+    let step = 1e-6;
+    for (place, input) in inputs.iter().enumerate() {
+        let grad = grads[place].as_ref().unwrap();
+        assert_eq!(grad.shape(), input.shape());
+        for i in 0..input.data().len() {
+            let moved = |by: f64| {
+                let mut inputs = inputs.clone();
+                let mut cells = input.data().to_vec();
+                cells[i] += by;
+                inputs[place] = Tensor::new(input.shape().to_vec(), cells).unwrap();
+                let (tape, total) = network(&inputs, 1);
+                tape.value(total).unwrap().data()[0]
+            };
+            let slope = (moved(step) - moved(-step)) / (2.0 * step);
+            assert!((slope - grad.data()[i]).abs() < 1e-6 * (1.0 + slope.abs()), "input {place}, cell {i}: {} against {slope}", grad.data()[i]);
+        }
+    }
+
+    // Following the gradient makes the loss smaller.
+    let mut inputs = inputs;
+    let before = tape.value(total).unwrap().data()[0];
+    for _ in 0..200 {
+        let (tape, total) = network(&inputs, 1);
+        let grads = tape.backward(total, 1).unwrap();
+        for place in 1..4 {
+            let change = grads[place].as_ref().unwrap().scale(Binary::Mul, 0.02);
+            inputs[place] = inputs[place].combine(Binary::Sub, &change).unwrap();
+        }
+    }
+    let (tape, total) = network(&inputs, 1);
+    let after = tape.value(total).unwrap().data()[0];
+    assert!(after < before / 2.0, "{before} to {after}");
+
+    // An array that the result doesn't use has no gradient.
+    let mut tape = Tape::new();
+    let unused = tape.input(numbers(&[2], 1));
+    let one = tape.input(numbers(&[1], 1));
+    let twice = tape.combine(Binary::Add, one, one).unwrap();
+    let after = tape.map(Unary::Exp, twice).unwrap();
+    let grads = tape.backward(twice, 1).unwrap();
+    assert!(grads[unused].is_none() && grads[after].is_none());
+    assert_eq!(grads[one].as_ref().unwrap().data(), [2.0]);
+
+    assert_eq!(tape.backward(unused, 1), Err(Error::Shape));
+    assert_eq!(tape.backward(9, 1), Err(Error::Mismatch));
+    assert_eq!(tape.map(Unary::Exp, 9), Err(Error::Mismatch));
+    assert_eq!(tape.sum(one, 1), Err(Error::Mismatch));
+    assert!(tape.value(9).is_none());
+    println!("tapes ok");
+}

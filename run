@@ -32,7 +32,7 @@ case "${1-example}" in
             docker run --rm -i --network none --cap-drop ALL --platform linux/amd64 "$image" \
                 sh -c 'cat >/tmp/app; chmod +x /tmp/app; exec /tmp/app'
         ;;
-    test) for name in $names; do compile "$name/tests/main.rt"; done ;;
+    test) for name in $names; do compile "$name/tests/main.rt"; done; compile examples/gradients.rt ;;
     prove)
         COPYFILE_DISABLE=1 tar -cf - MODULE.bazel BUILD.bazel crates.sh src $names |
             docker run --rm -i --network none --cap-drop ALL --platform linux/amd64 "$image" sh -ec '

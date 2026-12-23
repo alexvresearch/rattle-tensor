@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "tapes",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//gradients:gradients",
+        "//kernels:kernels",
+        "//shapes:shapes",
+        "//slopes:slopes",
+        "//stretching:stretching",
+        "//tensors:tensors",
+        "//workers:workers",
+        "@rattle//library/std",
+    ],
+)
