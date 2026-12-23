@@ -1,0 +1,153 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.optimizers.crate.needs {𝓁} as goal
+use Rattle.optimizers.specs as specs
+use Rattle.kernels.specs as kernel_specs
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from RattleGenerated.Prelude use Some
+from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
+from RattleIeee.Arithmetic use div, mul, sqrt, sub
+from RattleIeee.Float use Float, binary64
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, length, length-append
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+pub ruleset default_tactic = (auto)
+
+read : (list : List Float) (i : ℕ) (x : Float) → get_elem? list i ≡ Some x → get_or list i kernel_specs.none ≡ x
+read list i x at =
+    let same = get_elem?-eq-get_or list kernel_specs.none (at_bound list i at) in grind only (same, at)
+
+last-item : (list : List Float) (x : Float) (i : ℕ) → i ≡ length list → kernel_specs.item (list ++ [ x ]) i ≡ x
+last-item list x i is =
+    get_or-append_right list [ x ] kernel_specs.none i (omega only is)
+      ∙ ap (λ it. get_or [ x ] it kernel_specs.none) (let it : i - length list ≡ 0 = omega only is in it)
+
+each-next : (gives : ℕ → Float) (i : ℕ) (out : List Float) (x : Float)
+    → kernel_specs.Each gives i out → kernel_specs.number x ≡ gives i → kernel_specs.Each gives (i + 1) (out ++ [ x ])
+each-next gives i out x before now =
+    let long = before.0 in
+    ( length-append out [ x ] ∙ ap (λ it. it + 1) long
+    , λ k less.
+        let cases : (k < i) ⊎ (k ≡ i) = omega only less in
+        elim cases [
+          | inl old ↦ ap kernel_specs.number (get_or-append out [ x ] kernel_specs.none k (omega only (old, long))) ∙ before.1 k old
+          | inr new ↦ ap kernel_specs.number (last-item out x k (omega only (new, long))) ∙ now ∙ ap gives (sym new)
+          ] )
+
+
+pub descend-loop-i-preserved : goal.descend-loop-i-preserved-goal
+descend-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let next = known.i.is in
+    let w-is = read known.args.w.now i known.element-w.value known.element-w.is in
+    let g-is = read known.args.g.now i known.element-g.value known.element-g.is in
+    let gives = specs.each_descend known.args.w.now known.args.g.now known.args.rate in
+    let cell : kernel_specs.number known.descend_cell.result ≡ gives i =
+      known.descend_cell.ensures.value
+        ∙ ap (λ it. specs.descend it known.element-g.value known.args.rate) (sym w-is)
+        ∙ ap (λ it. specs.descend (kernel_specs.item known.args.w.now i) it known.args.rate) (sym g-is) in
+    record {
+      inside = let less = at_bound known.args.w.now i known.element-w.is in omega only (less, next);
+      each = subst (λ n. kernel_specs.Each gives n known.borrow-push.new) (sym next)
+        (subst (kernel_specs.Each gives (i + 1)) (sym known.push.ensures.value)
+          (each-next gives i known.loop-i.out known.descend_cell.result known.loop-i.invariant.each cell));
+    }
+
+pub blend-loop-i-preserved : goal.blend-loop-i-preserved-goal
+blend-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let next = known.i.is in
+    let old-is = read known.args.old.now i known.element-old.value known.element-old.is in
+    let g-is = read known.args.g.now i known.element-g.value known.element-g.is in
+    let gives = specs.each_blend known.args.old.now known.args.g.now known.args.keep known.args.part in
+    let cell : kernel_specs.number known.blend_cell.result ≡ gives i =
+      known.blend_cell.ensures.value
+        ∙ ap (λ it. specs.blend it known.element-g.value known.args.keep known.args.part) (sym old-is)
+        ∙ ap (λ it. specs.blend (kernel_specs.item known.args.old.now i) it known.args.keep known.args.part) (sym g-is) in
+    record {
+      inside = let less = at_bound known.args.old.now i known.element-old.is in omega only (less, next);
+      each = subst (λ n. kernel_specs.Each gives n known.borrow-push.new) (sym next)
+        (subst (kernel_specs.Each gives (i + 1)) (sym known.push.ensures.value)
+          (each-next gives i known.loop-i.out known.blend_cell.result known.loop-i.invariant.each cell));
+    }
+
+pub blend_squares-loop-i-preserved : goal.blend_squares-loop-i-preserved-goal
+blend_squares-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let next = known.i.is in
+    let old-is = read known.args.old.now i known.element-old.value known.element-old.is in
+    let g-is = read known.args.g.now i known.element-g.value known.element-g.is in
+    let gives = specs.each_blend_squares known.args.old.now known.args.g.now known.args.keep known.args.part in
+    let cell : kernel_specs.number known.blend_squares_cell.result ≡ gives i =
+      known.blend_squares_cell.ensures.value
+        ∙ ap (λ it. specs.blend_squares it known.element-g.value known.args.keep known.args.part) (sym old-is)
+        ∙ ap (λ it. specs.blend_squares (kernel_specs.item known.args.old.now i) it known.args.keep known.args.part) (sym g-is) in
+    record {
+      inside = let less = at_bound known.args.old.now i known.element-old.is in omega only (less, next);
+      each = subst (λ n. kernel_specs.Each gives n known.borrow-push.new) (sym next)
+        (subst (kernel_specs.Each gives (i + 1)) (sym known.push.ensures.value)
+          (each-next gives i known.loop-i.out known.blend_squares_cell.result known.loop-i.invariant.each cell));
+    }
+
+pub adapt-loop-i-preserved : goal.adapt-loop-i-preserved-goal
+adapt-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let next = known.i.is in
+    let w-is = read known.args.w.now i known.element-w.value known.element-w.is in
+    let m-is = read known.args.m.now i known.element-m.value known.element-m.is in
+    let s-is = read known.args.s.now i known.element-s.value known.element-s.is in
+    let gives = specs.each_adapt known.args.w.now known.args.m.now known.args.s.now known.args.rate known.args.scale known.args.small in
+    let cell : kernel_specs.number known.adapt_cell.result ≡ gives i =
+      known.adapt_cell.ensures.value
+        ∙ ap (λ it. specs.adapt it known.element-m.value known.element-s.value known.args.rate known.args.scale known.args.small) (sym w-is)
+        ∙ ap (λ it. specs.adapt (kernel_specs.item known.args.w.now i) it known.element-s.value known.args.rate known.args.scale known.args.small) (sym m-is)
+        ∙ ap (λ it. specs.adapt (kernel_specs.item known.args.w.now i) (kernel_specs.item known.args.m.now i) it known.args.rate known.args.scale known.args.small) (sym s-is) in
+    record {
+      inside = let less = at_bound known.args.w.now i known.element-w.is in omega only (less, next);
+      each = subst (λ n. kernel_specs.Each gives n known.borrow-push.new) (sym next)
+        (subst (kernel_specs.Each gives (i + 1)) (sym known.push.ensures.value)
+          (each-next gives i known.loop-i.out known.adapt_cell.result known.loop-i.invariant.each cell));
+    }
+
+pub impl-Adam-step-returns-clause-moved : goal.impl-Adam-step-returns-clause-moved-goal
+impl-Adam-step-returns-clause-moved known it is =
+    let w = known.args.weights.now.values in
+    let g = known.args.gradient.now.values in
+    let old = known.args.self.old in
+    let made = known.new-10.ensures.kept it is in
+    let unit = known.new-one.ensures.value in
+    let part = known.plain-part.result in
+    let part-squares = known.plain-part_squares.result in
+    let rate = known.plain-rate.result in
+    let scale = known.plain-scale.result in
+    let means = known.blend-means.result in
+    let squares = known.blend_squares-squares.result in
+    let blended : kernel_specs.Each (specs.each_blend old.means g specs.keep part) (length old.means) means =
+      subst (λ x. kernel_specs.Each (specs.each_blend x g specs.keep part) (length x) means) known.deref.ensures.value
+        (subst (λ x. kernel_specs.Each (specs.each_blend known.deref.result.now x specs.keep part) (length known.deref.result.now) means)
+          known.data-3.ensures.value known.blend-means.ensures.value) in
+    let blended-squares : kernel_specs.Each (specs.each_blend_squares old.squares g specs.keep-squares part-squares) (length old.squares) squares =
+      subst (λ x. kernel_specs.Each (specs.each_blend_squares x g specs.keep-squares part-squares) (length x) squares) known.deref-2.ensures.value
+        (subst (λ x. kernel_specs.Each (specs.each_blend_squares known.deref-2.result.now x specs.keep-squares part-squares) (length known.deref-2.result.now) squares)
+          known.data-4.ensures.value known.blend_squares-squares.ensures.value) in
+    let gives : (w m s : List Float) → ℕ → Float = λ w m s. specs.each_adapt w m s rate scale specs.small in
+    let adapted : kernel_specs.Each (gives w means squares) (length w) it.values =
+      subst (kernel_specs.Each (gives w means squares) (length w)) (sym made.1)
+        (subst (λ x. kernel_specs.Each (gives x means squares) (length x) known.adapt-made.result) known.data-5.ensures.value
+          (subst (λ x. kernel_specs.Each (gives known.data-5.result.now x squares) (length known.data-5.result.now) known.adapt-made.result) known.deref-3.ensures.value
+            (subst (λ x. kernel_specs.Each (gives known.data-5.result.now known.deref-3.result.now x) (length known.data-5.result.now) known.adapt-made.result)
+              known.deref-4.ensures.value known.adapt-made.ensures.value))) in
+    ( made.0 ∙ all_equal same-number _ _ known.to_vec.ensures.value ∙ known.shape.ensures.value
+    , subst (λ new. specs.Adapted w g old new it.values) (sym known.end-self)
+        ( part, part-squares, rate, scale, refl
+        , known.plain-kept.ensures.value ∙ ap₂ (mul binary64) known.new.ensures.value known.new-2.ensures.value
+        , known.plain-kept_squares.ensures.value ∙ ap₂ (mul binary64) known.new-3.ensures.value known.new-4.ensures.value
+        , known.plain-part.ensures.value ∙ ap₂ (sub binary64) unit known.new-5.ensures.value
+        , known.plain-part_squares.ensures.value ∙ ap₂ (sub binary64) unit known.new-6.ensures.value
+        , known.plain-rate.ensures.value ∙ ap₂ (div binary64) known.new-7.ensures.value (ap₂ (sub binary64) unit known.new-8.ensures.value)
+        , known.plain-scale.ensures.value ∙ known.sqrt.ensures.value ∙ ap (sqrt binary64) (ap₂ (sub binary64) unit known.new-9.ensures.value)
+        , blended, blended-squares, adapted))

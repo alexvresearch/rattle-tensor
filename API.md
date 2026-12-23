@@ -54,6 +54,20 @@ place that doesn't exist. `Relu` and `Abs` have slope zero at zero, and
 comparisons have slope zero everywhere. When both cells are equal, `Max` and
 `Min` pass the whole change to the right one.
 
+## Optimizers
+
+Each takes an array and its gradient, and returns the changed array.
+`Error::Mismatch` if the lengths differ.
+
+| Call | Result |
+| --- | --- |
+| `descent(&weights, &gradient, rate)` | Each cell less `rate` times its gradient |
+| `Momentum::new(&weights, rate, keep)` | Descent that keeps a part of its speed. `keep` is usually 0.9 |
+| `Adam::new(&weights, rate)` | Adam with 0.9, 0.999 and 0.00000001. `rate` is usually 0.001 |
+| `step(&weights, &gradient)` on either | The array after one step |
+
+A `Momentum` or an `Adam` remembers earlier steps, so make one for each array.
+
 ## `broadcast(a, b)`
 
 The shape that two shapes broadcast to, as in NumPy, or `None`. Axes are matched

@@ -43,6 +43,7 @@ operation is proved as it is added.
 | Add up all cells | `sum` |
 | Find the shape that two shapes broadcast to | `broadcast` |
 | Record operations and find the gradient of each input | `Tape` |
+| Change weights along their gradients | `descent`, `Momentum`, `Adam` |
 
 `combine` matches axes from the last one, and repeats an axis of length one.
 
@@ -204,7 +205,15 @@ written by hand for this network, without a tape:
 | 512, 256, 128, 10 | 4.48 ms | 4.28 ms |
 | 1024, 784, 256, 10 | 47 ms | 39 ms |
 
-Run `./run bench` with `matmul`, `elementwise`, `functions`, `axes`, `moves`, `stacks` or `gradients` for this library's
+One step of each optimizer, on one thread:
+
+| Step | 1,000 cells | NumPy | 100,000 cells | NumPy | 1,000,000 cells | NumPy |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `descent` | 0.2 µs | 1.3 µs | 33.8 µs | 44.8 µs | 0.36 ms | 0.70 ms |
+| `Momentum` | 0.5 µs | 2.3 µs | 68.1 µs | 78.9 µs | 0.70 ms | 1.28 ms |
+| `Adam` | 1.2 µs | 8.3 µs | 0.16 ms | 0.25 ms | 1.60 ms | 3.67 ms |
+
+Run `./run bench` with `matmul`, `elementwise`, `functions`, `axes`, `moves`, `stacks`, `gradients` or `optimizers` for this library's
 times, and the Python files in [`benches`](benches) for NumPy's.
 
 ## Contributing

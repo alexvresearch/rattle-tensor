@@ -5,6 +5,7 @@ rattle_library(
     visibility = ["//visibility:public"],
     deps = [
         "//kernels:kernels",
+        "//optimizers:optimizers",
         "//shapes:shapes",
         "//tapes:tapes",
         "//tensors:tensors",

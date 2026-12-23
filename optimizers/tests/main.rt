@@ -1,0 +1,72 @@
+use optimizers::{descent, Adam, Momentum};
+use tensors::{Error, Tensor};
+
+fn array(values: Vec<f64>) -> Tensor {
+    Tensor::new(vec![values.len()], values).unwrap()
+}
+
+/// The gradient of the squared distance to 1, 2 and so on, with axes of
+/// different steepness.
+fn slope(at: &Tensor) -> Tensor {
+    array(at.data().iter().enumerate().map(|(i, x)| 2.0 * (i + 1) as f64 * (x - (i + 1) as f64)).collect())
+}
+
+fn near(got: &Tensor, want: &[f64], by: f64) {
+    assert_eq!(got.data().len(), want.len());
+    for (a, b) in got.data().iter().zip(want) {
+        assert!((a - b).abs() <= by, "{a} against {b}");
+    }
+}
+
+fn main() {
+    let start = array(vec![5.0, -3.0, 0.5]);
+    let goal = [1.0, 2.0, 3.0];
+
+    let once = descent(&start, &slope(&start), 0.1).unwrap();
+    near(&once, &[4.2, -1.0, 2.0], 1e-12);
+    let mut at = start.clone();
+    for _ in 0..200 { at = descent(&at, &slope(&at), 0.1).unwrap(); }
+    near(&at, &goal, 1e-9);
+
+    // Momentum, beside the same steps on plain numbers.
+    let mut momentum = Momentum::new(&start, 0.02, 0.9);
+    let (mut at, mut plain, mut speed) = (start.clone(), start.data().to_vec(), vec![0.0; 3]);
+    for _ in 0..500 {
+        let gradient = slope(&at);
+        at = momentum.step(&at, &gradient).unwrap();
+        for i in 0..3 {
+            speed[i] = 0.9 * speed[i] + gradient.data()[i];
+            plain[i] -= 0.02 * speed[i];
+        }
+        near(&at, &plain, 1e-12);
+    }
+    near(&at, &goal, 1e-6);
+
+    // Adam. The first step is the rate, whatever the size of the gradient.
+    let mut adam = Adam::new(&start, 0.05);
+    let once = adam.step(&start, &array(vec![1000.0, -0.001, 3.0])).unwrap();
+    near(&once, &[4.95, -2.95, 0.45], 1e-6);
+    let mut adam = Adam::new(&start, 0.05);
+    let (mut at, mut plain) = (start.clone(), start.data().to_vec());
+    let (mut means, mut squares) = (vec![0.0f64; 3], vec![0.0f64; 3]);
+    for t in 1..2000 {
+        let gradient = slope(&at);
+        at = adam.step(&at, &gradient).unwrap();
+        for i in 0..3 {
+            let g = gradient.data()[i];
+            means[i] = 0.9 * means[i] + 0.1 * g;
+            squares[i] = 0.999 * squares[i] + 0.001 * g * g;
+            let mean = means[i] / (1.0 - 0.9f64.powi(t));
+            let square = squares[i] / (1.0 - 0.999f64.powi(t));
+            plain[i] -= 0.05 * mean / (square.sqrt() + 1e-8);
+        }
+        near(&at, &plain, 1e-9);
+    }
+    near(&at, &goal, 1e-4);
+
+    let short = array(vec![1.0]);
+    assert_eq!(descent(&start, &short, 0.1), Err(Error::Mismatch));
+    assert_eq!(momentum.step(&start, &short), Err(Error::Mismatch));
+    assert_eq!(adam.step(&short, &short), Err(Error::Mismatch));
+    println!("optimizers ok");
+}
