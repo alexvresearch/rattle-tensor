@@ -8,7 +8,7 @@ use tensors::{Error, Tensor};
 
 ghost { use Rattle.tapes.specs as specs };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌ };
-ghost { from Rattle.tapes.types use Along, Cells, Fixed, Input, Pairs, Product };
+ghost { from Rattle.tapes.types use Along, Cells, Fixed, Input, Pairs, Product, Shaped, Turned };
 ghost { from RattleGenerated.Prelude use None, Ok, Some };
 ghost { from native.List use get_elem?, length, replicate, set };
 ghost { from std.List use [], ◌∷◌, ◌++◌ };
@@ -26,6 +26,10 @@ pub enum Step {
     Product(usize, usize),
     /// The sum along an axis, and then the array.
     Along(usize, usize),
+    /// The same cells in another shape.
+    Shaped(usize),
+    /// The two axes, and then the array.
+    Turned(usize, usize, usize),
 }
 
 /// Arrays in the order that they were made, and how.
@@ -122,6 +126,30 @@ impl Tape {
         Ok(self.record(Step::Along(axis, x), made))
     }
 
+    /// The array at `x` with the same cells in another shape.
+    pub fn reshape(&mut self, x: usize, shape: Vec<usize>) -> Result<usize, Error>
+        ensures shaped {
+            (at : _) → result ≡ Ok at → specs.Recorded (Shaped x)
+              (specs.Reshapes x «shape» self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
+        }
+    {
+        let Some(x_value) = self.values.get(x) else { return Err(Error::Mismatch); };
+        let made = match Tensor::new(shape, x_value.data().to_vec()) { Ok(it) => it, Err(error) => return Err(error) };
+        Ok(self.record(Step::Shaped(x), made))
+    }
+
+    /// The array at `x` with two axes exchanged.
+    pub fn swap_axes(&mut self, x: usize, first: usize, second: usize) -> Result<usize, Error>
+        ensures turned {
+            (at : _) → result ≡ Ok at → specs.Recorded (Turned first second x)
+              (specs.Turns first second x self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
+        }
+    {
+        let Some(x_value) = self.values.get(x) else { return Err(Error::Mismatch); };
+        let made = match x_value.swap_axes(first, second) { Ok(it) => it, Err(error) => return Err(error) };
+        Ok(self.record(Step::Turned(first, second, x), made))
+    }
+
     /// The array at a place, or none.
     pub fn value(&self, at: usize) -> Option<&Tensor>
         ensures { (it : _) → result ≡ Some it → get_elem? self.now.values at ≡ Some it.now }
@@ -186,6 +214,14 @@ fn send(steps: &[Step], values: &[Tensor], k: usize, grads: Vec<Option<Tensor>>,
             let change = match to_sum(steps, values, x, g) { Ok(it) => it, Err(error) => return Err(error) };
             return pass(grads, x, change);
         }
+        Step::Shaped(x) => {
+            let change = match to_shaped(steps, values, x, g) { Ok(it) => it, Err(error) => return Err(error) };
+            return pass(grads, x, change);
+        }
+        Step::Turned(first, second, x) => {
+            let change = match to_turned(steps, first, second, x, g) { Ok(it) => it, Err(error) => return Err(error) };
+            return pass(grads, x, change);
+        }
     }
 }
 
@@ -201,6 +237,8 @@ fn fixed(step: Step) -> bool
         Step::Pairs(_, _, _) => return false,
         Step::Product(_, _) => return false,
         Step::Along(_, _) => return false,
+        Step::Shaped(_) => return false,
+        Step::Turned(_, _, _) => return false,
     }
 }
 
@@ -271,6 +309,30 @@ fn to_sum(steps: &[Step], values: &[Tensor], x: usize, g: &Tensor) -> Result<Opt
     if x >= values.len() || x >= steps.len() { return Err(Error::Mismatch); }
     if fixed(steps[x]) { return Ok(None); }
     match gradients::through_sum(&values[x], g) {
+        Ok(it) => return Ok(Some(it)),
+        Err(error) => return Err(error),
+    }
+}
+
+/// The change of an array that got another shape.
+fn to_shaped(steps: &[Step], values: &[Tensor], x: usize, g: &Tensor) -> Result<Option<Tensor>, Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.ToShaped steps.now values.now x g.now it }
+{
+    if x >= values.len() || x >= steps.len() { return Err(Error::Mismatch); }
+    if fixed(steps[x]) { return Ok(None); }
+    match Tensor::new(values[x].shape().to_vec(), g.data().to_vec()) {
+        Ok(it) => return Ok(Some(it)),
+        Err(error) => return Err(error),
+    }
+}
+
+/// The change of an array that had two axes exchanged.
+fn to_turned(steps: &[Step], first: usize, second: usize, x: usize, g: &Tensor) -> Result<Option<Tensor>, Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.ToTurned steps.now first second x g.now it }
+{
+    if x >= steps.len() { return Err(Error::Mismatch); }
+    if fixed(steps[x]) { return Ok(None); }
+    match g.swap_axes(first, second) {
         Ok(it) => return Ok(Some(it)),
         Err(error) => return Err(error),
     }

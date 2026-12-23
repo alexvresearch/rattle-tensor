@@ -40,6 +40,8 @@ inside its slices, not to overflow an integer and not to panic. `shapes` and
 | `slopes`, used by `Tape` | Each cell is the change in the result times the slope that `slopes/specs` writes down, with one rounding for each step. That these formulas are the derivatives is only tested, against small numeric steps. |
 | `gradients`, used by `Tape` | The change passes back through `slopes` for each cell. For broadcast operations, both arrays are repeated first and the result is summed back into the original shape. For `matmul`, it is the product with the other matrix, its axes exchanged. For a sum, each cell gets the change of its sum. |
 | `Tape` | Each operation adds one step and the array that it says, and changes nothing before them. `backward` starts with one at the given place. From there to the first array, each array that has a change passes it on as its step says, an array made by `constant` gets none, and changes that reach the same array are added in that order. |
+| `dense`, `mean_squares`, `cross_entropy`, `softmax` | The operations in `layers/specs`, in that order, each with its own contract. That softmax shares add up to about one is only tested. |
+| `random` | The shape is the one asked for. The range and the spread of the numbers are only tested. |
 | `descent`, `Momentum`, `Adam` | Each new cell and each cell that is remembered is the formula in `optimizers/specs`, with one rounding for each step. That the steps get closer to the lowest point is only tested. |
 | `broadcast` | Each axis agrees with both shapes, where missing axes count as one. |
 

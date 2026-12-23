@@ -6,7 +6,7 @@ use Rattle.kernels.specs as kernel_specs
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
-from Rattle.tapes.types use Along, Fixed, Input, Product
+from Rattle.tapes.types use Along, Fixed, Input, Product, Shaped, Turned
 from Rattle.tensors.types use Tensor
 from RattleGenerated.Prelude use None, Option, Some
 from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, length-append, length-replicate, replicate, set
@@ -151,6 +151,36 @@ send-returns-in-Along-clause-sent known it is =
     inr (Along made.field-0 made.field-1, get_or values k g, g, known.element-steps.is ∙ ap Some made.is, y-is, changed
       , (change, known.to_sum.ensures.found change known.in-Ok-to_sum.is, known.pass-in-Along.ensures.passed it is))
 
+pub send-returns-in-Shaped-clause-sent : goal.send-returns-in-Shaped-clause-sent-goal
+send-returns-in-Shaped-clause-sent known it is =
+    let old = known.args.grads in
+    let k = known.args.k in
+    let values = known.args.values.now in
+    let g = known.in-Some.field-0 in
+    let changed : get_elem? old k ≡ Some (Some g) =
+      ap (λ x. get_elem? x k) (sym known.deref-g.ensures.value) ∙ known.element-value.is ∙ ap Some known.in-Some.is in
+    let y-is = there values g k (let a = known.if-k-len-else-k-len.is in let b = known.len-else-k-len.ensures.value in
+        let it : k < length values = omega only (a, b) in it) in
+    let made = known.in-Shaped in
+    let change = known.in-Ok-to_shaped.field-0 in
+    inr (Shaped made.field-0, get_or values k g, g, known.element-steps.is ∙ ap Some made.is, y-is, changed
+      , (change, known.to_shaped.ensures.found change known.in-Ok-to_shaped.is, known.pass-in-Shaped.ensures.passed it is))
+
+pub send-returns-in-Turned-clause-sent : goal.send-returns-in-Turned-clause-sent-goal
+send-returns-in-Turned-clause-sent known it is =
+    let old = known.args.grads in
+    let k = known.args.k in
+    let values = known.args.values.now in
+    let g = known.in-Some.field-0 in
+    let changed : get_elem? old k ≡ Some (Some g) =
+      ap (λ x. get_elem? x k) (sym known.deref-g.ensures.value) ∙ known.element-value.is ∙ ap Some known.in-Some.is in
+    let y-is = there values g k (let a = known.if-k-len-else-k-len.is in let b = known.len-else-k-len.ensures.value in
+        let it : k < length values = omega only (a, b) in it) in
+    let made = known.in-Turned in
+    let change = known.in-Ok-to_turned.field-0 in
+    inr (Turned made.field-0 made.field-1 made.field-2, get_or values k g, g, known.element-steps.is ∙ ap Some made.is, y-is, changed
+      , (change, known.to_turned.ensures.found change known.in-Ok-to_turned.is, known.pass-in-Turned.ensures.passed it is))
+
 -- An array that needs no gradient gets none.
 
 pub to_cells-returns-then-fixed-clause-found : goal.to_cells-returns-then-fixed-clause-found-goal
@@ -161,6 +191,12 @@ to_cells-returns-then-fixed-clause-found known it is =
 
 pub to_sum-returns-then-fixed-clause-found : goal.to_sum-returns-then-fixed-clause-found-goal
 to_sum-returns-then-fixed-clause-found known it is =
+    ( get_or known.args.values.now known.args.x known.args.g.now
+    , there known.args.values.now known.args.g.now known.args.x (let a = known.if-x-len.is in let b = known.len.ensures.value in let it : known.args.x < length known.args.values.now = omega only (a, b) in it)
+    , inl (known.element-steps.is ∙ ap Some (known.fixed.ensures.yes known.if-fixed.is), grind only is))
+
+pub to_shaped-returns-then-fixed-clause-found : goal.to_shaped-returns-then-fixed-clause-found-goal
+to_shaped-returns-then-fixed-clause-found known it is =
     ( get_or known.args.values.now known.args.x known.args.g.now
     , there known.args.values.now known.args.g.now known.args.x (let a = known.if-x-len.is in let b = known.len.ensures.value in let it : known.args.x < length known.args.values.now = omega only (a, b) in it)
     , inl (known.element-steps.is ∙ ap Some (known.fixed.ensures.yes known.if-fixed.is), grind only is))

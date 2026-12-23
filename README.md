@@ -18,8 +18,7 @@ It is written in plain [Rattle](https://github.com/anthropics/rattle), and each
 operation is proved as it is added.
 
 > [!NOTE]
-> This is an early version without a release. Names can still change.
-> Neural network layers are [planned](ROADMAP.md) and not available yet.
+> This is an early version. Names can still change.
 
 ## What works today
 
@@ -43,6 +42,8 @@ operation is proved as it is added.
 | Add up all cells | `sum` |
 | Find the shape that two shapes broadcast to | `broadcast` |
 | Record operations and find the gradient of each input | `Tape` |
+| Record a dense layer or a loss | `dense`, `mean_squares`, `cross_entropy` |
+| Turn scores into shares, or make random weights | `softmax`, `random` |
 | Change weights along their gradients | `descent`, `Momentum`, `Adam` |
 
 `combine` matches axes from the last one, and repeats an axis of length one.
@@ -102,6 +103,16 @@ following the gradient. Run it with `./run examples/gradients.rt`:
 
 ```text
 y = 2.000x + 1.000
+```
+
+The [network example](examples/network.rt) trains two dense layers with `Adam`
+to tell whether two bits differ:
+
+```text
+0 0: 0.00 different
+0 1: 1.00 different
+1 0: 1.00 different
+1 1: 0.00 different
 ```
 
 ## What the proofs say

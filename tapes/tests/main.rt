@@ -19,7 +19,12 @@ fn network(inputs: &[Tensor], threads: usize) -> (Tape, usize) {
     let squares = tape.combine(Binary::Mul, miss, miss).unwrap();
     let rows = tape.sum(squares, 1).unwrap();
     let loss = tape.sum(rows, 0).unwrap();
-    let sizes = tape.combine(Binary::Mul, w, w).unwrap();
+    // The same as the sum of squares, but only if both keep each cell in place.
+    let turned = tape.swap_axes(w, 0, 1).unwrap();
+    let flat = tape.reshape(turned, vec![2, 6]).unwrap();
+    let back = tape.reshape(flat, vec![4, 3]).unwrap();
+    let back = tape.swap_axes(back, 1, 0).unwrap();
+    let sizes = tape.combine(Binary::Mul, back, w).unwrap();
     let sizes = tape.sum(sizes, 0).unwrap();
     let sizes = tape.sum(sizes, 1).unwrap();
     let total = tape.combine(Binary::Add, loss, sizes).unwrap();
@@ -106,6 +111,9 @@ fn main() {
     assert_eq!(tape.backward(9, 1), Err(Error::Mismatch));
     assert_eq!(tape.map(Unary::Exp, 9), Err(Error::Mismatch));
     assert_eq!(tape.sum(one, 1), Err(Error::Mismatch));
+    assert_eq!(tape.reshape(unused, vec![3]), Err(Error::Shape));
+    assert_eq!(tape.swap_axes(unused, 0, 1), Err(Error::Mismatch));
+    assert_eq!(tape.reshape(9, vec![3]), Err(Error::Mismatch));
     assert!(tape.value(9).is_none());
     println!("tapes ok");
 }

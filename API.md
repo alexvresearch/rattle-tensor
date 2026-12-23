@@ -46,6 +46,8 @@ operations take and return places.
 | `combine(op, a, b)` | The place of `op` on each pair of cells, with broadcasting |
 | `matmul(a, b, threads)` | The place of a matrix product |
 | `sum(x, axis)` | The place of a sum along an axis. The axis stays, with length one |
+| `reshape(x, shape)` | The place of the same cells in another shape |
+| `swap_axes(x, a, b)` | The place of a copy with two axes exchanged |
 | `value(place)` | The array at a place, or `None` |
 | `backward(place, threads)` | How the array at `place` changes with each array on the tape. It must have one cell, or the result is `Error::Shape`. A constant has `None`, and so does an array that it doesn't depend on |
 
@@ -53,6 +55,21 @@ An operation gives the same errors as on `Tensor`, and `Error::Mismatch` for a
 place that doesn't exist. `Relu` and `Abs` have slope zero at zero, and
 comparisons have slope zero everywhere. When both cells are equal, `Max` and
 `Min` pass the whole change to the right one.
+
+## Layers and losses
+
+The first three record operations on a tape and return the place of the result.
+After an error, the tape may hold some arrays that the result didn't get to use.
+
+| Call | Result |
+| --- | --- |
+| `dense(&mut tape, x, weights, start, threads)` | `x` times `weights`, plus `start` |
+| `mean_squares(&mut tape, guess, want)` | The mean squared difference between two tables of the same shape |
+| `cross_entropy(&mut tape, scores, want)` | The mean over rows of the cross-entropy between scores and wanted shares. Each row of `want` should add up to one. Large scores don't overflow |
+| `softmax(&scores)` | Each row of a table as shares that add up to about one |
+| `random(shape, limit, seed)` | Numbers between `-limit` and `limit`. The same seed gives the same numbers. Not for secrets |
+
+`mean_squares` broadcasts like `combine`, and divides by the cells of `guess`.
 
 ## Optimizers
 

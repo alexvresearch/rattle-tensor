@@ -3,8 +3,8 @@ from Rattle.gradients.specs use Columns, Left, Multiplied, Right, Rows
 from Rattle.kernels.specs use Each, Mapped, item, number, one
 from Rattle.kernels.types use Add, Binary, Sum, Unary
 from Rattle.slopes.specs use backs
-from Rattle.tapes.types use Along, Cells, Fixed, Input, Pairs, Product, Step
-from Rattle.tensors.specs use Combined, Folded, Spread
+from Rattle.tapes.types use Along, Cells, Fixed, Input, Pairs, Product, Shaped, Step, Turned
+from Rattle.tensors.specs use Combined, Folded, Spread, Swapped
 from Rattle.tensors.types use Tensor
 from RattleGenerated.Prelude use None, Option, Some
 from native.List use get_elem?, length, replicate, set
@@ -64,6 +64,13 @@ ToSum steps values a g found =
     (x : Tensor) × (get_elem? values a ≡ Some x)
       × Wanted steps a (λ it. (it.shape ≡ x.shape) × Spread g.shape g.values it.shape it.values) found
 
+abbrev pub ToShaped : (steps : List Step) (values : List Tensor) (a : ℕ) (g : Tensor) (found : Option Tensor) → Type 0
+ToShaped steps values a g found =
+    (x : Tensor) × (get_elem? values a ≡ Some x) × Wanted steps a (λ it. (it.shape ≡ x.shape) × (it.values ≡ g.values)) found
+
+abbrev pub ToTurned : (steps : List Step) (first second a : ℕ) (g : Tensor) (found : Option Tensor) → Type 0
+ToTurned steps first second a g found = Wanted steps a (λ it. Swapped first second g.shape g.values it.shape it.values) found
+
 -- What an array with the change `g`, made by a step, adds to the arrays before it.
 abbrev pub Passes : (steps : List Step) (step : Step) (values : List Tensor) (y g : Tensor) (old new : Changes) → Type 0
 Passes steps Input values y g old new = new ≡ old
@@ -80,6 +87,10 @@ Passes steps (Product a b) values y g old new =
       × Passed a left old mid × Passed b right mid new
 Passes steps (Along axis a) values y g old new =
     (change : Option Tensor) × ToSum steps values a g change × Passed a change old new
+Passes steps (Shaped a) values y g old new =
+    (change : Option Tensor) × ToShaped steps values a g change × Passed a change old new
+Passes steps (Turned first second a) values y g old new =
+    (change : Option Tensor) × ToTurned steps first second a g change × Passed a change old new
 
 -- The array at `k` passes its change on, if one has reached it.
 abbrev pub Sent : (steps : List Step) (values : List Tensor) (k : ℕ) (old new : Changes) → Type 0
@@ -119,6 +130,14 @@ Multiplies a b values made =
 abbrev pub Adds : (axis a : ℕ) (values : List Tensor) (made : Tensor) → Type 0
 Adds axis a values made =
     (x : Tensor) × (get_elem? values a ≡ Some x) × Folded Sum axis x.shape x.values made.shape made.values
+
+abbrev pub Reshapes : (a : ℕ) (shape : List ℕ) (values : List Tensor) (made : Tensor) → Type 0
+Reshapes a shape values made =
+    (x : Tensor) × (get_elem? values a ≡ Some x) × (made.shape ≡ shape) × (made.values ≡ x.values)
+
+abbrev pub Turns : (first second a : ℕ) (values : List Tensor) (made : Tensor) → Type 0
+Turns first second a values made =
+    (x : Tensor) × (get_elem? values a ≡ Some x) × Swapped first second x.shape x.values made.shape made.values
 
 -- One more step and the array that it made are at the end, and the rest is the same.
 abbrev pub Recorded : (step : Step) (Made : Tensor → Type 0) (steps : List Step) (values : List Tensor)
