@@ -148,3 +148,13 @@ in_order = record {
   loop-i = λ now. specs.summed now.total (drop now.i now.values.now) ≡ specs.summed (specs.number now.start) now.values.now;
   loop-i-measure = λ now. length now.values - now.i;
 }
+
+abbrev pub map_loop : goal.map_loop-given {0}
+map_loop = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.a.now;
+    long : length now.out ≡ now.i;
+    each : (k : ℕ) → k < now.i → specs.One now.op (specs.item now.a.now k) (specs.item now.out k);
+  };
+  loop-i-measure = λ now. length now.a - now.i;
+}

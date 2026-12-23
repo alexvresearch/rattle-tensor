@@ -3,7 +3,7 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
-pub use kernels::Binary;
+pub use kernels::{Binary, Unary};
 
 ghost { use Rattle.shapes.specs as shape_specs };
 ghost { use Rattle.kernels.specs as kernel_specs };
@@ -128,6 +128,14 @@ impl Tensor {
         ensures cells { kernel_specs.Each (kernel_specs.scaled op self.now.values by) (length self.now.values) result.values }
     {
         Self { shape: self.shape.clone(), values: kernels::scale(op, &self.values, by) }
+    }
+
+    /// A function of each cell.
+    pub fn map(&self, op: Unary) -> Self
+        ensures shape { result.shape ≡ self.now.shape }
+        ensures cells { kernel_specs.Mapped op self.now.values result.values }
+    {
+        Self { shape: self.shape.clone(), values: kernels::map(op, &self.values) }
     }
 
     /// The sum of all cells. Eight sums each take every eighth cell, and then

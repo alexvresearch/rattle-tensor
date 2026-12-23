@@ -30,6 +30,8 @@ operation is proved as it is added.
 | Keep the cells and change the shape | `reshape` |
 | Multiply two matrices | `matmul`, `matmul_on` |
 | Add, subtract, multiply or divide two arrays, with broadcasting | `combine` |
+| Take the larger or smaller cell, or compare two arrays | `combine` |
+| Apply `exp`, `ln`, `tanh`, `sqrt`, `sigmoid` or `relu` to each cell | `map` |
 | Repeat an array to fill a larger shape | `broadcast_to` |
 | Do the same with one number | `scale` |
 | Add up all cells | `sum` |
@@ -126,7 +128,20 @@ Broadcasting, for a square result, on one thread:
 | Table plus a column | 0.5 µs | 1.1 µs | 47.0 µs | 35.6 µs | 0.47 ms | 0.50 ms |
 | Column times a row | 0.9 µs | 1.5 µs | 60.5 µs | 54.5 µs | 0.61 ms | 0.65 ms |
 
-Run `./run bench matmul` and `./run bench elementwise` for this library's
+Functions of each cell, on one thread:
+
+| Function | 1,000 cells | NumPy | 100,000 cells | NumPy | 1,000,000 cells | NumPy |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Exp` | 5.4 µs | 7.9 µs | 0.33 ms | 0.69 ms | 3.36 ms | 6.91 ms |
+| `Ln` | 8.1 µs | 6.5 µs | 0.65 ms | 0.60 ms | 6.56 ms | 6.10 ms |
+| `Tanh` | 13.3 µs | 21.3 µs | 1.07 ms | 2.27 ms | 10.97 ms | 23.17 ms |
+| `Sigmoid` | 6.7 µs | 10.1 µs | 0.38 ms | 0.75 ms | 3.91 ms | 8.20 ms |
+| `Sqrt` | 0.3 µs | 0.9 µs | 23.7 µs | 22.8 µs | 0.26 ms | 0.22 ms |
+| `Relu` | 0.2 µs | 1.4 µs | 26.0 µs | 51.7 µs | 0.27 ms | 0.84 ms |
+| `Max` with a number | 0.7 µs | 1.3 µs | 60.5 µs | 53.1 µs | 0.66 ms | 0.84 ms |
+| `Less` than a number | 0.2 µs | 1.5 µs | 23.3 µs | 39.5 µs | 0.25 ms | 0.41 ms |
+
+Run `./run bench` with `matmul`, `elementwise` or `functions` for this library's
 times, and the Python files in [`benches`](benches) for NumPy's.
 
 ## Contributing

@@ -16,14 +16,24 @@ A shape and its cells in row-major order. A shape without axes has one cell.
 | `matmul(&other)` | The product of two matrices, or `Error::Mismatch` if the shapes don't fit |
 | `matmul_on(&other, threads)` | The same product, with its rows split over up to `threads` threads |
 | `combine(op, &other)` | `op` on each pair of cells. Shapes broadcast as in NumPy, or give `Error::Mismatch` |
+| `map(op)` | A function of each cell |
 | `broadcast_to(shape)` | The array repeated to fill a larger shape, or `Error::Mismatch` if it doesn't fit |
 | `scale(op, number)` | `op` on each cell and the number to its right |
 | `sum()` | All cells added up. Eight running sums each take every eighth cell, and are then added in order with the cells that are left. An empty array gives zero |
 
-`Binary` is `Add`, `Sub`, `Mul` or `Div`. Dividing by zero gives an infinity or
+Dividing by zero gives an infinity or
 a NaN, as for any 64-bit float.
 
 ## `broadcast(a, b)`
 
 The shape that two shapes broadcast to, as in NumPy, or `None`. Axes are matched
 from the last one. An axis of length one stretches to the other length.
+
+## `Binary` and `Unary`
+
+`Binary` has `Add`, `Sub`, `Mul`, `Div`, `Max`, `Min`, `Less`, `AtMost` and
+`Equal`. A comparison gives one or zero, and zero next to a NaN. `Max` and `Min`
+ignore a NaN next to a number, like NumPy's `fmax` and `fmin`.
+
+`Unary` has `Negate`, `Abs`, `Sqrt`, `Exp`, `Ln`, `Tanh`, `Sigmoid` and `Relu`.
+Each keeps a NaN.

@@ -26,6 +26,7 @@ inside its slices, not to overflow an integer and not to panic. `shapes` and
 | `get` | The cell at the index's row-major place. |
 | `matmul`, `matmul_on` | Both shapes fit, and each cell is its row times its column, summed from the first term to the last. Each step multiplies and adds with one rounding. The number of threads never changes a result. |
 | `combine` | The shape is what both shapes broadcast to. At each index, the cell is one rounded operation on the source cells: the last axes of the index, with zero on each axis of length one. |
+| `map` | The shape is kept. `Exp`, `Ln` and `Tanh` give the float nearest to a number within a part in 2^56 of the real value, except that the smallest results may round twice. `Sigmoid` is one rounded sum and one rounded quotient around `Exp`. The others are exact, or rounded once. |
 | `broadcast_to` | The shape is the one asked for, and each cell repeats the source cell at its index. |
 | `scale` | The shape is kept, and each cell is one rounded operation on its input. |
 | `sum` | Eight sums that each take every eighth cell, added in order from zero, and then the cells that are left. |

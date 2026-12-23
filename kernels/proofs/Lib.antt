@@ -833,6 +833,32 @@ scale_loop-loop-i-preserved known =
           (each-next gives i known.loop-i.out known.apply.result known.loop-i.invariant.each cell));
     }
 
+pub map_loop-loop-i-preserved : goal.map_loop-loop-i-preserved-goal
+map_loop-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let next = known.i.is in
+    let out = known.loop-i.out in
+    let x = known.apply_one.result in
+    let list = known.args.a.now in
+    let op = known.args.op in
+    let before = known.loop-i.invariant in
+    let long = before.long in
+    let pushed = known.push.ensures.value in
+    let grown = ap length pushed ∙ length-append out [ x ] in
+    let single : length [ x ] ≡ 1 = refl in
+    let less = at_bound list i known.element-a.is in
+    record {
+      inside = omega only (less, next);
+      long = omega only (grown, single, long, next);
+      each = λ k under.
+        let cases : (k < i) ⊎ (k ≡ i) = omega only (under, next) in
+        subst (λ it. specs.One op (specs.item list k) (specs.item it k)) (sym pushed) (elim cases [
+          | inl old ↦ subst (specs.One op (specs.item list k)) (sym (get_or-append out [ x ] specs.none k (omega only (old, long)))) (before.each k old)
+          | inr new ↦ subst (specs.One op (specs.item list k)) (sym (last-item out x k (omega only (new, long))))
+              (subst (λ it. specs.One op it x) (sym (read list i known.element-a.value known.element-a.is) ∙ ap (specs.item list) (sym new)) known.apply_one.ensures.value)
+          ]);
+    }
+
 -- ---- The sum
 
 pub eight-returns : goal.eight-returns-goal

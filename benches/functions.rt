@@ -1,0 +1,33 @@
+//! Times functions of each cell. Prints the function, the number of cells and
+//! the best time in nanoseconds.
+
+use std::hint::black_box;
+use std::time::Instant;
+use tensor::{Binary, Tensor, Unary};
+
+fn main() {
+    for n in [1_000usize, 100_000, 1_000_000] {
+        let values: Vec<f64> = (0..n).map(|i| ((i * 7919) % 1000 + 1) as f64 / 200.0).collect();
+        let a = Tensor::new(vec![n], values).unwrap();
+        let time = |name: &str, run: &dyn Fn() -> Tensor| {
+            let start = Instant::now();
+            let mut best = u128::MAX;
+            let mut runs = 0usize;
+            while runs < 3 || (start.elapsed().as_millis() < 300 && runs < 10_000) {
+                let one = Instant::now();
+                black_box(run());
+                best = best.min(one.elapsed().as_nanos());
+                runs += 1;
+            }
+            println!("{name} {n} {best}");
+        };
+        time("exp", &|| black_box(&a).map(Unary::Exp));
+        time("ln", &|| black_box(&a).map(Unary::Ln));
+        time("tanh", &|| black_box(&a).map(Unary::Tanh));
+        time("sqrt", &|| black_box(&a).map(Unary::Sqrt));
+        time("relu", &|| black_box(&a).map(Unary::Relu));
+        time("sigmoid", &|| black_box(&a).map(Unary::Sigmoid));
+        time("max", &|| black_box(&a).scale(Binary::Max, black_box(2.5)));
+        time("less", &|| black_box(&a).scale(Binary::Less, black_box(2.5)));
+    }
+}

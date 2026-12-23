@@ -2,14 +2,23 @@ pub mod Sums
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌/◌, ◌<◌
 from RattleIeee.Arithmetic use add, div, mul, mul_add, sub
-from RattleIeee.Float use Float, binary64, canonicalize, fin
+from RattleIeee.Compare use eq, le, lt
+from RattleIeee.Float use Float, binary64, canonicalize, fin, neg
+from Rattle.core.specs.Numbers.Elementary use Near64
+use Rattle.core.specs.Numbers.Elementary as elementary
+use Rattle.core.specs.Numbers.Elementary.Models.Exp as exp_model
+use Rattle.core.specs.Numbers.Elementary.Models.Log as log_model
+use Rattle.core.specs.Numbers.F64 as f64
+use Rattle.core.specs.Numbers.F64.Plain as plain
 from RattleIntegers.Integer use pos
 from native.List use drop, get_or, length
-from std.Bool use false
+from std.Bool use Bool, cond, false
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
-from Rattle.kernels.types use Add, Binary, Div, Mul, Sub, product-Twelve as Twelve
+from Rattle.kernels.types use
+    Abs, Add, AtMost, Binary, Div, Equal, Exp, Less, Ln, Max, Min, Mul, Negate, Relu, Sigmoid, Sqrt, Sub, Tanh, Unary,
+    product-Twelve as Twelve
 
 -- The same number. Every NaN becomes one NaN.
 abbrev pub number : Float → Float
@@ -60,12 +69,38 @@ Filled done rows inner cols left right out =
 abbrev pub Until : (j wide i : ℕ) → ℕ → ℕ → Type 0
 Until j wide i r c = (c < j) ⊎ ((c < j + wide) × (r < i))
 
--- One operation on two cells, rounded once.
+abbrev pub one : Float
+one = fin false 1 (pos 0)
+
+abbrev pub truth : Bool → Float
+truth it = cond it one none
+
+-- One operation on two cells, rounded once. A test gives one or zero.
 abbrev pub apply : Binary → Float → Float → Float
 apply Add a b = add binary64 (number a) (number b)
 apply Sub a b = sub binary64 (number a) (number b)
 apply Mul a b = mul binary64 (number a) (number b)
 apply Div a b = div binary64 (number a) (number b)
+apply Max a b = number (plain.greatest a b)
+apply Min a b = number (plain.least a b)
+apply Less a b = truth (lt a b)
+apply AtMost a b = truth (le a b)
+apply Equal a b = truth (eq a b)
+
+-- What a function of one cell may give. `Near64` says that it's a float next
+-- to the real value of the function, with no other rounding.
+abbrev pub One : Unary → (x result : Float) → Type 0
+One Negate x result = number result ≡ number (neg x)
+One Abs x result = number result ≡ number (f64.abs x)
+One Sqrt x result = number result ≡ f64.sqrt x
+One Exp x result = Near64 (elementary.exp x) result × (number result ≡ exp_model.exp64 x)
+One Ln x result = Near64 (elementary.ln x) result × (number result ≡ log_model.ln64 x)
+One Tanh x result = Near64 (elementary.tanh x) result × (number result ≡ exp_model.tanh x)
+One Sigmoid x result = number result ≡ div binary64 one (add binary64 one (exp_model.exp64 (neg x)))
+One Relu x result = number result ≡ number (cond (lt x none) none x)
+
+abbrev pub Mapped : Unary → (values out : List Float) → Type 0
+Mapped op values out = (length out ≡ length values) × ((i : ℕ) → i < length values → One op (item values i) (item out i))
 
 -- Each of the first `count` cells is what `gives` says for its place.
 abbrev pub Each : (ℕ → Float) → ℕ → List Float → Type 0

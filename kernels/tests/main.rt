@@ -60,5 +60,38 @@ fn main() {
     }
     assert_eq!(matmul(&[1.0, 2.0], &[3.0, 4.0], 1, 2, 1), vec![11.0]);
     assert_eq!(matmul(&[1.0, 2.0], &[3.0, 4.0], 2, 1, 2), vec![3.0, 4.0, 6.0, 8.0]);
+    functions();
     println!("kernels ok");
+}
+
+fn functions() {
+    use kernels::{Unary, map, scale};
+    let (nan, big) = (f64::NAN, f64::INFINITY);
+    let x = [-2.0, -0.0, 0.0, 0.5, 1.0, 3.0, 800.0, -800.0, big, -big];
+    let same = |op: Unary, f: &dyn Fn(f64) -> f64| {
+        let out = map(op, &x);
+        assert_eq!(out.len(), x.len());
+        for (a, b) in x.iter().zip(out.iter()) {
+            let want = f(*a);
+            assert!(want.to_bits() == b.to_bits() || (want.is_nan() && b.is_nan()), "{op:?} of {a}");
+        }
+        assert!(op == Unary::Relu || op == Unary::Negate || map(op, &[nan])[0].is_nan());
+    };
+    same(Unary::Negate, &|a| -a);
+    same(Unary::Abs, &|a| a.abs());
+    same(Unary::Sqrt, &|a| a.sqrt());
+    same(Unary::Exp, &|a| a.exp());
+    same(Unary::Ln, &|a| a.ln());
+    same(Unary::Tanh, &|a| a.tanh());
+    same(Unary::Sigmoid, &|a| 1.0 / (1.0 + (-a).exp()));
+    same(Unary::Relu, &|a| if a < 0.0 { 0.0 } else { a });
+    assert!(map(Unary::Relu, &[nan])[0].is_nan() && map(Unary::Exp, &[]).is_empty());
+    assert_eq!(map(Unary::Sigmoid, &[0.0, big, -big]), vec![0.5, 1.0, 0.0]);
+    let y = [1.0, 2.0, nan, 4.0];
+    assert_eq!(scale(Binary::Max, &y, 2.5), vec![2.5, 2.5, 2.5, 4.0]);
+    assert_eq!(scale(Binary::Min, &y, 2.5), vec![1.0, 2.0, 2.5, 2.5]);
+    assert_eq!(scale(Binary::Less, &y, 2.0), vec![1.0, 0.0, 0.0, 0.0]);
+    assert_eq!(scale(Binary::AtMost, &y, 2.0), vec![1.0, 1.0, 0.0, 0.0]);
+    assert_eq!(scale(Binary::Equal, &y, 2.0), vec![0.0, 1.0, 0.0, 0.0]);
+    assert_eq!(scale(Binary::Equal, &y, nan), vec![0.0; 4]);
 }
