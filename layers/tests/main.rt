@@ -83,5 +83,21 @@ fn main() {
     assert_eq!(cross_entropy(&mut tape, flat, flat), Err(Error::Mismatch));
     assert_eq!(mean_squares(&mut tape, flat, 9), Err(Error::Mismatch));
     assert_eq!(dense(&mut tape, flat, flat, flat, 1), Err(Error::Mismatch));
+
+    // Shapes that would broadcast are still refused, and the tape stays as it was.
+    let mut tape = Tape::new();
+    let column = tape.input(table(4, 1, vec![1.0, 2.0, 3.0, 4.0]));
+    let list = tape.constant(Tensor::new(vec![4], vec![1.0, 2.0, 3.0, 4.0]).unwrap());
+    assert_eq!(mean_squares(&mut tape, column, list), Err(Error::Mismatch));
+    assert_eq!(mean_squares(&mut tape, list, column), Err(Error::Mismatch));
+    let row = tape.input(table(1, 2, vec![0.5, 1.5]));
+    let rows = tape.constant(table(3, 2, vec![1.0, 0.0, 0.0, 1.0, 1.0, 0.0]));
+    assert_eq!(cross_entropy(&mut tape, row, rows), Err(Error::Mismatch));
+    assert_eq!(cross_entropy(&mut tape, rows, row), Err(Error::Mismatch));
+    let zero = tape.constant(table(1, 2, vec![0.0, 0.0]));
+    assert_eq!(zero, 4);
+    let same = tape.constant(table(4, 1, vec![0.0, 2.0, 3.0, 2.0]));
+    let loss = mean_squares(&mut tape, column, same).unwrap();
+    assert_eq!(tape.value(loss).unwrap().data(), [1.25]);
     println!("layers ok");
 }

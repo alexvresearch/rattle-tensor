@@ -44,6 +44,11 @@ abbrev pub Dense : (x weights start : ℕ) (old new : Tape) (at : ℕ) → Type 
 Dense x weights start old new at =
     (one : Tape) × (product : ℕ) × Multiplied x weights old one product × Paired Add product start one new at
 
+-- Both places have an array, and the two have one shape.
+abbrev pub Alike : (a b : ℕ) (values : List Tensor) → Type 0
+Alike a b values =
+    (one : Tensor) × (two : Tensor) × (get_elem? values a ≡ Some one) × (get_elem? values b ≡ Some two) × (one.shape ≡ two.shape)
+
 abbrev pub MeanSquares : (guess want : ℕ) (old new : Tape) (at : ℕ) → Type 0
 MeanSquares guess want old new at =
     (one : Tape) × (two : Tape) × (miss : ℕ) × (squares : ℕ) × (first : Tensor) × (count : Float)

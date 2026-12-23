@@ -13,6 +13,7 @@ ghost { use Rattle.kernels.specs as kernel_specs };
 ghost { use Rattle.layers.specs as specs };
 ghost { from RattleIntegers.Integer use pos };
 ghost { from RattleGenerated.Prelude use Ok };
+ghost { from std.Bool use true };
 ghost { from RattleIeee.Convert use of_int };
 ghost { from RattleIeee.Float use binary64 };
 ghost { from std.List use [], ◌∷◌ };
@@ -57,10 +58,22 @@ pub fn dense(tape: &mut Tape, x: usize, weights: usize, start: usize, threads: u
     tape.combine(Binary::Add, product, start)
 }
 
+/// Whether a tape has arrays at both places and their shapes are the same.
+fn alike(tape: &Tape, a: usize, b: usize) -> bool
+    ensures { result ≡ true → specs.Alike a b tape.now.values }
+{
+    let Some(a) = tape.value(a) else { return false };
+    let Some(b) = tape.value(b) else { return false };
+    b.same_shape(a)
+}
+
 /// The mean of the squared differences between two tables of the same shape.
+/// Other shapes are refused.
 pub fn mean_squares(tape: &mut Tape, guess: usize, want: usize) -> Result<usize, Error>
     ensures recorded { (at : _) → result ≡ Ok at → specs.MeanSquares guess want tape.old tape.new at }
+    ensures alike { (at : _) → result ≡ Ok at → specs.Alike guess want tape.old.values }
 {
+    if !alike(tape, guess, want) { return Err(Error::Mismatch); }
     let count = match tape.value(guess) { Some(it) => it.data().len(), None => return Err(Error::Mismatch) };
     let miss = match tape.combine(Binary::Sub, guess, want) { Ok(it) => it, Err(error) => return Err(error) };
     let squares = match tape.combine(Binary::Mul, miss, miss) { Ok(it) => it, Err(error) => return Err(error) };
@@ -69,9 +82,12 @@ pub fn mean_squares(tape: &mut Tape, guess: usize, want: usize) -> Result<usize,
 
 /// The mean cross-entropy between rows of scores and rows of shares that add up
 /// to one, such as a one at the right class. The scores may have any size.
+/// Tables of different shapes are refused.
 pub fn cross_entropy(tape: &mut Tape, scores: usize, want: usize) -> Result<usize, Error>
     ensures recorded { (at : _) → result ≡ Ok at → specs.CrossEntropy scores want tape.old tape.new at }
+    ensures alike { (at : _) → result ≡ Ok at → specs.Alike scores want tape.old.values }
 {
+    if !alike(tape, scores, want) { return Err(Error::Mismatch); }
     let table = match tape.value(scores) { Some(it) => it, None => return Err(Error::Mismatch) };
     if table.shape().len() != 2 { return Err(Error::Mismatch); }
     let count = table.shape()[0];

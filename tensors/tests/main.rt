@@ -19,6 +19,9 @@ fn main() {
     assert_eq!(a.combine(Binary::Div, &a).unwrap().sum(), 6.0);
     assert_eq!(a.combine(Binary::Add, &b), Err(Error::Mismatch));
     assert_eq!(a.sum(), 21.0);
+    assert!(a.same_shape(&a.clone()));
+    assert!(!a.same_shape(&a.clone().reshape(vec![6]).unwrap()));
+    assert!(!a.same_shape(&a.swap_axes(0, 1).unwrap()));
     let line = a.reshape(vec![6]).unwrap();
     assert_eq!(line.get(&[4]), Some(5.0));
     let none = Tensor::new(vec![2, 0], vec![]).unwrap();

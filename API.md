@@ -10,6 +10,7 @@ A shape and its cells in row-major order. A shape without axes has one cell.
 | --- | --- |
 | `Tensor::new(shape, values)` | An array, or `Error::Shape` if the values don't fill the shape or its size overflows |
 | `shape()` | The length of each axis |
+| `same_shape(&other)` | Whether both arrays have the same shape |
 | `data()` | All cells in row-major order |
 | `get(index)` | The cell at an index, or `None` outside the shape |
 | `reshape(shape)` | The same cells in another shape, or `Error::Shape` |
@@ -69,7 +70,7 @@ After an error, the tape may hold some arrays that the result didn't get to use.
 | `softmax(&scores)` | Each row of a table as shares that add up to about one |
 | `random(shape, limit, seed)` | Numbers between `-limit` and `limit`. The same seed gives the same numbers. Not for secrets |
 
-`mean_squares` broadcasts like `combine`, and divides by the cells of `guess`.
+Both losses give `Error::Mismatch` if the two tables have different shapes, even if the shapes would broadcast.
 
 ## Optimizers
 

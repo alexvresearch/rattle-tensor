@@ -50,6 +50,11 @@ impl Tensor {
         ensures { result.now ≡ self.now.shape }
     { &self.shape }
 
+    /// Whether both arrays have the same shape.
+    pub fn same_shape(&self, other: &Self) -> bool
+        ensures { result ≡ true → other.now.shape ≡ self.now.shape }
+    { same(&self.shape, &other.shape) }
+
     /// The cells in row-major order.
     pub fn data(&self) -> &[f64]
         ensures { result.now ≡ self.now.values }
