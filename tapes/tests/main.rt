@@ -64,6 +64,34 @@ fn main() {
     let after = tape.value(total).unwrap().data()[0];
     assert!(after < before / 2.0, "{before} to {after}");
 
+    // Data that needs no gradient has none, and the others stay the same.
+    let sides = [numbers(&[3, 3], 5), numbers(&[3, 3], 60)];
+    for op in [Binary::Mul, Binary::Div, Binary::Sub] {
+        let run = |keep: usize| {
+            let mut tape = Tape::new();
+            let mut at = Vec::new();
+            for (i, it) in sides.iter().enumerate() {
+                at.push(if i == keep { tape.constant(it.clone()) } else { tape.input(it.clone()) });
+            }
+            let one = tape.matmul(at[0], at[1], 1).unwrap();
+            let two = tape.combine(op, at[0], at[1]).unwrap();
+            let one = tape.combine(Binary::Mul, one, two).unwrap();
+            let three = tape.map(Unary::Tanh, at[0]).unwrap();
+            let one = tape.combine(Binary::Add, one, three).unwrap();
+            let four = tape.sum(at[1], 0).unwrap();
+            let one = tape.combine(Binary::Add, one, four).unwrap();
+            let one = tape.sum(one, 0).unwrap();
+            let one = tape.sum(one, 1).unwrap();
+            tape.backward(one, 1).unwrap()
+        };
+        let all = run(2);
+        for keep in 0..2 {
+            let grads = run(keep);
+            assert!(grads[keep].is_none());
+            assert_eq!(grads[1 - keep], all[1 - keep]);
+        }
+    }
+
     // An array that the result doesn't use has no gradient.
     let mut tape = Tape::new();
     let unused = tape.input(numbers(&[2], 1));

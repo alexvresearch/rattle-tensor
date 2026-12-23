@@ -3,13 +3,13 @@ from Rattle.gradients.specs use Columns, Left, Multiplied, Right, Rows
 from Rattle.kernels.specs use Each, Mapped, item, number, one
 from Rattle.kernels.types use Add, Binary, Sum, Unary
 from Rattle.slopes.specs use backs
-from Rattle.tapes.types use Along, Cells, Input, Pairs, Product, Step
+from Rattle.tapes.types use Along, Cells, Fixed, Input, Pairs, Product, Step
 from Rattle.tensors.specs use Combined, Folded, Spread
 from Rattle.tensors.types use Tensor
 from RattleGenerated.Prelude use None, Option, Some
 from native.List use get_elem?, length, replicate, set
 from std.List use List, [], ◌∷◌, ◌++◌
-from std.Logic use ◌⊎◌
+from std.Logic use ◌≢◌, ◌⊎◌
 from std.Path use ◌≡◌
 
 -- The change that has reached each array so far.
@@ -24,27 +24,62 @@ Added at change old new =
           × Combined Add before.shape before.values change.shape change.values total.shape total.values
           × (new ≡ set old at (Some total)))
 
+-- Nothing changes without a change.
+abbrev pub Passed : (at : ℕ) (change : Option Tensor) (old new : Changes) → Type 0
+Passed at None old new = new ≡ old
+Passed at (Some change) old new = Added at change old new
+
+-- An array that needs no gradient has no change. Any other has one that is `Right-one`.
+abbrev pub Wanted : (steps : List Step) (at : ℕ) (Right-one : Tensor → Type 0) (found : Option Tensor) → Type 0
+Wanted steps at Right-one found =
+    ((get_elem? steps at ≡ Some Fixed) × (found ≡ None))
+      ⊎ ((get_elem? steps at ≢ Some Fixed) × (change : Tensor) × (found ≡ Some change) × Right-one change)
+
+-- The change of each array that an operation used, from the change `g` of its result `y`.
+abbrev pub ToCells : (steps : List Step) (values : List Tensor) (op : Unary) (a : ℕ) (y g : Tensor) (found : Option Tensor) → Type 0
+ToCells steps values op a y g found =
+    (x : Tensor) × (get_elem? values a ≡ Some x)
+      × Wanted steps a (λ it. (it.shape ≡ x.shape) × Each (backs op x.values y.values g.values) (length x.values) it.values) found
+
+abbrev pub ToLeft : (steps : List Step) (values : List Tensor) (op : Binary) (a b : ℕ) (y g : Tensor) (found : Option Tensor) → Type 0
+ToLeft steps values op a b y g found =
+    (x : Tensor) × (z : Tensor) × (get_elem? values a ≡ Some x) × (get_elem? values b ≡ Some z)
+      × Wanted steps a (λ it. (it.shape ≡ x.shape) × Left op x.shape x.values z.shape z.values y.shape g.values it.values) found
+
+abbrev pub ToRight : (steps : List Step) (values : List Tensor) (op : Binary) (a b : ℕ) (y g : Tensor) (found : Option Tensor) → Type 0
+ToRight steps values op a b y g found =
+    (x : Tensor) × (z : Tensor) × (get_elem? values a ≡ Some x) × (get_elem? values b ≡ Some z)
+      × Wanted steps b (λ it. (it.shape ≡ z.shape) × Right op x.shape x.values z.shape z.values y.shape y.values g.values it.values) found
+
+abbrev pub ToRows : (steps : List Step) (values : List Tensor) (a b : ℕ) (g : Tensor) (found : Option Tensor) → Type 0
+ToRows steps values a b g found =
+    (z : Tensor) × (get_elem? values b ≡ Some z) × Wanted steps a (λ it. Rows z.shape z.values g.shape g.values it.shape it.values) found
+
+abbrev pub ToColumns : (steps : List Step) (values : List Tensor) (a b : ℕ) (g : Tensor) (found : Option Tensor) → Type 0
+ToColumns steps values a b g found =
+    (x : Tensor) × (get_elem? values a ≡ Some x) × Wanted steps b (λ it. Columns x.shape x.values g.shape g.values it.shape it.values) found
+
+abbrev pub ToSum : (steps : List Step) (values : List Tensor) (a : ℕ) (g : Tensor) (found : Option Tensor) → Type 0
+ToSum steps values a g found =
+    (x : Tensor) × (get_elem? values a ≡ Some x)
+      × Wanted steps a (λ it. (it.shape ≡ x.shape) × Spread g.shape g.values it.shape it.values) found
+
 -- What an array with the change `g`, made by a step, adds to the arrays before it.
-abbrev pub Passes : (step : Step) (values : List Tensor) (y g : Tensor) (old new : Changes) → Type 0
-Passes Input values y g old new = new ≡ old
-Passes (Cells op a) values y g old new =
-    (x : Tensor) × (change : Tensor) × (get_elem? values a ≡ Some x) × (change.shape ≡ x.shape)
-      × Each (backs op x.values y.values g.values) (length x.values) change.values × Added a change old new
-Passes (Pairs op a b) values y g old new =
-    (x : Tensor) × (z : Tensor) × (left : Tensor) × (right : Tensor) × (mid : Changes)
-      × (get_elem? values a ≡ Some x) × (get_elem? values b ≡ Some z)
-      × (left.shape ≡ x.shape) × Left op x.shape x.values z.shape z.values y.shape g.values left.values
-      × (right.shape ≡ z.shape) × Right op x.shape x.values z.shape z.values y.shape y.values g.values right.values
-      × Added a left old mid × Added b right mid new
-Passes (Product a b) values y g old new =
-    (x : Tensor) × (z : Tensor) × (left : Tensor) × (right : Tensor) × (mid : Changes)
-      × (get_elem? values a ≡ Some x) × (get_elem? values b ≡ Some z)
-      × Rows z.shape z.values g.shape g.values left.shape left.values
-      × Columns x.shape x.values g.shape g.values right.shape right.values
-      × Added a left old mid × Added b right mid new
-Passes (Along axis a) values y g old new =
-    (x : Tensor) × (change : Tensor) × (get_elem? values a ≡ Some x) × (change.shape ≡ x.shape)
-      × Spread g.shape g.values change.shape change.values × Added a change old new
+abbrev pub Passes : (steps : List Step) (step : Step) (values : List Tensor) (y g : Tensor) (old new : Changes) → Type 0
+Passes steps Input values y g old new = new ≡ old
+Passes steps Fixed values y g old new = new ≡ old
+Passes steps (Cells op a) values y g old new =
+    (change : Option Tensor) × ToCells steps values op a y g change × Passed a change old new
+Passes steps (Pairs op a b) values y g old new =
+    (left : Option Tensor) × (right : Option Tensor) × (mid : Changes)
+      × ToLeft steps values op a b y g left × ToRight steps values op a b y g right
+      × Passed a left old mid × Passed b right mid new
+Passes steps (Product a b) values y g old new =
+    (left : Option Tensor) × (right : Option Tensor) × (mid : Changes)
+      × ToRows steps values a b g left × ToColumns steps values a b g right
+      × Passed a left old mid × Passed b right mid new
+Passes steps (Along axis a) values y g old new =
+    (change : Option Tensor) × ToSum steps values a g change × Passed a change old new
 
 -- The array at `k` passes its change on, if one has reached it.
 abbrev pub Sent : (steps : List Step) (values : List Tensor) (k : ℕ) (old new : Changes) → Type 0
@@ -52,7 +87,7 @@ Sent steps values k old new =
     ((get_elem? old k ≡ Some None) × (new ≡ old))
       ⊎ ((step : Step) × (y : Tensor) × (g : Tensor)
           × (get_elem? steps k ≡ Some step) × (get_elem? values k ≡ Some y) × (get_elem? old k ≡ Some (Some g))
-          × Passes step values y g old new)
+          × Passes steps step values y g old new)
 
 -- The first `count` arrays pass their changes on, from the last to the first.
 abbrev pub Walked : (steps : List Step) (values : List Tensor) (count : ℕ) (old new : Changes) → Type 0

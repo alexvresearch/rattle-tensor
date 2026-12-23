@@ -8,16 +8,19 @@ use tensors::{Error, Tensor};
 
 ghost { use Rattle.tapes.specs as specs };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌ };
-ghost { from Rattle.tapes.types use Along, Cells, Input, Pairs, Product };
+ghost { from Rattle.tapes.types use Along, Cells, Fixed, Input, Pairs, Product };
 ghost { from RattleGenerated.Prelude use None, Ok, Some };
 ghost { from native.List use get_elem?, length, replicate, set };
 ghost { from std.List use [], ◌∷◌, ◌++◌ };
+ghost { from std.Logic use ◌≢◌ };
 ghost { from std.Path use ◌≡◌ };
 
 /// How an array was made. Each number is the place of an earlier array.
 #[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
 pub enum Step {
     Input,
+    /// An array that needs no gradient.
+    Fixed,
     Cells(Unary, usize),
     Pairs(Binary, usize, usize),
     Product(usize, usize),
@@ -57,6 +60,15 @@ impl Tape {
               × (self.new.steps ≡ self.old.steps ++ Input ∷ []) × (self.new.values ≡ self.old.values ++ «value» ∷ [])
         }
     { self.record(Step::Input, value) }
+
+    /// Record an array that needs no gradient, such as the data to learn from.
+    /// `backward` spends no time on it. Returns its place.
+    pub fn constant(&mut self, value: Tensor) -> usize
+        ensures {
+            (result ≡ length self.old.values)
+              × (self.new.steps ≡ self.old.steps ++ Fixed ∷ []) × (self.new.values ≡ self.old.values ++ «value» ∷ [])
+        }
+    { self.record(Step::Fixed, value) }
 
     /// Apply a function to each cell of the array at `x`. Returns the place of
     /// the result.
@@ -153,30 +165,125 @@ fn send(steps: &[Step], values: &[Tensor], k: usize, grads: Vec<Option<Tensor>>,
     let Some(g) = &grads[k] else { return Ok(grads); };
     match steps[k] {
         Step::Input => return Ok(grads),
+        Step::Fixed => return Ok(grads),
         Step::Cells(op, x) => {
-            if x >= values.len() { return Err(Error::Mismatch); }
-            let change = match gradients::through_map(op, &values[x], &values[k], g) { Ok(it) => it, Err(error) => return Err(error) };
-            return add(grads, x, change);
+            let change = match to_cells(steps, values, op, x, &values[k], g) { Ok(it) => it, Err(error) => return Err(error) };
+            return pass(grads, x, change);
         }
         Step::Pairs(op, a, b) => {
-            if a >= values.len() || b >= values.len() { return Err(Error::Mismatch); }
-            let left = match gradients::through_left(op, &values[a], &values[b], &values[k], g) { Ok(it) => it, Err(error) => return Err(error) };
-            let right = match gradients::through_right(op, &values[a], &values[b], &values[k], g) { Ok(it) => it, Err(error) => return Err(error) };
-            let next = match add(grads, a, left) { Ok(it) => it, Err(error) => return Err(error) };
-            return add(next, b, right);
+            let left = match to_left(steps, values, op, a, b, &values[k], g) { Ok(it) => it, Err(error) => return Err(error) };
+            let right = match to_right(steps, values, op, a, b, &values[k], g) { Ok(it) => it, Err(error) => return Err(error) };
+            let next = match pass(grads, a, left) { Ok(it) => it, Err(error) => return Err(error) };
+            return pass(next, b, right);
         }
         Step::Product(a, b) => {
-            if a >= values.len() || b >= values.len() { return Err(Error::Mismatch); }
-            let left = match gradients::through_rows(&values[b], g, threads) { Ok(it) => it, Err(error) => return Err(error) };
-            let right = match gradients::through_columns(&values[a], g, threads) { Ok(it) => it, Err(error) => return Err(error) };
-            let next = match add(grads, a, left) { Ok(it) => it, Err(error) => return Err(error) };
-            return add(next, b, right);
+            let left = match to_rows(steps, values, a, b, g, threads) { Ok(it) => it, Err(error) => return Err(error) };
+            let right = match to_columns(steps, values, a, b, g, threads) { Ok(it) => it, Err(error) => return Err(error) };
+            let next = match pass(grads, a, left) { Ok(it) => it, Err(error) => return Err(error) };
+            return pass(next, b, right);
         }
         Step::Along(_, x) => {
-            if x >= values.len() { return Err(Error::Mismatch); }
-            let change = match gradients::through_sum(&values[x], g) { Ok(it) => it, Err(error) => return Err(error) };
-            return add(grads, x, change);
+            let change = match to_sum(steps, values, x, g) { Ok(it) => it, Err(error) => return Err(error) };
+            return pass(grads, x, change);
         }
+    }
+}
+
+/// Whether an array needs no gradient.
+fn fixed(step: Step) -> bool
+    ensures yes { result ≡ true → «step» ≡ Fixed }
+    ensures no { result ≡ false → «step» ≢ Fixed }
+{
+    match step {
+        Step::Fixed => return true,
+        Step::Input => return false,
+        Step::Cells(_, _) => return false,
+        Step::Pairs(_, _, _) => return false,
+        Step::Product(_, _) => return false,
+        Step::Along(_, _) => return false,
+    }
+}
+
+/// The change of the array that a function was applied to.
+fn to_cells(steps: &[Step], values: &[Tensor], op: Unary, x: usize, y: &Tensor, g: &Tensor) -> Result<Option<Tensor>, Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.ToCells steps.now values.now op x y.now g.now it }
+{
+    if x >= values.len() || x >= steps.len() { return Err(Error::Mismatch); }
+    if fixed(steps[x]) { return Ok(None); }
+    match gradients::through_map(op, &values[x], y, g) {
+        Ok(it) => return Ok(Some(it)),
+        Err(error) => return Err(error),
+    }
+}
+
+/// The change of the left array of `combine`.
+fn to_left(steps: &[Step], values: &[Tensor], op: Binary, a: usize, b: usize, y: &Tensor, g: &Tensor) -> Result<Option<Tensor>, Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.ToLeft steps.now values.now op a b y.now g.now it }
+{
+    if a >= values.len() || b >= values.len() || a >= steps.len() { return Err(Error::Mismatch); }
+    if fixed(steps[a]) { return Ok(None); }
+    match gradients::through_left(op, &values[a], &values[b], y, g) {
+        Ok(it) => return Ok(Some(it)),
+        Err(error) => return Err(error),
+    }
+}
+
+/// The change of the right array of `combine`.
+fn to_right(steps: &[Step], values: &[Tensor], op: Binary, a: usize, b: usize, y: &Tensor, g: &Tensor) -> Result<Option<Tensor>, Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.ToRight steps.now values.now op a b y.now g.now it }
+{
+    if a >= values.len() || b >= values.len() || b >= steps.len() { return Err(Error::Mismatch); }
+    if fixed(steps[b]) { return Ok(None); }
+    match gradients::through_right(op, &values[a], &values[b], y, g) {
+        Ok(it) => return Ok(Some(it)),
+        Err(error) => return Err(error),
+    }
+}
+
+/// The change of the left matrix of a product.
+fn to_rows(steps: &[Step], values: &[Tensor], a: usize, b: usize, g: &Tensor, threads: usize) -> Result<Option<Tensor>, Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.ToRows steps.now values.now a b g.now it }
+{
+    if a >= values.len() || b >= values.len() || a >= steps.len() { return Err(Error::Mismatch); }
+    if fixed(steps[a]) { return Ok(None); }
+    match gradients::through_rows(&values[b], g, threads) {
+        Ok(it) => return Ok(Some(it)),
+        Err(error) => return Err(error),
+    }
+}
+
+/// The change of the right matrix of a product.
+fn to_columns(steps: &[Step], values: &[Tensor], a: usize, b: usize, g: &Tensor, threads: usize) -> Result<Option<Tensor>, Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.ToColumns steps.now values.now a b g.now it }
+{
+    if a >= values.len() || b >= values.len() || b >= steps.len() { return Err(Error::Mismatch); }
+    if fixed(steps[b]) { return Ok(None); }
+    match gradients::through_columns(&values[a], g, threads) {
+        Ok(it) => return Ok(Some(it)),
+        Err(error) => return Err(error),
+    }
+}
+
+/// The change of an array that was added up along an axis.
+fn to_sum(steps: &[Step], values: &[Tensor], x: usize, g: &Tensor) -> Result<Option<Tensor>, Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.ToSum steps.now values.now x g.now it }
+{
+    if x >= values.len() || x >= steps.len() { return Err(Error::Mismatch); }
+    if fixed(steps[x]) { return Ok(None); }
+    match gradients::through_sum(&values[x], g) {
+        Ok(it) => return Ok(Some(it)),
+        Err(error) => return Err(error),
+    }
+}
+
+/// Add a change, if there is one.
+fn pass(grads: Vec<Option<Tensor>>, at: usize, change: Option<Tensor>) -> Result<Vec<Option<Tensor>>, Error>
+    ensures long { (it : _) → result ≡ Ok it → length it ≡ length «grads» }
+    ensures passed { (it : _) → result ≡ Ok it → specs.Passed at «change» «grads» it }
+{
+    match change {
+        None => return Ok(grads),
+        Some(change) => return add(grads, at, change),
     }
 }
 

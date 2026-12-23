@@ -194,7 +194,17 @@ copying, and this library can't:
 | Join two one under the other | 0.2 µs | 1.0 µs | 30.4 µs | 31.8 µs | 0.31 ms | 0.40 ms |
 | Join two side by side | 0.2 µs | 1.4 µs | 29.4 µs | 38.0 µs | 0.30 ms | 0.49 ms |
 
-Run `./run bench` with `matmul`, `elementwise`, `functions`, `axes`, `moves` or `stacks` for this library's
+One step of training a network with two layers, on one thread. NumPy's side is
+written by hand for this network, without a tape:
+
+| Rows, inputs, middle, outputs | Time | NumPy |
+| --- | ---: | ---: |
+| 32, 8, 16, 1 | 15.8 µs | 25.3 µs |
+| 128, 64, 64, 10 | 0.27 ms | 0.31 ms |
+| 512, 256, 128, 10 | 4.48 ms | 4.28 ms |
+| 1024, 784, 256, 10 | 47 ms | 39 ms |
+
+Run `./run bench` with `matmul`, `elementwise`, `functions`, `axes`, `moves`, `stacks` or `gradients` for this library's
 times, and the Python files in [`benches`](benches) for NumPy's.
 
 ## Contributing

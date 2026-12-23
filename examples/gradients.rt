@@ -10,7 +10,7 @@ fn main() -> Result<(), Error> {
     for _ in 0..500 {
         let mut tape = Tape::new();
         let (a, b) = (tape.input(slope.clone()), tape.input(start.clone()));
-        let (points, want) = (tape.input(x.clone()), tape.input(y.clone()));
+        let (points, want) = (tape.constant(x.clone()), tape.constant(y.clone()));
         let line = tape.matmul(points, a, 1)?;
         let line = tape.combine(Binary::Add, line, b)?;
         let miss = tape.combine(Binary::Sub, line, want)?;

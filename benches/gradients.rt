@@ -1,0 +1,49 @@
+//! Times one step of training a network with two layers: the loss and the
+//! gradient of each weight. Prints the name, the cells in the input and the best
+//! time in nanoseconds.
+
+use std::hint::black_box;
+use std::time::Instant;
+use tensor::{Binary, Tape, Tensor, Unary};
+
+fn numbers(rows: usize, cols: usize, by: f64) -> Tensor {
+    let cells = (0..rows * cols).map(|i| (((i * 7919) % 1000) as f64 / 500.0 - 1.0) * by).collect();
+    Tensor::new(vec![rows, cols], cells).unwrap()
+}
+
+fn step(inputs: &[Tensor]) -> Vec<Option<Tensor>> {
+    let mut tape = Tape::new();
+    let mut at = Vec::new();
+    for (i, it) in inputs.iter().enumerate() {
+        at.push(if i == 0 || i == 5 { tape.constant(it.clone()) } else { tape.input(it.clone()) });
+    }
+    let one = tape.matmul(at[0], at[1], 1).unwrap();
+    let one = tape.combine(Binary::Add, one, at[2]).unwrap();
+    let one = tape.map(Unary::Tanh, one).unwrap();
+    let two = tape.matmul(one, at[3], 1).unwrap();
+    let two = tape.combine(Binary::Add, two, at[4]).unwrap();
+    let miss = tape.combine(Binary::Sub, two, at[5]).unwrap();
+    let squares = tape.combine(Binary::Mul, miss, miss).unwrap();
+    let rows = tape.sum(squares, 1).unwrap();
+    let loss = tape.sum(rows, 0).unwrap();
+    tape.backward(loss, 1).unwrap()
+}
+
+fn main() {
+    for (rows, wide, middle, out) in [(32usize, 8usize, 16usize, 1usize), (128, 64, 64, 10), (512, 256, 128, 10), (1024, 784, 256, 10)] {
+        let inputs = [
+            numbers(rows, wide, 1.0), numbers(wide, middle, 0.1), numbers(1, middle, 0.1), numbers(middle, out, 0.1),
+            numbers(1, out, 0.1), numbers(rows, out, 1.0),
+        ];
+        let start = Instant::now();
+        let mut best = u128::MAX;
+        let mut runs = 0usize;
+        while runs < 3 || (start.elapsed().as_millis() < 1_000 && runs < 10_000) {
+            let one = Instant::now();
+            let _ = black_box(step(black_box(&inputs)));
+            best = best.min(one.elapsed().as_nanos());
+            runs += 1;
+        }
+        println!("step {} {best}", rows * wide);
+    }
+}
