@@ -3,6 +3,7 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
+pub use layers::{cross_entropy, dense, mean_squares, random, softmax};
 pub use optimizers::{descent, Adam, Momentum};
 pub use shapes::broadcast;
 pub use tapes::Tape;

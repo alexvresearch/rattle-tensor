@@ -1,0 +1,73 @@
+from Prim.Native.Nat use ℕ
+from Rattle.kernels.types use Add, Binary, Div, Exp, Largest, Ln, Mul, Sub, Sum, Unary
+from Rattle.tapes.specs use Adds, Combines, Maps, Multiplies, Recorded
+from Rattle.tapes.types use Along, Cells, Fixed, Pairs, Product, Step, Tape
+from Rattle.tensors.specs use Combined, Folded
+from Rattle.tensors.types use Tensor
+from Rattle.kernels.specs use Mapped, number
+from RattleGenerated.Prelude use Some
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64, neg
+from RattleIntegers.Integer use pos
+from native.List use get_elem?, get_or, length
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ◌≡◌
+
+-- One operation takes a tape from `old` to `new`, with its result at `at`.
+abbrev pub Paired : (op : Binary) (a b : ℕ) (old new : Tape) (at : ℕ) → Type 0
+Paired op a b old new at = Recorded (Pairs op a b) (Combines op a b old.values) old.steps old.values new.steps new.values at
+
+abbrev pub Applied : (op : Unary) (a : ℕ) (old new : Tape) (at : ℕ) → Type 0
+Applied op a old new at = Recorded (Cells op a) (Maps op a old.values) old.steps old.values new.steps new.values at
+
+abbrev pub Multiplied : (a b : ℕ) (old new : Tape) (at : ℕ) → Type 0
+Multiplied a b old new at = Recorded (Product a b) (Multiplies a b old.values) old.steps old.values new.steps new.values at
+
+abbrev pub Added : (axis a : ℕ) (old new : Tape) (at : ℕ) → Type 0
+Added axis a old new at = Recorded (Along axis a) (Adds axis a old.values) old.steps old.values new.steps new.values at
+
+abbrev pub Constant : (Right-one : Tensor → Type 0) (old new : Tape) (at : ℕ) → Type 0
+Constant Right-one old new at = Recorded Fixed Right-one old.steps old.values new.steps new.values at
+
+-- An array without axes that holds one number.
+abbrev pub Single : Float → Tensor → Type 0
+Single number it = (it.shape ≡ []) × (it.values ≡ number ∷ [])
+
+-- The sum of each row, the sum of those, and that over `by`.
+abbrev pub Average : (x : ℕ) (by : Float) (old new : Tape) (at : ℕ) → Type 0
+Average x by old new at =
+    (one : Tape) × (two : Tape) × (three : Tape) × (rows : ℕ) × (all : ℕ) × (under : ℕ)
+      × Added 1 x old one rows × Added 0 rows one two all × Constant (Single by) two three under
+      × Paired Div all under three new at
+
+abbrev pub Dense : (x weights start : ℕ) (old new : Tape) (at : ℕ) → Type 0
+Dense x weights start old new at =
+    (one : Tape) × (product : ℕ) × Multiplied x weights old one product × Paired Add product start one new at
+
+abbrev pub MeanSquares : (guess want : ℕ) (old new : Tape) (at : ℕ) → Type 0
+MeanSquares guess want old new at =
+    (one : Tape) × (two : Tape) × (miss : ℕ) × (squares : ℕ) × (first : Tensor) × (count : Float)
+      × (get_elem? old.values guess ≡ Some first)
+      × Paired Sub guess want old one miss × Paired Mul miss miss one two squares
+      × (number count ≡ number (of_int binary64 (pos (length first.values)))) × Average squares count two new at
+
+-- The logarithm of each share is its score less the largest score in the row,
+-- less the logarithm of the sum of `exp` of those.
+abbrev pub CrossEntropy : (scores want : ℕ) (old new : Tape) (at : ℕ) → Type 0
+CrossEntropy scores want old new at =
+    (t1 : Tape) × (t2 : Tape) × (t3 : Tape) × (t4 : Tape) × (t5 : Tape) × (t6 : Tape) × (t7 : Tape)
+      × (top : ℕ) × (low : ℕ) × (sizes : ℕ) × (total : ℕ) × (log : ℕ) × (logs : ℕ) × (each : ℕ) × (table : Tensor) × (count : Float)
+      × (get_elem? old.values scores ≡ Some table)
+      × Constant (λ it. Folded Largest 1 table.shape table.values it.shape it.values) old t1 top
+      × Paired Sub scores top t1 t2 low × Applied Exp low t2 t3 sizes × Added 1 sizes t3 t4 total
+      × Applied Ln total t4 t5 log × Paired Sub low log t5 t6 logs × Paired Mul want logs t6 t7 each
+      × (number count ≡ number (of_int binary64 (pos (get_or table.shape 0 0)))) × Average each (neg count) t7 new at
+
+abbrev pub Softmax : (scores out : Tensor) → Type 0
+Softmax scores out =
+    (top : Tensor) × (low : Tensor) × (sizes : Tensor) × (total : Tensor)
+      × Folded Largest 1 scores.shape scores.values top.shape top.values
+      × Combined Sub scores.shape scores.values top.shape top.values low.shape low.values
+      × (sizes.shape ≡ low.shape) × Mapped Exp low.values sizes.values
+      × Folded Sum 1 sizes.shape sizes.values total.shape total.values
+      × Combined Div sizes.shape sizes.values total.shape total.values out.shape out.values

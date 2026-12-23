@@ -1,0 +1,120 @@
+//! Layers and losses of neural networks, recorded on a tape.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use kernels::{Binary, Fold, Unary};
+use std::num::casts::FloatCast;
+use std::num::MaybeNan;
+use tapes::Tape;
+use tensors::{Error, Tensor};
+
+ghost { use Rattle.kernels.specs as kernel_specs };
+ghost { use Rattle.layers.specs as specs };
+ghost { from RattleIntegers.Integer use pos };
+ghost { from RattleGenerated.Prelude use Ok };
+ghost { from RattleIeee.Convert use of_int };
+ghost { from RattleIeee.Float use binary64 };
+ghost { from std.List use [], ◌∷◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// A number as an array without axes.
+fn single(value: f64) -> Result<Tensor, Error>
+    ensures kept { (it : _) → result ≡ Ok it → (it.shape ≡ []) × (it.values ≡ value ∷ []) }
+{
+    let mut cells = Vec::new();
+    cells.push(value);
+    Tensor::new(Vec::new(), cells)
+}
+
+/// The float nearest to a count.
+fn count_of(count: usize) -> f64
+    ensures { kernel_specs.number result ≡ kernel_specs.number (of_int binary64 (pos count)) }
+{
+    let near: MaybeNan<f64> = FloatCast::cast(count);
+    f64::from_bits(near.to_bits())
+}
+
+/// Add up all cells of a table and divide by a number.
+fn average(tape: &mut Tape, x: usize, by: f64) -> Result<usize, Error>
+    ensures added {
+        (at : _) → result ≡ Ok at → specs.Average x by tape.old tape.new at
+    }
+{
+    let rows = match tape.sum(x, 1) { Ok(it) => it, Err(error) => return Err(error) };
+    let all = match tape.sum(rows, 0) { Ok(it) => it, Err(error) => return Err(error) };
+    let by = match single(by) { Ok(it) => it, Err(error) => return Err(error) };
+    let by = tape.constant(by);
+    tape.combine(Binary::Div, all, by)
+}
+
+/// A layer that multiplies the rows of `x` by `weights` and adds `start`.
+/// Returns the place of the result.
+pub fn dense(tape: &mut Tape, x: usize, weights: usize, start: usize, threads: usize) -> Result<usize, Error>
+    ensures recorded { (at : _) → result ≡ Ok at → specs.Dense x weights start tape.old tape.new at }
+{
+    let product = match tape.matmul(x, weights, threads) { Ok(it) => it, Err(error) => return Err(error) };
+    tape.combine(Binary::Add, product, start)
+}
+
+/// The mean of the squared differences between two tables of the same shape.
+pub fn mean_squares(tape: &mut Tape, guess: usize, want: usize) -> Result<usize, Error>
+    ensures recorded { (at : _) → result ≡ Ok at → specs.MeanSquares guess want tape.old tape.new at }
+{
+    let count = match tape.value(guess) { Some(it) => it.data().len(), None => return Err(Error::Mismatch) };
+    let miss = match tape.combine(Binary::Sub, guess, want) { Ok(it) => it, Err(error) => return Err(error) };
+    let squares = match tape.combine(Binary::Mul, miss, miss) { Ok(it) => it, Err(error) => return Err(error) };
+    average(tape, squares, count_of(count))
+}
+
+/// The mean cross-entropy between rows of scores and rows of shares that add up
+/// to one, such as a one at the right class. The scores may have any size.
+pub fn cross_entropy(tape: &mut Tape, scores: usize, want: usize) -> Result<usize, Error>
+    ensures recorded { (at : _) → result ≡ Ok at → specs.CrossEntropy scores want tape.old tape.new at }
+{
+    let table = match tape.value(scores) { Some(it) => it, None => return Err(Error::Mismatch) };
+    if table.shape().len() != 2 { return Err(Error::Mismatch); }
+    let count = table.shape()[0];
+    let top = match table.fold(Fold::Largest, 1) { Ok(it) => it, Err(error) => return Err(error) };
+    let top = tape.constant(top);
+    let low = match tape.combine(Binary::Sub, scores, top) { Ok(it) => it, Err(error) => return Err(error) };
+    let sizes = match tape.map(Unary::Exp, low) { Ok(it) => it, Err(error) => return Err(error) };
+    let total = match tape.sum(sizes, 1) { Ok(it) => it, Err(error) => return Err(error) };
+    let total = match tape.map(Unary::Ln, total) { Ok(it) => it, Err(error) => return Err(error) };
+    let logs = match tape.combine(Binary::Sub, low, total) { Ok(it) => it, Err(error) => return Err(error) };
+    let each = match tape.combine(Binary::Mul, want, logs) { Ok(it) => it, Err(error) => return Err(error) };
+    average(tape, each, -count_of(count))
+}
+
+/// Each row of scores as shares that add up to about one.
+pub fn softmax(scores: &Tensor) -> Result<Tensor, Error>
+    ensures shares { (it : _) → result ≡ Ok it → specs.Softmax scores.now it }
+{
+    let top = match scores.fold(Fold::Largest, 1) { Ok(it) => it, Err(error) => return Err(error) };
+    let low = match scores.combine(Binary::Sub, &top) { Ok(it) => it, Err(error) => return Err(error) };
+    let sizes = low.map(Unary::Exp);
+    let total = match sizes.fold(Fold::Sum, 1) { Ok(it) => it, Err(error) => return Err(error) };
+    sizes.combine(Binary::Div, &total)
+}
+
+/// Numbers between `-limit` and `limit` to start weights with. The same seed
+/// gives the same numbers.
+pub fn random(shape: Vec<usize>, limit: f64, seed: u64) -> Result<Tensor, Error>
+    ensures shaped { (it : _) → result ≡ Ok it → it.shape ≡ «shape» }
+{
+    let Some(count) = shapes::count(&shape) else { return Err(Error::Shape); };
+    let mut state = seed;
+    let mut cells: Vec<f64> = Vec::new();
+    while cells.len() < count {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut mixed = state;
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        mixed = mixed ^ (mixed >> 31);
+        // Twelve bits make the number lie from one to two.
+        let near = MaybeNan::new(f64::from_bits((mixed >> 12) | 0x3FF0_0000_0000_0000));
+        let cell = (near - MaybeNan::new(1.5)) * MaybeNan::new(2.0) * MaybeNan::new(limit);
+        cells.push(f64::from_bits(cell.to_bits()));
+    }
+    Tensor::new(shape, cells)
+}

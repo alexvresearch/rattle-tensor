@@ -1,0 +1,87 @@
+use layers::{cross_entropy, dense, mean_squares, random, softmax};
+use tapes::Tape;
+use tensors::{Error, Tensor, Unary};
+
+fn table(rows: usize, cols: usize, values: Vec<f64>) -> Tensor {
+    Tensor::new(vec![rows, cols], values).unwrap()
+}
+
+fn near(got: &[f64], want: &[f64], by: f64) {
+    assert_eq!(got.len(), want.len());
+    for (a, b) in got.iter().zip(want) {
+        assert!((a - b).abs() <= by, "{a} against {b}");
+    }
+}
+
+fn main() {
+    // One dense layer with known numbers.
+    let mut tape = Tape::new();
+    let x = tape.input(table(2, 2, vec![1.0, 2.0, 3.0, 4.0]));
+    let w = tape.input(table(2, 1, vec![10.0, 1.0]));
+    let b = tape.input(table(1, 1, vec![0.5]));
+    let out = dense(&mut tape, x, w, b, 1).unwrap();
+    assert_eq!(tape.value(out).unwrap().data(), [12.5, 34.5]);
+
+    // The mean of squares over all four cells, and its gradient.
+    let mut tape = Tape::new();
+    let guess = tape.input(table(2, 2, vec![1.0, 2.0, 3.0, 4.0]));
+    let want = tape.constant(table(2, 2, vec![0.0, 2.0, 5.0, 3.0]));
+    let loss = mean_squares(&mut tape, guess, want).unwrap();
+    assert_eq!(tape.value(loss).unwrap().data(), [1.5]);
+    let grads = tape.backward(loss, 1).unwrap();
+    assert_eq!(grads[guess].as_ref().unwrap().data(), [0.5, 0.0, -1.0, 0.5]);
+
+    // The gradient of cross-entropy is the shares less the wanted ones, over
+    // the rows. Large scores don't overflow.
+    let scores = table(3, 3, vec![2.0, 1.0, 0.1, -1.0, 0.0, 3.0, 5000.0, 5001.0, 4990.0]);
+    let wanted = vec![1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.25, 0.75, 0.0];
+    let shares = softmax(&scores).unwrap();
+    near(&shares.data()[..3], &[0.6590011388859679, 0.24243297070471392, 0.09856589040931818], 1e-14);
+    for row in shares.data().chunks(3) { near(&[row.iter().sum()], &[1.0], 1e-14); }
+    let mut tape = Tape::new();
+    let at = tape.input(scores);
+    let want = tape.constant(table(3, 3, wanted.clone()));
+    let loss = cross_entropy(&mut tape, at, want).unwrap();
+    let expected = (0.4170300162778335 + (1.0 + (-3.0f64).exp() + (-4.0f64).exp()).ln()
+        + 0.25 * 1.0 + (1.0 + (-1.0f64).exp() + (-11.0f64).exp()).ln()) / 3.0;
+    near(tape.value(loss).unwrap().data(), &[expected], 1e-13);
+    let grads = tape.backward(loss, 1).unwrap();
+    let slopes: Vec<f64> = shares.data().iter().zip(&wanted).map(|(a, b)| (a - b) / 3.0).collect();
+    near(grads[at].as_ref().unwrap().data(), &slopes, 1e-14);
+
+    // Starting numbers.
+    let one = random(vec![100, 100], 0.5, 7).unwrap();
+    assert_eq!(random(vec![100, 100], 0.5, 7).unwrap(), one);
+    assert_ne!(random(vec![100, 100], 0.5, 8).unwrap(), one);
+    assert!(one.data().iter().all(|x| x.abs() <= 0.5));
+    assert!((one.sum() / 10_000.0).abs() < 0.01);
+    let spread = one.map(Unary::Abs).sum() / 10_000.0;
+    assert!((spread - 0.25).abs() < 0.01);
+
+    // Learn XOR, which one layer alone can't.
+    let x = table(4, 2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0]);
+    let want = table(4, 2, vec![1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0]);
+    let mut weights = [random(vec![2, 8], 1.0, 1).unwrap(), random(vec![1, 8], 0.1, 2).unwrap(),
+        random(vec![8, 2], 1.0, 3).unwrap(), random(vec![1, 2], 0.1, 4).unwrap()];
+    let mut last = f64::INFINITY;
+    for _ in 0..2_000 {
+        let mut tape = Tape::new();
+        let at: Vec<usize> = weights.iter().map(|it| tape.input(it.clone())).collect();
+        let (x, want) = (tape.constant(x.clone()), tape.constant(want.clone()));
+        let middle = dense(&mut tape, x, at[0], at[1], 1).unwrap();
+        let middle = tape.map(Unary::Tanh, middle).unwrap();
+        let out = dense(&mut tape, middle, at[2], at[3], 1).unwrap();
+        let loss = cross_entropy(&mut tape, out, want).unwrap();
+        last = tape.value(loss).unwrap().data()[0];
+        let grads = tape.backward(loss, 1).unwrap();
+        for i in 0..4 { weights[i] = optimizers::descent(&weights[i], grads[at[i]].as_ref().unwrap(), 0.5).unwrap(); }
+    }
+    assert!(last < 0.01, "{last}");
+
+    let mut tape = Tape::new();
+    let flat = tape.input(Tensor::new(vec![2], vec![1.0, 2.0]).unwrap());
+    assert_eq!(cross_entropy(&mut tape, flat, flat), Err(Error::Mismatch));
+    assert_eq!(mean_squares(&mut tape, flat, 9), Err(Error::Mismatch));
+    assert_eq!(dense(&mut tape, flat, flat, flat, 1), Err(Error::Mismatch));
+    println!("layers ok");
+}

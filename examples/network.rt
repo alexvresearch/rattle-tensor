@@ -1,0 +1,47 @@
+use tensor::{cross_entropy, dense, random, softmax, Adam, Error, Tape, Tensor, Unary};
+
+/// The scores of both classes for each row of `x`. Returns their place.
+fn network(tape: &mut Tape, x: &Tensor, weights: &[usize]) -> Result<usize, Error> {
+    let x = tape.constant(x.clone());
+    let middle = dense(tape, x, weights[0], weights[1], 1)?;
+    let middle = tape.map(Unary::Tanh, middle)?;
+    dense(tape, middle, weights[2], weights[3], 1)
+}
+
+fn main() -> Result<(), Error> {
+    // Are two bits different? The first class is no, the second is yes.
+    let x = Tensor::new(vec![4, 2], vec![0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0])?;
+    let y = Tensor::new(vec![4, 2], vec![1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0])?;
+
+    let mut weights = vec![
+        random(vec![2, 8], 1.0, 1)?,
+        random(vec![1, 8], 0.1, 2)?,
+        random(vec![8, 2], 1.0, 3)?,
+        random(vec![1, 2], 0.1, 4)?,
+    ];
+    let mut optimizers: Vec<Adam> = weights.iter().map(|it| Adam::new(it, 0.02)).collect();
+
+    for _ in 0..500 {
+        let mut tape = Tape::new();
+        let places: Vec<usize> = weights.iter().map(|it| tape.input(it.clone())).collect();
+        let scores = network(&mut tape, &x, &places)?;
+        let want = tape.constant(y.clone());
+        let loss = cross_entropy(&mut tape, scores, want)?;
+        let grads = tape.backward(loss, 1)?;
+        for i in 0..weights.len() {
+            if let Some(gradient) = &grads[places[i]] {
+                weights[i] = optimizers[i].step(&weights[i], gradient)?;
+            }
+        }
+    }
+
+    let mut tape = Tape::new();
+    let places: Vec<usize> = weights.iter().map(|it| tape.input(it.clone())).collect();
+    let scores = network(&mut tape, &x, &places)?;
+    if let Some(scores) = tape.value(scores) {
+        for (bits, row) in x.data().chunks(2).zip(softmax(scores)?.data().chunks(2)) {
+            println!("{} {}: {:.2} different", bits[0], bits[1], row[1]);
+        }
+    }
+    Ok(())
+}

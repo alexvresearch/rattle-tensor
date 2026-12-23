@@ -1,0 +1,50 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.layers.crate.needs {𝓁} as goal
+use Rattle.layers.specs as specs
+use Rattle.kernels.specs as kernel_specs
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from RattleGenerated.Prelude use Some
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use binary64
+from RattleIntegers.Integer use pos
+from native.List use get_elem?, get_elem?-eq-get_or, get_or
+from std.List use List
+from std.Path use ◌≡◌, ◌∙◌, ap, sym
+
+pub ruleset default_tactic = (auto)
+
+read : (list : List ℕ) (i x : ℕ) → get_elem? list i ≡ Some x → get_or list i 0 ≡ x
+read list i x at =
+    let same = get_elem?-eq-get_or list 0 (at_bound list i at) in grind only (same, at)
+
+pub cross_entropy-returns-clause-recorded : goal.cross_entropy-returns-clause-recorded-goal
+cross_entropy-returns-clause-recorded known at is =
+    let table = known.in-Some.field-0.now in
+    let top = known.in-Ok.field-0 in
+    let first = known.constant-top.ensures.value in
+    let low = known.in-Ok-combine in
+    let sizes = known.in-Ok-map in
+    let total = known.in-Ok-sum in
+    let log = known.in-Ok-map-2 in
+    let logs = known.in-Ok-combine-2 in
+    let each = known.in-Ok-combine-3 in
+    let rows : get_or table.shape 0 0 ≡ known.element-value.value =
+      ap (λ x. get_or x 0 0) (sym known.shape-count.ensures.value)
+        ∙ read known.shape-count.result.now 0 known.element-value.value known.element-value.is in
+    ( known.borrow-constant.new, known.borrow-combine.new, known.borrow-map.new, known.borrow-sum.new
+    , known.borrow-map-2.new, known.borrow-combine-2.new, known.borrow-combine-3.new
+    , known.constant-top.result, low.field-0, sizes.field-0, total.field-0, log.field-0, logs.field-0, each.field-0
+    , table, known.count_of.result
+    , known.value.ensures.value known.in-Some.field-0 known.in-Some.is
+    , (top, known.fold.ensures.folded top known.in-Ok.is, first.0, first.1, first.2)
+    , known.combine.ensures.combined low.field-0 low.is
+    , known.map.ensures.mapped sizes.field-0 sizes.is
+    , known.sum.ensures.added total.field-0 total.is
+    , known.map-2.ensures.mapped log.field-0 log.is
+    , known.combine-2.ensures.combined logs.field-0 logs.is
+    , known.combine-3.ensures.combined each.field-0 each.is
+    , known.count_of.ensures.value ∙ ap (λ n. kernel_specs.number (of_int binary64 (pos n))) (sym rows)
+    , known.average.ensures.added at is)
