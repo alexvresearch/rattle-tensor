@@ -1,0 +1,144 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.shapes.crate.needs {𝓁} as goal
+use Rattle.shapes.specs as specs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+from RattleGenerated.Prelude use Some
+from native.Bool use ltb-eq-false_iff, ltb-eq-true_iff
+from native.Nat use mul-le-mul_right
+from native.List use
+    drop, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, length, length-append
+from std.Bool use cond
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub ruleset default_tactic = (auto, drop_next, drop_of_length-le)
+
+read : (list : List ℕ) (i x : ℕ) → get_elem? list i ≡ Some x → get_or list i 1 ≡ x
+read list i x at =
+    let same = get_elem?-eq-get_or list 1 (at_bound list i at) in grind only (same, at)
+
+at_zero : (list : List ℕ) (i x : ℕ) → get_elem? list i ≡ Some x → get_or list i 0 ≡ x
+at_zero list i x at =
+    let same = get_elem?-eq-get_or list 0 (at_bound list i at) in grind only (same, at)
+
+pub extent-returns : goal.extent-returns-goal
+extent-returns known =
+    let shape = known.args.shape.now in
+    let rank = known.args.rank in
+    let k = known.args.k in
+    let long = known.len.ensures.value in
+    let gap = known.missing.is in
+    let fits = known.requires.fits in
+    elim known.if-k-missing.branch [
+      | inl way ↦
+          let test = way.if-k-missing.is in
+          let before : k + length shape < rank = omega only (test, gap, long) in
+          way.value-is ∙ sym (ap (λ it. cond it 1 (get_or shape (k + length shape - rank) 1)) ((ltb-eq-true_iff (k + length shape) rank).1 before))
+      | inr way ↦
+          let test = way.if-k-missing.is in
+          let past : rank ≤ k + length shape = omega only (test, gap, long) in
+          let same : k - known.missing.result ≡ k + length shape - rank = omega only (test, gap, long, fits) in
+          way.value-is
+            ∙ sym (read shape (k + length shape - rank) way.element-shape.value
+                (ap (λ it. get_elem? shape it) (sym same) ∙ way.element-shape.is))
+            ∙ sym (ap (λ it. cond it 1 (get_or shape (k + length shape - rank) 1)) ((ltb-eq-false_iff (k + length shape) rank).1 past))
+      ]
+
+pub broadcast-loop-k-preserved : goal.broadcast-loop-k-preserved-goal
+broadcast-loop-k-preserved known =
+    let before = known.loop-k.invariant in
+    let old = known.loop-k.out in
+    let size = known.if-x-eq1.value in
+    let rank = known.if-len-len.rank in
+    let long = before.long in
+    let next = known.k.is in
+    let test = known.loop-k-test.is in
+    let x = known.extent-x.ensures.value in
+    let y = known.extent-y.ensures.value in
+    let pushed = known.push.ensures.value in
+    let grown = ap length pushed ∙ length-append old [ size ] in
+    let one : length [ size ] ≡ 1 = refl in
+    let joined : specs.Joined known.extent-x.result known.extent-y.result size =
+      elim known.if-x-eq1.branch [
+        | inl way ↦ inr (inl (way.if-x-eq1.is, sym way.value-is))
+        | inr way ↦ elim known.not-then-x-y.branch [
+            | inl same ↦ inl (sym way.value-is, sym same.if-x-y.is ∙ sym way.value-is)
+            | inr (inl other) ↦ absurd (way.if-x-eq1.is other.if-x-ne1.is)
+            | inr (inr other) ↦ inr (inr (other.if-y-ne1.is, sym way.value-is))
+            ]
+        ] in
+    record {
+      inside = omega only (test, next);
+      long = omega only (grown, one, long, next);
+      joined = λ k less.
+        let cases : (k < length old) ⊎ (k ≡ length old) = omega only (less, next, long) in
+        subst (λ it. specs.Joined (specs.extent known.args.a.now rank k) (specs.extent known.args.b.now rank k) (get_or it k 0)) (sym pushed)
+          (elim cases [
+            | inl kept ↦ subst (specs.Joined (specs.extent known.args.a.now rank k) (specs.extent known.args.b.now rank k))
+                (sym (get_or-append old [ size ] 0 k kept)) (before.joined k (omega only (kept, long)))
+            | inr last ↦
+                let here : k ≡ known.loop-k.k = last ∙ long in
+                let cell : get_or (old ++ [ size ]) k 0 ≡ size =
+                  get_or-append_right old [ size ] 0 k (omega only last)
+                    ∙ ap (λ it. get_or [ size ] it 0) (let it : k - length old ≡ 0 = omega only last in it) in
+                subst (specs.Joined (specs.extent known.args.a.now rank k) (specs.extent known.args.b.now rank k)) (sym cell)
+                  (subst (λ it. specs.Joined (specs.extent known.args.a.now rank it) (specs.extent known.args.b.now rank it) size) (sym here)
+                    (subst (λ it. specs.Joined it (specs.extent known.args.b.now rank known.loop-k.k) size) x
+                      (subst (λ it. specs.Joined known.extent-x.result it size) y joined)))
+            ]);
+    }
+
+pub place-loop-k-preserved : goal.place-loop-k-preserved-goal
+place-loop-k-preserved known =
+    let shape = known.args.shape.now in
+    let index = known.args.index.now in
+    let before = known.loop-k.invariant in
+    let next = known.k.is in
+    let k = known.loop-k.k in
+    let size = at_zero shape k known.element-shape.value known.element-shape.is in
+    let i = at_zero index k known.element-index.value known.element-index.is in
+    let test = known.if-index-shape.is in
+    record {
+      inside = grind default_tactic;
+      at = grind default_tactic;
+      below = λ j less.
+        let cases : (j < k) ⊎ (j ≡ k) = omega only (less, next) in
+        elim cases [
+          | inl old ↦ before.below j old
+          | inr new ↦ subst (λ it. get_or index it 0 < get_or shape it 0) (sym new) (omega only (size, i, test))
+          ];
+    }
+
+-- An index inside each axis has its place before the end.
+walked-inside : (sizes index : List ℕ) (at total : ℕ) → length index ≡ length sizes → at < total
+    → ((k : ℕ) → k < length sizes → get_or index k 0 < get_or sizes k 0)
+    → specs.walked at sizes index < specs.scaled total sizes
+walked-inside [] index at total long less each = less
+walked-inside (size ∷ sizes) [] at total long less each = absurd (let no : ⊥ = omega only long in no)
+walked-inside (size ∷ sizes) (i ∷ index) at total long less each =
+    let here : i < size = each 0 omega in
+    let far : (at + 1) * size ≤ total * size = mul-le-mul_right size (let it : at + 1 ≤ total = omega only less in it) in
+    walked-inside sizes index (at * size + i) (total * size) (omega only long) (omega only (here, far))
+      (λ k inside. each (suc k) (omega only inside))
+
+pub place-returns-clause-bounded : goal.place-returns-clause-bounded-goal
+place-returns-clause-bounded known it is =
+    let shape = known.args.shape.now in
+    let index = known.args.index.now in
+    let before = known.loop-k.invariant in
+    let equal = known.if-len-len.is in
+    let long = known.len.ensures.value in
+    let long-2 = known.len-2.ensures.value in
+    let long-3 = known.len-3.ensures.value in
+    let test = known.loop-k-test.is in
+    let done : length shape ≤ known.loop-k.k = omega only (test, long-3) in
+    let same : it ≡ known.loop-k.at = grind only is in
+    let placed : known.loop-k.at ≡ specs.place shape index =
+      ap (λ rest. specs.walked known.loop-k.at rest (drop known.loop-k.k index)) (sym (drop_of_length-le shape done)) ∙ before.at in
+    subst (λ n. n < specs.cells shape) (sym (same ∙ placed))
+      (walked-inside shape index 0 1 (omega only (equal, long, long-2)) omega
+        (λ k inside. before.below k (omega only (inside, done))))

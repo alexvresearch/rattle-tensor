@@ -1,0 +1,39 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from native.Bool use ltb
+from native.List use get_or, length
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- Multiply by each length, from left to right.
+abbrev pub scaled : ℕ → List ℕ → ℕ
+scaled total [] = total
+scaled total (size ∷ sizes) = scaled (total * size) sizes
+
+-- How many cells a shape has. A shape without axes has one.
+abbrev pub cells : List ℕ → ℕ
+cells = scaled 1
+
+-- The place of an index in row-major order, from the first axis to the last.
+abbrev pub walked : ℕ → List ℕ → List ℕ → ℕ
+walked at [] _ = at
+walked at (_ ∷ _) [] = at
+walked at (size ∷ sizes) (i ∷ index) = walked (at * size + i) sizes index
+
+abbrev pub place : List ℕ → List ℕ → ℕ
+place = walked 0
+
+-- The length of axis `k` once ones are put before the shape, up to `rank` axes.
+abbrev pub extent : List ℕ → ℕ → ℕ → ℕ
+extent shape rank k = cond (ltb (k + length shape) rank) 1 (get_or shape (k + length shape - rank) 1)
+
+-- Two lengths agree if they are equal or one of them is one.
+abbrev pub Joined : ℕ → ℕ → ℕ → Type 0
+Joined a b size = ((a ≡ size) × (b ≡ size)) ⊎ ((a ≡ 1) × (b ≡ size)) ⊎ ((b ≡ 1) × (a ≡ size))
+
+abbrev pub Broadcast : (a b shape : List ℕ) → Type 0
+Broadcast a b shape =
+    (length a ≤ length shape) × (length b ≤ length shape) × ((length shape ≡ length a) ⊎ (length shape ≡ length b))
+      × ((k : ℕ) → k < length shape
+          → Joined (extent a (length shape) k) (extent b (length shape) k) (get_or shape k 0))
