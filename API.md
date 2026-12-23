@@ -17,7 +17,7 @@ A shape and its cells in row-major order. A shape without axes has one cell.
 | `matmul_on(&other, threads)` | The same product, with its rows split over up to `threads` threads |
 | `combine(op, &other)` | `op` on each pair of cells, or `Error::Mismatch` if the shapes differ |
 | `scale(op, number)` | `op` on each cell and the number to its right |
-| `sum()` | All cells added in row-major order. An empty array gives zero |
+| `sum()` | All cells added up. Eight running sums each take every eighth cell, and are then added in order with the cells that are left. An empty array gives zero |
 
 `Binary` is `Add`, `Sub`, `Mul` or `Div`. Dividing by zero gives an infinity or
 a NaN, as for any 64-bit float.

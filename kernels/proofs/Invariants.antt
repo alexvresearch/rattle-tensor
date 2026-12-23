@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.kernels.crate.given {𝓁} as goal
 use Rattle.kernels.specs as specs
-from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
 from RattleIeee.Float use Float
 from native.List use drop, length
 from std.List use List
@@ -114,8 +114,8 @@ product-put = record {
   loop-c-measure = λ now. now.wide - now.c;
 }
 
-abbrev pub zip : goal.zip-given {0}
-zip = record {
+abbrev pub zip_loop : goal.zip_loop-given {0}
+zip_loop = record {
   loop-i = λ now. record {
     inside : now.i ≤ length now.a.now;
     each : specs.Each (specs.zipped now.op now.a.now now.b.now) now.i now.out;
@@ -123,8 +123,8 @@ zip = record {
   loop-i-measure = λ now. length now.a - now.i;
 }
 
-abbrev pub scale : goal.scale-given {0}
-scale = record {
+abbrev pub scale_loop : goal.scale_loop-given {0}
+scale_loop = record {
   loop-i = λ now. record {
     inside : now.i ≤ length now.a.now;
     each : specs.Each (specs.scaled now.op now.a.now now.b) now.i now.out;
@@ -134,6 +134,17 @@ scale = record {
 
 abbrev pub sum : goal.sum-given {0}
 sum = record {
-  loop-i = λ now. specs.summed now.total (drop now.i now.values.now) ≡ specs.summed specs.none now.values.now;
+  loop-values = λ now. record {
+    inside : now.i ≤ length now.values.now;
+    whole : now.i / 8 * 8 ≡ now.i;
+    eight : length now.lanes ≡ 8;
+    lanes : (c : ℕ) → c < 8 → specs.number (specs.item now.lanes c) ≡ specs.lane now.values.now c (now.i / 8);
+  };
+  loop-values-measure = λ now. length now.values - now.i;
+}
+
+abbrev pub in_order : goal.in_order-given {0}
+in_order = record {
+  loop-i = λ now. specs.summed now.total (drop now.i now.values.now) ≡ specs.summed (specs.number now.start) now.values.now;
   loop-i-measure = λ now. length now.values - now.i;
 }

@@ -114,9 +114,10 @@ impl Tensor {
         Self { shape: self.shape.clone(), values: kernels::scale(op, &self.values, by) }
     }
 
-    /// The sum of all cells, added in row-major order.
+    /// The sum of all cells. Eight sums each take every eighth cell, and then
+    /// they and the cells that are left are added in order.
     pub fn sum(&self) -> f64
-        ensures { kernel_specs.number result ≡ kernel_specs.summed kernel_specs.none self.now.values }
+        ensures { kernel_specs.number result ≡ kernel_specs.total self.now.values }
     { kernels::sum(&self.values) }
 }
 

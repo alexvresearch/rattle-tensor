@@ -47,6 +47,17 @@ fn main() {
     assert!(apply(Binary::Mul, f64::NAN, 0.0).is_nan());
     assert_eq!(sum(&a), 1.5 + -2.0 + 0.1);
     assert_eq!(sum(&[]), 0.0);
+    for n in 0..40usize {
+        let x = numbers(n, 7);
+        let mut lanes = [0.0; 8];
+        for i in 0..n / 8 * 8 { lanes[i % 8] += x[i]; }
+        let mut total = 0.0;
+        for lane in lanes { total += lane; }
+        for i in n / 8 * 8..n { total += x[i]; }
+        assert_eq!(sum(&x), total);
+        let y = numbers(n, 31);
+        assert_eq!(zip(Binary::Sub, &x, &y), x.iter().zip(y.iter()).map(|(a, b)| a - b).collect::<Vec<f64>>());
+    }
     assert_eq!(matmul(&[1.0, 2.0], &[3.0, 4.0], 1, 2, 1), vec![11.0]);
     assert_eq!(matmul(&[1.0, 2.0], &[3.0, 4.0], 2, 1, 2), vec![3.0, 4.0, 6.0, 8.0]);
     println!("kernels ok");

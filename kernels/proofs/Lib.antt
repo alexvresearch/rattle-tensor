@@ -3,13 +3,13 @@ mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.kernels.crate.needs {𝓁} as goal
 use Rattle.kernels.specs as specs
 from Rattle.kernels.specs.Sums use same-chain
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
 from RattleGenerated.Prelude use Some
 from RattleIeee.Arithmetic use add, mul, mul_add
 from RattleIeee.Float use Float, binary64, fin, inf, nan
-from Rattle.core.specs.Lemmas.Numbers.Simd use get_or-zip_with3
+from Rattle.core.specs.Lemmas.Numbers.Simd use get_or-zip_with, get_or-zip_with3
 from Rattle.core.specs.Numbers.Simd use floats, zip_with3
 from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
 from native.List use
@@ -802,8 +802,8 @@ each-next gives i out x before now =
           | inr new ↦ ap specs.number (last-item out x k (omega only (new, long))) ∙ now ∙ ap gives (sym new)
           ] )
 
-pub zip-loop-i-preserved : goal.zip-loop-i-preserved-goal
-zip-loop-i-preserved known =
+pub zip_loop-loop-i-preserved : goal.zip_loop-loop-i-preserved-goal
+zip_loop-loop-i-preserved known =
     let i = known.loop-i.i in
     let next = known.i.is in
     let a = read known.args.a.now i known.element-a.value known.element-a.is in
@@ -818,8 +818,8 @@ zip-loop-i-preserved known =
           (each-next gives i known.loop-i.out known.apply.result known.loop-i.invariant.each cell));
     }
 
-pub scale-loop-i-preserved : goal.scale-loop-i-preserved-goal
-scale-loop-i-preserved known =
+pub scale_loop-loop-i-preserved : goal.scale_loop-loop-i-preserved-goal
+scale_loop-loop-i-preserved known =
     let i = known.loop-i.i in
     let next = known.i.is in
     let a = read known.args.a.now i known.element-a.value known.element-a.is in
@@ -832,3 +832,108 @@ scale-loop-i-preserved known =
         (subst (specs.Each gives (i + 1)) (sym known.push.ensures.value)
           (each-next gives i known.loop-i.out known.apply.result known.loop-i.invariant.each cell));
     }
+
+-- ---- The sum
+
+pub eight-returns : goal.eight-returns-goal
+eight-returns known c less =
+    ap (λ it. specs.item it c) (known.from_slice.ensures.value ∙ ap (take 8) known.split_at.ensures.rest)
+      ∙ part known.args.list.now known.args.at 8 c less
+
+both-number : (x y : Float) → add binary64 x y ≡ add binary64 (specs.number x) (specs.number y)
+both-number (nan _ _ _) _ = refl
+both-number (inf s) y = add-number (inf s) y
+both-number (fin s m e) y = add-number (fin s m e) y
+
+number-twice : (x : Float) → specs.number (specs.number x) ≡ specs.number x
+number-twice (nan _ _ _) = refl
+number-twice (inf _) = refl
+number-twice (fin _ _ _) = refl
+
+-- Lists with the same numbers have one sum.
+same-summed : (start : Float) (xs ys : List Float) → length xs ≡ length ys
+    → ((c : ℕ) → c < length xs → specs.number (specs.item xs c) ≡ specs.number (specs.item ys c))
+    → specs.summed start xs ≡ specs.summed start ys
+same-summed start [] [] _ _ = refl
+same-summed start [] (y ∷ ys) long _ = absurd (omega only long)
+same-summed start (x ∷ xs) [] long _ = absurd (omega only long)
+same-summed start (x ∷ xs) (y ∷ ys) long each =
+    ap (λ it. specs.summed (add binary64 start it) xs) (each 0 omega)
+      ∙ same-summed (add binary64 start (specs.number y)) xs ys (omega only long) (λ c less. each (suc c) (omega only less))
+
+lanes-at : (values : List Float) (n c : ℕ) → c < 8 → specs.item (specs.lanes values n) c ≡ specs.lane values c n
+lanes-at values n c less =
+    let cases : (c ≡ 0) ⊎ (c ≡ 1) ⊎ (c ≡ 2) ⊎ (c ≡ 3) ⊎ (c ≡ 4) ⊎ (c ≡ 5) ⊎ (c ≡ 6) ⊎ (c ≡ 7) = omega only less in
+    let at : ℕ → Type 0 = λ it. specs.item (specs.lanes values n) it ≡ specs.lane values it n in
+    elim cases [
+    | inl is ↦ subst at (sym is) refl
+    | inr (inl is) ↦ subst at (sym is) refl
+    | inr (inr (inl is)) ↦ subst at (sym is) refl
+    | inr (inr (inr (inl is))) ↦ subst at (sym is) refl
+    | inr (inr (inr (inr (inl is)))) ↦ subst at (sym is) refl
+    | inr (inr (inr (inr (inr (inl is))))) ↦ subst at (sym is) refl
+    | inr (inr (inr (inr (inr (inr (inl is)))))) ↦ subst at (sym is) refl
+    | inr (inr (inr (inr (inr (inr (inr is)))))) ↦ subst at (sym is) refl
+    ]
+
+pub sum-loop-values-init : goal.sum-loop-values-init-goal
+sum-loop-values-init known = record {
+    inside = omega;
+    whole = refl;
+    eight = known.splat-lanes.range-length;
+    lanes = λ c less. ap specs.number (blank known.splat-lanes.result known.splat-lanes.ensures.value c less);
+  }
+
+pub sum-loop-values-preserved : goal.sum-loop-values-preserved-goal
+sum-loop-values-preserved known =
+    let values = known.args.values.now in
+    let old = known.loop-values.lanes in
+    let cells = known.eight.result in
+    let i = known.loop-values.i in
+    let before = known.loop-values.invariant in
+    let test = known.loop-values-test.is in
+    let long = known.len.ensures.value in
+    let next = known.i.is in
+    let whole = before.whole in
+    let long-old = before.eight in
+    let long-cells = known.eight.range-length in
+    let up : known.i.result / 8 ≡ suc (i / 8) = omega only next in
+    record {
+      inside = omega only (test, long, next);
+      whole = omega only (whole, next);
+      eight = known.add-lanes.range-length;
+      lanes = λ c less.
+        let place : i + c ≡ i / 8 * 8 + c = omega only whole in
+        sym (get_or-map known.add-lanes.result specs.none c specs.number)
+          ∙ ap (λ it. specs.item it c) known.add-lanes.ensures.value
+          ∙ get_or-zip_with (add binary64) old cells c specs.none specs.none specs.none
+              (omega only (less, long-old)) (omega only (less, long-cells))
+          ∙ both-number (specs.item old c) (specs.item cells c)
+          ∙ ap₂ (add binary64) (before.lanes c less)
+              (ap specs.number (known.eight.ensures.value c less ∙ ap (specs.item values) place))
+          ∙ ap (specs.lane values c) (sym up);
+    }
+
+pub sum-returns : goal.sum-returns-goal
+sum-returns known =
+    let values = known.args.values.now in
+    let i = known.loop-values.i in
+    let sums = known.loop-values.lanes in
+    let before = known.loop-values.invariant in
+    let test = known.loop-values-test.is in
+    let long = known.len.ensures.value in
+    let whole = before.whole in
+    let inside = before.inside in
+    let blocks : i / 8 ≡ length values / 8 = omega only (test, long, whole, inside) in
+    let place : i ≡ length values / 8 * 8 = omega only (blocks, whole) in
+    let size = before.eight in
+    let cells : specs.summed specs.none sums ≡ specs.summed specs.none (specs.lanes values (i / 8)) =
+      same-summed specs.none sums (specs.lanes values (i / 8)) size
+        (λ c less.
+          let small : c < 8 = omega only (less, size) in
+          sym (number-twice (specs.item sums c)) ∙ ap specs.number (before.lanes c small ∙ sym (lanes-at values (i / 8) c small))) in
+    known.in_order.ensures.value
+      ∙ ap (specs.summed (specs.number known.in_order-first.result)) (known.split_at.ensures.rest ∙ ap (λ it. drop it values) place)
+      ∙ ap (λ it. specs.summed it (drop (length values / 8 * 8) values))
+          (known.in_order-first.ensures.value ∙ ap (specs.summed specs.none) known.to_array.ensures.value ∙ cells
+            ∙ ap (λ it. specs.summed specs.none (specs.lanes values it)) blocks)

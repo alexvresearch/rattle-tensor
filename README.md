@@ -108,8 +108,17 @@ will differ. NumPy is version 2.3.5 with OpenBLAS.
 | 512 x 512 | 12 ms | 11 ms | 2.20 ms | 1.47 ms |
 | 1024 x 1024 | 113 ms | 86 ms | 16 ms | 11 ms |
 
-Run `./run bench` for this library's times and
-[`benches/matmul.py`](benches/matmul.py) for NumPy's.
+Operations on every cell, on one thread:
+
+| Operation | 1,000 cells | NumPy | 100,000 cells | NumPy | 1,000,000 cells | NumPy |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `combine`, add | 0.2 µs | 0.6 µs | 30.5 µs | 21.2 µs | 0.32 ms | 0.35 ms |
+| `combine`, divide | 0.2 µs | 0.6 µs | 30.9 µs | 21.5 µs | 0.32 ms | 0.34 ms |
+| `scale` | 0.2 µs | 0.8 µs | 22.8 µs | 16.5 µs | 0.22 ms | 0.29 ms |
+| `sum` | 0.1 µs | 1.0 µs | 12.0 µs | 17.9 µs | 0.12 ms | 0.17 ms |
+
+Run `./run bench matmul` and `./run bench elementwise` for this library's
+times, and the Python files in [`benches`](benches) for NumPy's.
 
 ## Contributing
 

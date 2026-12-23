@@ -26,7 +26,7 @@ inside its slices, not to overflow an integer and not to panic. `shapes` and
 | `get` | The cell at the index's row-major place. |
 | `matmul`, `matmul_on` | Both shapes fit, and each cell is its row times its column, summed from the first term to the last. Each step multiplies and adds with one rounding. The number of threads never changes a result. |
 | `combine`, `scale` | The shape is kept, and each cell is one rounded operation on its inputs. |
-| `sum` | The cells added one by one from zero. |
+| `sum` | Eight sums that each take every eighth cell, added in order from zero, and then the cells that are left. |
 | `broadcast` | Each axis agrees with both shapes, where missing axes count as one. |
 
 The contracts name the exact 64-bit floating-point operations and their order.

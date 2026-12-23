@@ -7,7 +7,9 @@ mod product;
 
 pub use product::matmul;
 use std::num::MaybeNan;
+use std::simd::f64x8;
 
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
 ghost { from native.List use length };
 ghost { from std.Path use ◌≡◌ };
 
@@ -47,6 +49,20 @@ pub fn zip(op: Binary, a: &[f64], b: &[f64]) -> Vec<f64>
     requires paired { length a.now ≡ length b.now }
     ensures { specs.Each (specs.zipped op a.now b.now) (length a.now) result }
 {
+    // With the operation known, each loop only does that one.
+    match op {
+        Binary::Add => zip_loop(Binary::Add, a, b),
+        Binary::Sub => zip_loop(Binary::Sub, a, b),
+        Binary::Mul => zip_loop(Binary::Mul, a, b),
+        Binary::Div => zip_loop(Binary::Div, a, b),
+    }
+}
+
+#[inline(always)]
+fn zip_loop(op: Binary, a: &[f64], b: &[f64]) -> Vec<f64>
+    requires paired { length a.now ≡ length b.now }
+    ensures { specs.Each (specs.zipped op a.now b.now) (length a.now) result }
+{
     let mut out = Vec::with_capacity(a.len());
     let mut i = 0usize;
     while i < a.len() {
@@ -60,6 +76,19 @@ pub fn zip(op: Binary, a: &[f64], b: &[f64]) -> Vec<f64>
 pub fn scale(op: Binary, a: &[f64], b: f64) -> Vec<f64>
     ensures { specs.Each (specs.scaled op a.now b) (length a.now) result }
 {
+    // With the operation known, each loop only does that one.
+    match op {
+        Binary::Add => scale_loop(Binary::Add, a, b),
+        Binary::Sub => scale_loop(Binary::Sub, a, b),
+        Binary::Mul => scale_loop(Binary::Mul, a, b),
+        Binary::Div => scale_loop(Binary::Div, a, b),
+    }
+}
+
+#[inline(always)]
+fn scale_loop(op: Binary, a: &[f64], b: f64) -> Vec<f64>
+    ensures { specs.Each (specs.scaled op a.now b) (length a.now) result }
+{
     let mut out = Vec::with_capacity(a.len());
     let mut i = 0usize;
     while i < a.len() {
@@ -69,11 +98,35 @@ pub fn scale(op: Binary, a: &[f64], b: f64) -> Vec<f64>
     out
 }
 
-/// The sum of all cells, from left to right. An empty list has sum zero.
-pub fn sum(values: &[f64]) -> f64
-    ensures { specs.number result ≡ specs.summed specs.none values.now }
+/// Eight cells from `at` on.
+#[inline(always)]
+fn eight(list: &[f64], at: usize) -> f64x8
+    requires { at + 8 ≤ length list.now }
+    ensures { (c : ℕ) → c < 8 → specs.item result c ≡ specs.item list.now (at + c) }
 {
-    let mut total = MaybeNan::new(0.0);
+    f64x8::from_slice(list.split_at(at).1)
+}
+
+/// The sum of all cells. Eight sums each take every eighth cell. Then they are
+/// added in order, and then the cells that are left. An empty list has sum zero.
+pub fn sum(values: &[f64]) -> f64
+    ensures { specs.number result ≡ specs.total values.now }
+{
+    let mut lanes = f64x8::splat(0.0);
+    let mut i = 0usize;
+    while values.len() - i >= 8 {
+        lanes = lanes + eight(values, i);
+        i += 8;
+    }
+    let first = in_order(0.0, &lanes.to_array());
+    in_order(first, values.split_at(i).1)
+}
+
+/// Add each cell to a number, from the first to the last.
+fn in_order(start: f64, values: &[f64]) -> f64
+    ensures { specs.number result ≡ specs.summed (specs.number start) values.now }
+{
+    let mut total = MaybeNan::new(start);
     let mut i = 0usize;
     while i < values.len() {
         total = total + MaybeNan::new(values[i]);
