@@ -1,0 +1,26 @@
+//! Times square matrix products. Prints the size and the best time in nanoseconds.
+
+use std::hint::black_box;
+use std::time::Instant;
+use tensor::Tensor;
+
+fn table(n: usize, step: usize) -> Tensor {
+    let values = (0..n * n).map(|i| ((i * step) % 1000) as f64 / 1000.0).collect();
+    Tensor::new(vec![n, n], values).unwrap()
+}
+
+fn main() {
+    for n in [8usize, 32, 64, 128, 256, 512, 1024] {
+        let (a, b) = (table(n, 7919), table(n, 104729));
+        let start = Instant::now();
+        let mut best = u128::MAX;
+        let mut runs = 0usize;
+        while runs < 3 || (start.elapsed().as_millis() < 400 && runs < 10_000) {
+            let one = Instant::now();
+            black_box(black_box(&a).matmul(black_box(&b)).unwrap());
+            best = best.min(one.elapsed().as_nanos());
+            runs += 1;
+        }
+        println!("{n} {best}");
+    }
+}

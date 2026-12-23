@@ -2,13 +2,19 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.kernels.crate.needs {𝓁} as goal
 use Rattle.kernels.specs as specs
-from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
 from RattleGenerated.Prelude use Some
-from RattleIeee.Arithmetic use add, mul
-from RattleIeee.Float use Float, binary64
-from native.List use drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, length, length-append
+from RattleIeee.Arithmetic use add, mul, mul_add
+from RattleIeee.Float use Float, binary64, fin, inf, nan
+from Rattle.core.specs.Lemmas.Numbers.Simd use get_or-zip_with3
+from Rattle.core.specs.Numbers.Simd use floats, zip_with3
+from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
+from native.List use
+    drop, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-map,
+    get_or-replicate, get_or-set-ne, get_or-set_same, get_or-take, length, length-append, length-replicate, length-take_of_le,
+    length-drop, length-set, replicate, set, take
 from native.Nat use mul-le-mul_right
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -41,64 +47,495 @@ last-item list x i is =
     get_or-append_right list [ x ] specs.none i (omega only is)
       ∙ ap (λ it. get_or [ x ] it specs.none) (let it : i - length list ≡ 0 = omega only is in it)
 
-pub matmul-loop-k-preserved : goal.matmul-loop-k-preserved-goal
-matmul-loop-k-preserved known =
-    let left = known.args.left.now in
-    let right = known.args.right.now in
-    let before = known.loop-k.invariant in
-    let next = known.k.is in
-    let test = known.loop-k-test.is in
+-- ---- The matrix product
+
+add-number : (x y : Float) → add binary64 x y ≡ add binary64 x (specs.number y)
+add-number (nan _ _ _) _ = refl
+add-number (inf _) (nan _ _ _) = refl
+add-number (inf _) (inf _) = refl
+add-number (inf _) (fin _ _ _) = refl
+add-number (fin _ _ _) (nan _ _ _) = refl
+add-number (fin _ _ _) (inf _) = refl
+add-number (fin _ _ _) (fin _ _ _) = refl
+
+-- The result doesn't depend on which NaN it is given.
+fused-number : (x y z : Float) → mul_add binary64 x y z ≡ mul_add binary64 (specs.number x) (specs.number y) (specs.number z)
+fused-number (nan _ _ _) _ _ = refl
+fused-number (inf _) (nan _ _ _) _ = refl
+fused-number (inf s) (inf t) z = add-number (mul binary64 (inf s) (inf t)) z
+fused-number (inf s) (fin t n d) z = add-number (mul binary64 (inf s) (fin t n d)) z
+fused-number (fin _ _ _) (nan _ _ _) _ = refl
+fused-number (fin s m e) (inf t) z = add-number (mul binary64 (fin s m e) (inf t)) z
+fused-number (fin _ _ _) (fin _ _ _) (nan _ _ _) = refl
+fused-number (fin _ _ _) (fin _ _ _) (inf _) = refl
+fused-number (fin _ _ _) (fin _ _ _) (fin _ _ _) = refl
+
+-- A cell of a part of a list.
+part : (list : List Float) (from count i : ℕ) → i < count
+    → specs.item (take count (drop from list)) i ≡ specs.item list (from + i)
+part list from count i less = get_or-take count (drop from list) i specs.none less ∙ get_or-drop from list i specs.none
+
+pub product-row-returns-clause-cells : goal.product-row-returns-clause-cells-goal
+product-row-returns-clause-cells known k less =
+    let table = known.args.table.now in
+    let from = known.args.i * known.args.cols in
+    ap (λ it. specs.item it k) (known.split_at-2.ensures.front ∙ ap (take known.args.cols) known.split_at.ensures.rest)
+      ∙ part table from known.args.cols k less
+
+pub product-eight-returns : goal.product-eight-returns-goal
+product-eight-returns known c less =
+    ap (λ it. specs.item it c) (known.from_slice.ensures.value ∙ ap (take 8) known.split_at.ensures.rest)
+      ∙ part known.args.panel.now (known.args.k * 8) 8 c less
+
+pub product-step-returns : goal.product-step-returns-goal
+product-step-returns known c less =
+    let a = known.args.a in
+    let b = known.args.b in
+    let sums = known.args.sums in
+    let all = known.splat.result in
+    let long = known.splat.range-length in
+    let long-b = known.ranges.b-length in
+    let long-sums = known.ranges.sums-length in
+    let same : specs.item all c ≡ a =
+      ap (λ it. specs.item it c) known.splat.ensures.value ∙ get_or-replicate a specs.none 8 less in
+    sym (get_or-map known.mul_add.result specs.none c specs.number)
+      ∙ ap (λ it. specs.item it c) known.mul_add.ensures.value
+      ∙ get_or-zip_with3 (mul_add binary64) all b sums c specs.none
+          (omega only (less, long)) (omega only (less, long-b)) (omega only (less, long-sums))
+      ∙ ap (λ it. mul_add binary64 it (specs.item b c) (specs.item sums c)) same
+      ∙ fused-number a (specs.item b c) (specs.item sums c)
+
+-- No terms yet.
+sums-start : (row panel sums : List Float) → sums ≡ replicate 8 specs.none → specs.Sums row panel 0 sums
+sums-start row panel sums is c less =
+    ap specs.number (ap (λ it. specs.item it c) is ∙ get_or-replicate specs.none specs.none 8 less)
+
+-- One more term in each sum.
+sums-next : (row panel old new cells : List Float) (a : Float) (k next : ℕ)
+    → specs.Sums row panel k old
+    → get_elem? row k ≡ Some a
+    → ((c : ℕ) → c < 8 → specs.item cells c ≡ specs.item panel (k * 8 + c))
+    → ((c : ℕ) → c < 8 → specs.number (specs.item new c)
+        ≡ mul_add binary64 (specs.number a) (specs.number (specs.item cells c)) (specs.number (specs.item old c)))
+    → next ≡ k + 1
+    → specs.Sums row panel next new
+sums-next row panel old new cells a k next before at eight step is c less =
+    let up : next ≡ suc k = omega only is in
+    let sum = specs.chain (specs.item row) (λ q. specs.item panel (q * 8 + c)) in
+    step c less
+      ∙ ap (λ it. mul_add binary64 (specs.number it) (specs.number (specs.item cells c)) (specs.number (specs.item old c))) (sym (read row k a at))
+      ∙ ap (λ it. mul_add binary64 (specs.number (specs.item row k)) (specs.number it) (specs.number (specs.item old c))) (eight c less)
+      ∙ ap (mul_add binary64 (specs.number (specs.item row k)) (specs.number (specs.item panel (k * 8 + c)))) (before c less)
+      ∙ ap sum (sym up)
+
+pub product-one-loop-k-init : goal.product-one-loop-k-init-goal
+product-one-loop-k-init known = record {
+    inside = omega;
+    sums = sums-start known.args.a.now known.args.panel.now known.splat-sums.result known.splat-sums.ensures.value;
+  }
+
+pub product-one-loop-k-preserved : goal.product-one-loop-k-preserved-goal
+product-one-loop-k-preserved known =
+    let row = known.args.a.now in
     let k = known.loop-k.k in
-    let a = read left _ known.element-left.value known.element-left.is in
-    let b = read right _ known.element-right.value known.element-right.is in
-    let up : known.k.result ≡ suc k = omega only next in
+    let next = known.k.is in
     record {
-      inside = omega only (test, next);
-      sum = known.sum.is
-        ∙ ap (λ it. add binary64 it (mul binary64 known.new.result known.new-2.result)) before.sum
-        ∙ ap (λ it. add binary64 (specs.dot known.args.inner known.args.cols left right known.loop-i.i known.loop-j.j k) (mul binary64 it known.new-2.result))
-            (known.new.ensures.value ∙ ap specs.number (sym a))
-        ∙ ap (λ it. add binary64 (specs.dot known.args.inner known.args.cols left right known.loop-i.i known.loop-j.j k)
-              (mul binary64 (specs.number (specs.item left (known.loop-i.i * known.args.inner + k))) it))
-            (known.new-2.ensures.value ∙ ap specs.number (sym b))
-        ∙ ap (specs.dot known.args.inner known.args.cols left right known.loop-i.i known.loop-j.j) (sym up);
+      inside = let less = at_bound row k known.element-a.is in omega only (less, next);
+      sums = sums-next row known.args.panel.now known.loop-k.sums known.step-sums.result known.eight.result known.element-a.value
+        k known.k.result known.loop-k.invariant.sums known.element-a.is known.eight.ensures.value known.step-sums.ensures.value next;
     }
 
-pub matmul-loop-j-preserved : goal.matmul-loop-j-preserved-goal
-matmul-loop-j-preserved known =
-    let old = known.loop-j.out in
-    let cell = known.plain.result in
-    let before = known.loop-j.invariant in
-    let long = before.long in
-    let next = known.j.is in
-    let test = known.loop-j-test.is in
-    let done = known.loop-k-test.is in
-    let reached = known.loop-k.invariant.inside in
-    let all : known.loop-k.k ≡ known.args.inner = omega only (done, reached) in
-    let row = known.loop-i.i in
-    let col = known.loop-j.j in
+pub product-four-loop-k-init : goal.product-four-loop-k-init-goal
+product-four-loop-k-init known =
+    let panel = known.args.panel.now in
+    record {
+      inside = omega;
+      a = sums-start known.args.a.now panel known.splat-in_a.result known.splat-in_a.ensures.value;
+      b = sums-start known.args.b.now panel known.splat-in_b.result known.splat-in_b.ensures.value;
+      c = sums-start known.args.c.now panel known.splat-in_c.result known.splat-in_c.ensures.value;
+      d = sums-start known.args.d.now panel known.splat-in_d.result known.splat-in_d.ensures.value;
+    }
+
+pub product-four-loop-k-preserved : goal.product-four-loop-k-preserved-goal
+product-four-loop-k-preserved known =
+    let panel = known.args.panel.now in
+    let k = known.loop-k.k in
+    let next = known.k.is in
+    let before = known.loop-k.invariant in
+    let cells = known.eight-cells.result in
+    let eight = known.eight-cells.ensures.value in
+    record {
+      inside = let less = at_bound known.args.a.now k known.element-a.is in omega only (less, next);
+      a = sums-next known.args.a.now panel known.loop-k.in_a known.step-in_a.result cells known.element-a.value
+        k known.k.result before.a known.element-a.is eight known.step-in_a.ensures.value next;
+      b = sums-next known.args.b.now panel known.loop-k.in_b known.step-in_b.result cells known.element-b.value
+        k known.k.result before.b known.element-b.is eight known.step-in_b.ensures.value next;
+      c = sums-next known.args.c.now panel known.loop-k.in_c known.step-in_c.result cells known.element-c.value
+        k known.k.result before.c known.element-c.is eight known.step-in_c.ensures.value next;
+      d = sums-next known.args.d.now panel known.loop-k.in_d known.step-in_d.result cells known.element-d.value
+        k known.k.result before.d known.element-d.is eight known.step-in_d.ensures.value next;
+    }
+
+-- One more row in a panel.
+packed-next : (cols from wide : ℕ) (right panel : List Float) (k next : ℕ)
+    → specs.Packed k cols from wide right panel
+    → ((c : ℕ) → c < wide → specs.item panel (k * 8 + c) ≡ specs.item right (k * cols + (from + c)))
+    → next ≡ k + 1
+    → specs.Packed next cols from wide right panel
+packed-next cols from wide right panel k next before row is q c less narrow =
+    let cases : (q < k) ⊎ (q ≡ k) = omega only (less, is) in
+    elim cases [
+    | inl old ↦ before q c old narrow
+    | inr new ↦ subst (λ it. specs.item panel (it * 8 + c) ≡ specs.item right (it * cols + (from + c))) (sym new) (row c narrow)
+    ]
+
+-- The rows stay when more cells follow.
+packed-longer : (cols from wide : ℕ) (right old new more : List Float) (k : ℕ)
+    → wide ≤ 8
+    → k * 8 ≤ length old
+    → new ≡ old ++ more
+    → specs.Packed k cols from wide right old
+    → specs.Packed k cols from wide right new
+packed-longer cols from wide right old new more k small long is before q c less narrow =
+    ap (λ it. specs.item it (q * 8 + c)) is
+      ∙ get_or-append old more specs.none (q * 8 + c) (omega only (small, long, less, narrow))
+      ∙ before q c less narrow
+
+pub product-pack-loop-c-preserved : goal.product-pack-loop-c-preserved-goal
+product-pack-loop-c-preserved known =
+    let old = known.loop-c.panel in
+    let new = known.borrow-push.new in
+    let value = known.if-c-wide.value in
+    let right = known.args.right.now in
     let cols = known.args.cols in
-    let dot = specs.dot known.args.inner cols known.args.left.now known.args.right.now in
+    let from = known.args.from in
+    let wide = known.args.wide in
+    let k = known.loop-k.k in
+    let col = known.loop-c.c in
+    let before = known.loop-c.invariant in
+    let long = before.long in
+    let next = known.c.is in
+    let test = known.loop-c-test.is in
+    let small = known.requires.inside.0 in
+    let fits = known.requires.inside.1 in
     let pushed = known.push.ensures.value in
-    let grown = ap length pushed ∙ length-append old [ cell ] in
-    let value : specs.number cell ≡ dot row col known.args.inner =
-      known.plain.ensures.value ∙ known.loop-k.invariant.sum ∙ ap (dot row col) all in
+    let grown = ap length pushed ∙ length-append old [ value ] in
+    let size : length [ value ] ≡ 1 = refl in
     record {
       inside = omega only (test, next);
-      long = let size : length [ cell ] ≡ 1 = refl in omega only (grown, size, long, next);
-      filled = λ i j less inside.
-        let size : length [ cell ] ≡ 1 = refl in
-        let cases : (i * cols + j < length old) ⊎ (i * cols + j ≡ length old) = omega only (inside, grown, size) in
-        subst (λ it. specs.number (specs.item it (i * cols + j)) ≡ dot i j known.args.inner) (sym pushed)
-          (elim cases [
-            | inl kept ↦ ap specs.number (get_or-append old [ cell ] specs.none (i * cols + j) kept) ∙ before.filled i j less kept
-            | inr last ↦
-                let place : i * cols + j ≡ row * cols + col = last ∙ long in
-                let rows : i ≡ row = same-row cols i row col j test less place in
-                let columns : j ≡ col = let flat = ap (λ it. it * cols) rows in omega only (flat, place) in
-                ap specs.number (last-item old cell (i * cols + j) last)
-                  ∙ value ∙ ap (λ it. dot it col known.args.inner) (sym rows) ∙ ap (λ it. dot i it known.args.inner) (sym columns)
-            ]);
+      long = omega only (grown, size, long, next);
+      cells = packed-longer cols from wide right old new [ value ] k small (omega only long) pushed before.cells;
+      more = λ c less narrow.
+        let cases : (c < col) ⊎ (c ≡ col) = omega only (less, next) in
+        ap (λ it. specs.item it (k * 8 + c)) pushed ∙
+          elim cases [
+          | inl early ↦ get_or-append old [ value ] specs.none (k * 8 + c) (omega only (early, long)) ∙ before.more c early narrow
+          | inr last ↦ last-item old value (k * 8 + c) (omega only (last, long)) ∙
+              elim known.if-c-wide.branch [
+              | inl way ↦
+                  way.value-is ∙ sym (read known.row-cells.result.now (from + col) way.element-cells.value way.element-cells.is)
+                    ∙ known.row-cells.ensures.cells (from + col) (omega only (narrow, last, fits))
+                    ∙ ap (λ it. specs.item right (k * cols + (from + it))) (sym last)
+              | inr way ↦ let no = way.if-c-wide.is in absurd (omega only (no, narrow, last))
+              ]
+          ];
+    }
+
+pub product-pack-loop-k-preserved : goal.product-pack-loop-k-preserved-goal
+product-pack-loop-k-preserved known =
+    let right = known.args.right.now in
+    let cols = known.args.cols in
+    let from = known.args.from in
+    let wide = known.args.wide in
+    let k = known.loop-k.k in
+    let next = known.k.is in
+    let test = known.loop-k-test.is in
+    let small = known.requires.inside.0 in
+    let fits = known.requires.inside.1 in
+    let before = known.loop-k.invariant in
+    let old = known.loop-k.panel in
+    let long = before.long in
+    let row = known.row-cells.result.now in
+    let row-long = known.row-cells.ensures.long in
+    elim known.if-wide-eq8.branch [
+    | inl way ↦
+        let extra = take 8 (drop from row) in
+        let taken : way.split_at-then-wide-eq8.result.0.now ≡ extra =
+          way.split_at-then-wide-eq8.ensures.front ∙ ap (take 8) way.split_at.ensures.rest in
+        let known-new = way.extend_from_slice.ensures.value in
+        let grown : way.borrow-extend_from_slice.new ≡ old ++ extra =
+          known-new.2 ∙ ap (λ it. old ++ it) (all_equal same-number _ _ known-new.1 ∙ taken) in
+        let eight = way.if-wide-eq8.is in
+        let left = length-drop from row in
+        let size : length extra ≡ 8 = length-take_of_le 8 (drop from row) (omega only (left, row-long, eight, fits)) in
+        let sum = length-append old extra in
+        let panel = old ++ extra in
+        let whole = way.panel-is ∙ grown in
+        record {
+          inside = omega only (test, next);
+          long = let it = ap length whole in omega only (it, sum, size, long, next);
+          cells = subst (specs.Packed known.k.result cols from wide right) (sym whole)
+            (packed-next cols from wide right panel k known.k.result
+              (packed-longer cols from wide right old panel extra k small (omega only long) refl before.cells)
+              (λ c narrow.
+                get_or-append_right old extra specs.none (k * 8 + c) (omega only long)
+                  ∙ ap (specs.item extra) (let it : k * 8 + c - length old ≡ c = omega only long in it)
+                  ∙ part row from 8 c (omega only (narrow, small))
+                  ∙ known.row-cells.ensures.cells (from + c) (omega only (narrow, fits)))
+              next);
+        }
+    | inr way ↦
+        let ended = way.loop-c-test.is in
+        let inner = way.loop-c.invariant in
+        let most = inner.inside in
+        let inner-long = inner.long in
+        record {
+          inside = omega only (test, next);
+          long = ap length way.panel-is ∙ (let it : length way.loop-c.panel ≡ known.k.result * 8 = omega only (inner-long, ended, most, next) in it);
+          cells = subst (specs.Packed known.k.result cols from wide right) (sym way.panel-is)
+            (packed-next cols from wide right way.loop-c.panel k known.k.result inner.cells
+              (λ c narrow. inner.more c (omega only (narrow, small, ended)) narrow) next);
+        }
+    ]
+
+pub product-put-loop-c-preserved : goal.product-put-loop-c-preserved-goal
+product-put-loop-c-preserved known =
+    let old = known.loop-c.out in
+    let at = known.at.result in
+    let col = known.loop-c.c in
+    let value = known.element-cells.value in
+    let before = known.loop-c.invariant in
+    let next = known.c.is in
+    let test = known.loop-c-test.is in
+    let inside = at_bound old (at + col) known.element-out.is in
+    let cell = read known.to_array-cells.result col value known.element-cells.is
+      in
+    record {
+      inside = omega only (test, next);
+      long = let kept = known.loop-c.out-keeps_length in grind only (kept, length-set);
+      wrote = λ c less.
+        let cases : (c < col) ⊎ (c ≡ col) = omega only (less, next) in
+        elim cases [
+        | inl early ↦ get_or-set-ne old (at + col) (at + c) value specs.none (λ same. omega only (same, early)) ∙ before.wrote c early
+        | inr last ↦
+            ap (specs.item (set old (at + col) value)) (let it : at + c ≡ at + col = omega only last in it)
+              ∙ get_or-set_same old (at + col) value specs.none inside
+              ∙ sym cell ∙ ap (λ it. specs.item it col) known.to_array-cells.ensures.value ∙ ap (specs.item known.args.sums) (sym last)
+        ];
+      kept = λ place outside.
+        get_or-set-ne old (at + col) place value specs.none (λ same. omega only (same, outside, test)) ∙ before.kept place outside;
+    }
+
+-- A row's cells lie inside the table.
+at-fits : (rows cols i j wide : ℕ) → i < rows → j + wide ≤ cols → i * cols + j + wide ≤ rows * cols
+at-fits rows cols i j wide less fits =
+    let far : (i + 1) * cols ≤ rows * cols = mul-le-mul_right cols (let it : i + 1 ≤ rows = omega only less in it) in
+    omega only (far, fits)
+
+pub product-put-returns-clause-wrote : goal.product-put-returns-clause-wrote-goal
+product-put-returns-clause-wrote known c less =
+    let at = known.at.result in
+    let place = known.at.is in
+    let index : known.args.i * known.args.cols + known.args.j + c ≡ at + c = omega only place in
+    ap (λ it. specs.item it (known.args.i * known.args.cols + known.args.j + c)) known.end-out
+      ∙ ap (specs.item known.if-wide-eq8.out) index
+      ∙ elim known.if-wide-eq8.branch [
+        | inl way ↦
+            let old = known.args.out.old in
+            let sums = known.args.sums in
+            let front = way.split_at_mut.result.0.new in
+            let rest = way.split_at_mut.result.1.new in
+            let eight = way.if-wide-eq8.is in
+            let long-sums = known.ranges.sums-length in
+            let fits = at-fits known.args.rows known.args.cols known.args.i known.args.j known.args.wide known.requires.inside.0 known.requires.inside.1 in
+            let long-old = known.requires.long in
+            let size : length front ≡ at =
+              ap length (way.end-value.0 ∙ way.split_at_mut.ensures.front) ∙ length-take_of_le at old (omega only (fits, long-old, place)) in
+            ap (λ it. specs.item it (at + c)) (way.out-is ∙ way.split_at_mut.ensures.writes_back)
+              ∙ get_or-append_right front rest specs.none (at + c) (omega only size)
+              ∙ ap (specs.item rest) (let it : at + c - length front ≡ c = omega only size in it)
+              ∙ ap (λ it. specs.item it c) (way.end-value.1.0 ∙ way.copy_to_slice.ensures.value)
+              ∙ get_or-append sums (drop 8 way.split_at_mut.result.1.old) specs.none c (omega only (less, eight, long-sums))
+        | inr way ↦
+            let test = way.loop-c-test.is in
+            ap (λ it. specs.item it (at + c)) way.out-is ∙ way.loop-c.invariant.wrote c (omega only (less, test))
+        ]
+
+pub product-put-returns-clause-kept : goal.product-put-returns-clause-kept-goal
+product-put-returns-clause-kept known spot outside =
+    let at = known.at.result in
+    let place = known.at.is in
+    ap (λ it. specs.item it spot) known.end-out
+      ∙ elim known.if-wide-eq8.branch [
+        | inl way ↦
+            let old = known.args.out.old in
+            let sums = known.args.sums in
+            let front = way.split_at_mut.result.0.new in
+            let rest = way.split_at_mut.result.1.new in
+            let back = way.split_at_mut.result.1.old in
+            let eight = way.if-wide-eq8.is in
+            let long-sums = known.ranges.sums-length in
+            let fits = at-fits known.args.rows known.args.cols known.args.i known.args.j known.args.wide known.requires.inside.0 known.requires.inside.1 in
+            let long-old = known.requires.long in
+            let front-is = way.end-value.0 ∙ way.split_at_mut.ensures.front in
+            let size : length front ≡ at = ap length front-is ∙ length-take_of_le at old (omega only (fits, long-old, place)) in
+            let cases : (spot < at) ⊎ (at + 8 ≤ spot) = omega only (outside, place, eight) in
+            ap (λ it. specs.item it spot) (way.out-is ∙ way.split_at_mut.ensures.writes_back)
+              ∙ elim cases [
+                | inl early ↦
+                    get_or-append front rest specs.none spot (omega only (early, size))
+                      ∙ ap (λ it. specs.item it spot) front-is ∙ get_or-take at old spot specs.none early
+                | inr late ↦
+                    get_or-append_right front rest specs.none spot (omega only (late, size))
+                      ∙ ap (specs.item rest) (let it : spot - length front ≡ spot - at = omega only size in it)
+                      ∙ ap (λ it. specs.item it (spot - at)) (way.end-value.1.0 ∙ way.copy_to_slice.ensures.value)
+                      ∙ get_or-append_right sums (drop 8 back) specs.none (spot - at) (omega only (late, long-sums))
+                      ∙ get_or-drop 8 back (spot - at - length sums) specs.none
+                      ∙ ap (specs.item back) (let it : 8 + (spot - at - length sums) ≡ spot - at = omega only (late, long-sums) in it)
+                      ∙ ap (λ it. specs.item it (spot - at)) way.split_at_mut.ensures.rest
+                      ∙ get_or-drop at old (spot - at) specs.none
+                      ∙ ap (specs.item old) (let it : at + (spot - at) ≡ spot = omega only late in it)
+                ]
+        | inr way ↦
+            ap (λ it. specs.item it spot) way.out-is ∙ way.loop-c.invariant.kept spot (omega only (outside, place))
+        ]
+
+-- Sums of equal terms are equal.
+same-chain : (a b x y : ℕ → Float) (n : ℕ)
+    → ((k : ℕ) → k < n → a k ≡ x k) → ((k : ℕ) → k < n → b k ≡ y k) → specs.chain a b n ≡ specs.chain x y n
+same-chain a b x y zero _ _ = refl
+same-chain a b x y (suc n) left right =
+    ap (λ it. mul_add binary64 (specs.number it) (specs.number (b n)) (specs.chain a b n)) (left n omega)
+      ∙ ap (λ it. mul_add binary64 (specs.number (x n)) (specs.number it) (specs.chain a b n)) (right n omega)
+      ∙ ap (mul_add binary64 (specs.number (x n)) (specs.number (y n)))
+          (same-chain a b x y n (λ k less. left k (omega only less)) (λ k less. right k (omega only less)))
+
+-- The sums of row `i` go into its columns from `j` on.
+row-done : (rows inner cols j wide i next n : ℕ) (left right panel row sums old new before after : List Float)
+    → specs.Filled (specs.Until j wide i) rows inner cols left right old
+    → before ≡ old
+    → after ≡ new
+    → length after ≡ length before
+    → ((c : ℕ) → c < wide → specs.item after (i * cols + j + c) ≡ specs.item sums c)
+    → ((at : ℕ) → (at < i * cols + j) ⊎ (i * cols + j + wide ≤ at) → specs.item after at ≡ specs.item before at)
+    → specs.Sums row panel n sums
+    → n ≡ inner
+    → ((k : ℕ) → k < inner → specs.item row k ≡ specs.item left (i * inner + k))
+    → specs.Packed inner cols j wide right panel
+    → wide ≤ 8
+    → j + wide ≤ cols
+    → next ≡ i + 1
+    → specs.Filled (specs.Until j wide next) rows inner cols left right new
+row-done rows inner cols j wide i next n left right panel row sums old new before after
+    filled start end long wrote kept sum full row-cells packed small fits is =
+    ( ap length (sym end) ∙ long ∙ ap length start ∙ filled.0
+    , λ r c in-rows in-cols done.
+        let place = r * cols + c in
+        let goes : (specs.number (specs.item after place) ≡ specs.dot inner cols left right r c inner)
+            → specs.number (specs.item new place) ≡ specs.dot inner cols left right r c inner =
+          subst (λ it. specs.number (specs.item it place) ≡ specs.dot inner cols left right r c inner) end in
+        let stays : ((place < i * cols + j) ⊎ (i * cols + j + wide ≤ place)) → specs.Until j wide i r c
+            → specs.number (specs.item new place) ≡ specs.dot inner cols left right r c inner =
+          λ outside had.
+            goes (ap specs.number (kept place outside ∙ ap (λ it. specs.item it place) start) ∙ filled.1 r c in-rows in-cols had) in
+        let cases : (r < i) ⊎ ((r ≡ i) × (c < j)) ⊎ ((r ≡ i) × (j ≤ c)) ⊎ (i < r) = omega in
+        elim cases [
+        | inl less ↦
+            let far = later cols r i j c in-cols less in
+            stays (inl (omega only far)) (let it : (c < j) ⊎ ((c < j + wide) × (r < i)) = omega only (done, less) in it)
+        | inr (inl same) ↦
+            let flat = ap (λ it. it * cols) same.0 in
+            let early = same.1 in
+            stays (inl (omega only (flat, early))) (inl early)
+        | inr (inr (inl same)) ↦
+            let flat = ap (λ it. it * cols) same.0 in
+            let late = same.1 in
+            let at = c - j in
+            let back : j + at ≡ c = omega only late in
+            let narrow : at < wide = omega only (done, late) in
+            let spot : place ≡ i * cols + j + at = omega only (flat, back) in
+            goes (ap (λ it. specs.number (specs.item after it)) spot
+              ∙ ap specs.number (wrote at narrow)
+              ∙ sum at (omega only (narrow, small))
+              ∙ ap (specs.chain (specs.item row) (λ k. specs.item panel (k * 8 + at))) full
+              ∙ same-chain (specs.item row) (λ k. specs.item panel (k * 8 + at))
+                  (λ k. specs.item left (i * inner + k)) (λ k. specs.item right (k * cols + (j + at))) inner
+                  row-cells (λ k less. packed k at less narrow)
+              ∙ ap (λ it. specs.dot inner cols left right i it inner) back
+              ∙ ap (λ it. specs.dot inner cols left right it c inner) (sym same.0))
+        | inr (inr (inr more)) ↦
+            let far : (i + 1) * cols ≤ r * cols = mul-le-mul_right cols (let it : i + 1 ≤ r = omega only more in it) in
+            stays (inr (omega only (far, fits))) (inl (omega only (done, is, more)))
+        ] )
+
+pub product-matmul-loop-i-preserved : goal.product-matmul-loop-i-preserved-goal
+product-matmul-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let small : known.if-cols-lt8.wide ≤ 8 = elim known.if-cols-lt8.branch [
+        | inl way ↦ let a = way.if-cols-lt8.is in let b = way.wide.is in let c = way.wide-is in let d = known.loop-j-test.is in omega only (a, b, c, d)
+        | inr way ↦ let a = way.if-cols-lt8.is in let c = way.wide-is in let d = known.loop-j-test.is in omega only (a, c, d)
+        ] in
+    let fits : known.loop-j.j + known.if-cols-lt8.wide ≤ known.args.cols = elim known.if-cols-lt8.branch [
+        | inl way ↦ let a = way.if-cols-lt8.is in let b = way.wide.is in let c = way.wide-is in let d = known.loop-j-test.is in omega only (a, b, c, d)
+        | inr way ↦ let a = way.if-cols-lt8.is in let c = way.wide-is in let d = known.loop-j-test.is in omega only (a, c, d)
+        ] in
+    record {
+      inside = omega only (test, next);
+      filled = row-done known.args.rows known.args.inner known.args.cols known.loop-j.j known.if-cols-lt8.wide i known.i.result
+        (length known.row-5.result.now) known.args.left.now known.args.right.now known.deref-2.result.now known.row-5.result.now
+        known.one-a.result known.loop-i.out known.borrow-deref_mut-5.new known.deref_mut-5.result.old known.deref_mut-5.result.new
+        known.loop-i.invariant.filled known.deref_mut-5.ensures.before known.deref_mut-5.ensures.after
+        known.put-5.ensures.long known.put-5.ensures.wrote known.put-5.ensures.kept known.one-a.ensures.value
+        known.row-5.ensures.long known.row-5.ensures.cells
+        (subst (specs.Packed known.args.inner known.args.cols known.loop-j.j known.if-cols-lt8.wide known.args.right.now)
+          (sym known.deref-2.ensures.value) known.pack.ensures.cells)
+        small fits next;
+    }
+
+pub product-matmul-loop-rows-preserved : goal.product-matmul-loop-rows-preserved-goal
+product-matmul-loop-rows-preserved known =
+    let i = known.loop-rows.i in
+    let next = known.i.is in
+    let test = known.loop-rows-test.is in
+    let small : known.if-cols-lt8.wide ≤ 8 = elim known.if-cols-lt8.branch [
+        | inl way ↦ let a = way.if-cols-lt8.is in let b = way.wide.is in let c = way.wide-is in let d = known.loop-j-test.is in omega only (a, b, c, d)
+        | inr way ↦ let a = way.if-cols-lt8.is in let c = way.wide-is in let d = known.loop-j-test.is in omega only (a, c, d)
+        ] in
+    let fits : known.loop-j.j + known.if-cols-lt8.wide ≤ known.args.cols = elim known.if-cols-lt8.branch [
+        | inl way ↦ let a = way.if-cols-lt8.is in let b = way.wide.is in let c = way.wide-is in let d = known.loop-j-test.is in omega only (a, b, c, d)
+        | inr way ↦ let a = way.if-cols-lt8.is in let c = way.wide-is in let d = known.loop-j-test.is in omega only (a, c, d)
+        ] in
+    let packed = subst (specs.Packed known.args.inner known.args.cols known.loop-j.j known.if-cols-lt8.wide known.args.right.now)
+      (sym known.deref.ensures.value) known.pack.ensures.cells in
+    let first = row-done known.args.rows known.args.inner known.args.cols known.loop-j.j known.if-cols-lt8.wide i (i + 1)
+        (length known.row.result.now) known.args.left.now known.args.right.now known.deref.result.now known.row.result.now
+        known.four-a.result.0 known.loop-rows.out known.borrow-deref_mut.new known.deref_mut.result.old known.deref_mut.result.new
+        known.loop-rows.invariant.filled known.deref_mut.ensures.before known.deref_mut.ensures.after
+        known.put.ensures.long known.put.ensures.wrote known.put.ensures.kept known.four-a.ensures.a
+        known.row.ensures.long known.row.ensures.cells packed small fits refl in
+    let second = row-done known.args.rows known.args.inner known.args.cols known.loop-j.j known.if-cols-lt8.wide (i + 1) (i + 2)
+        (length known.row.result.now) known.args.left.now known.args.right.now known.deref.result.now known.row-2.result.now
+        known.four-a.result.1 known.borrow-deref_mut.new known.borrow-deref_mut-2.new known.deref_mut-2.result.old known.deref_mut-2.result.new
+        first known.deref_mut-2.ensures.before known.deref_mut-2.ensures.after
+        known.put-2.ensures.long known.put-2.ensures.wrote known.put-2.ensures.kept known.four-a.ensures.b
+        known.row.ensures.long known.row-2.ensures.cells packed small fits omega in
+    let third = row-done known.args.rows known.args.inner known.args.cols known.loop-j.j known.if-cols-lt8.wide (i + 2) (i + 3)
+        (length known.row.result.now) known.args.left.now known.args.right.now known.deref.result.now known.row-3.result.now
+        known.four-a.result.2 known.borrow-deref_mut-2.new known.borrow-deref_mut-3.new known.deref_mut-3.result.old known.deref_mut-3.result.new
+        second known.deref_mut-3.ensures.before known.deref_mut-3.ensures.after
+        known.put-3.ensures.long known.put-3.ensures.wrote known.put-3.ensures.kept known.four-a.ensures.c
+        known.row.ensures.long known.row-3.ensures.cells packed small fits omega in
+    let fourth = row-done known.args.rows known.args.inner known.args.cols known.loop-j.j known.if-cols-lt8.wide (i + 3) known.i.result
+        (length known.row.result.now) known.args.left.now known.args.right.now known.deref.result.now known.row-4.result.now
+        known.four-a.result.3 known.borrow-deref_mut-3.new known.borrow-deref_mut-4.new known.deref_mut-4.result.old known.deref_mut-4.result.new
+        third known.deref_mut-4.ensures.before known.deref_mut-4.ensures.after
+        known.put-4.ensures.long known.put-4.ensures.wrote known.put-4.ensures.kept known.four-a.ensures.d
+        known.row.ensures.long known.row-4.ensures.cells packed small fits (omega only next) in
+    record {
+      inside = omega only (test, next);
+      filled = fourth;
     }
 
 -- One more cell.

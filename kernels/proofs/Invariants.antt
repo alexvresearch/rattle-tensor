@@ -6,33 +6,76 @@ from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from RattleIeee.Float use Float
 from native.List use drop, length
 from std.List use List
+from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
--- Every cell so far is its row times its column.
-abbrev pub Filled : (inner cols : ℕ) (left right out : List Float) → Type 0
-Filled inner cols left right out =
-    (i j : ℕ) → j < cols → i * cols + j < length out
-      → specs.number (specs.item out (i * cols + j)) ≡ specs.dot inner cols left right i j inner
-
-abbrev pub matmul : goal.matmul-given {0}
-matmul = record {
-  loop-i = λ now. record {
-    inside : now.i ≤ now.rows;
-    long : length now.out ≡ now.i * now.cols;
-    filled : Filled now.inner now.cols now.left.now now.right.now now.out;
-  };
-  loop-i-measure = λ now. now.rows - now.i;
+abbrev pub product-matmul : goal.product-matmul-given {0}
+product-matmul = record {
   loop-j = λ now. record {
     inside : now.j ≤ now.cols;
-    long : length now.out ≡ now.i * now.cols + now.j;
-    filled : Filled now.inner now.cols now.left.now now.right.now now.out;
+    filled : specs.Filled (λ r c. c < now.j) now.rows now.inner now.cols now.left.now now.right.now now.out;
   };
   loop-j-measure = λ now. now.cols - now.j;
+  loop-rows = λ now. record {
+    inside : now.i ≤ now.rows;
+    filled : specs.Filled (specs.Until now.j now.wide now.i) now.rows now.inner now.cols now.left.now now.right.now now.out;
+  };
+  loop-rows-measure = λ now. now.rows - now.i;
+  loop-i = λ now. record {
+    inside : now.i ≤ now.rows;
+    filled : specs.Filled (specs.Until now.j now.wide now.i) now.rows now.inner now.cols now.left.now now.right.now now.out;
+  };
+  loop-i-measure = λ now. now.rows - now.i;
+}
+
+abbrev pub product-pack : goal.product-pack-given {0}
+product-pack = record {
   loop-k = λ now. record {
     inside : now.k ≤ now.inner;
-    sum : now.sum ≡ specs.dot now.inner now.cols now.left.now now.right.now now.i now.j now.k;
+    long : length now.panel.old ≡ now.k * 8;
+    cells : specs.Packed now.k now.cols now.from now.wide now.right.now now.panel.old;
   };
   loop-k-measure = λ now. now.inner - now.k;
+  loop-c = λ now. record {
+    inside : now.c ≤ 8;
+    long : length now.panel.old ≡ now.k * 8 + now.c;
+    cells : specs.Packed now.k now.cols now.from now.wide now.right.now now.panel.old;
+    more : (c : ℕ) → c < now.c → c < now.wide
+      → specs.item now.panel.old (now.k * 8 + c) ≡ specs.item now.right.now (now.k * now.cols + (now.from + c));
+  };
+  loop-c-measure = λ now. 8 - now.c;
+}
+
+abbrev pub product-four : goal.product-four-given {0}
+product-four = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ length now.a.now;
+    a : specs.Sums now.a.now now.panel.now now.k now.in_a;
+    b : specs.Sums now.b.now now.panel.now now.k now.in_b;
+    c : specs.Sums now.c.now now.panel.now now.k now.in_c;
+    d : specs.Sums now.d.now now.panel.now now.k now.in_d;
+  };
+  loop-k-measure = λ now. length now.a - now.k;
+}
+
+abbrev pub product-one : goal.product-one-given {0}
+product-one = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ length now.a.now;
+    sums : specs.Sums now.a.now now.panel.now now.k now.sums;
+  };
+  loop-k-measure = λ now. length now.a - now.k;
+}
+
+abbrev pub product-put : goal.product-put-given {0}
+product-put = record {
+  loop-c = λ now. record {
+    inside : now.c ≤ now.wide;
+    long : length now.out.old ≡ length now.args.out.old;
+    wrote : (c : ℕ) → c < now.c → specs.item now.out.old (now.at + c) ≡ specs.item now.sums c;
+    kept : (at : ℕ) → (at < now.at) ⊎ (now.at + now.wide ≤ at) → specs.item now.out.old at ≡ specs.item now.args.out.old at;
+  };
+  loop-c-measure = λ now. now.wide - now.c;
 }
 
 abbrev pub zip : goal.zip-given {0}

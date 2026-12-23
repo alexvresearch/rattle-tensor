@@ -1,6 +1,41 @@
 use kernels::{apply, matmul, scale, sum, zip, Binary};
 
+// The product one cell at a time.
+fn slow(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usize) -> Vec<f64> {
+    let mut out = Vec::new();
+    for i in 0..rows {
+        for j in 0..cols {
+            let mut sum = 0.0;
+            for k in 0..inner { sum = left[i * inner + k].mul_add(right[k * cols + j], sum); }
+            out.push(sum);
+        }
+    }
+    out
+}
+
+fn numbers(count: usize, seed: usize) -> Vec<f64> {
+    (0..count).map(|i| ((i * 7919 + seed) % 1009) as f64 / 97.0 - 5.0).collect()
+}
+
 fn main() {
+    for rows in [0usize, 1, 3, 4, 5, 9] {
+        for inner in [0usize, 1, 2, 7, 16] {
+            for cols in [0usize, 1, 7, 8, 9, 17, 24] {
+                let (a, b) = (numbers(rows * inner, 3), numbers(inner * cols, 11));
+                assert_eq!(matmul(&a, &b, rows, inner, cols), slow(&a, &b, rows, inner, cols));
+            }
+        }
+    }
+    // One NaN or infinity only reaches the cells that use it.
+    let mut a = numbers(25, 5);
+    a[7] = f64::NAN;
+    a[13] = f64::INFINITY;
+    let out = matmul(&a, &numbers(50, 2), 5, 5, 10);
+    for (at, value) in out.iter().enumerate() {
+        assert_eq!(value.is_nan(), at / 10 == 1);
+        assert_eq!(value.is_finite(), at / 10 != 1 && at / 10 != 2);
+    }
+
     let a = [1.5, -2.0, 0.1];
     let b = [0.5, 4.0, 0.2];
     assert_eq!(zip(Binary::Add, &a, &b), vec![2.0, 2.0, 0.1 + 0.2]);

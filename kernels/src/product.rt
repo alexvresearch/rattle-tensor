@@ -1,0 +1,170 @@
+//! The matrix product, eight columns by four rows at a time.
+
+use std::simd::{f64x8, StdFloat};
+
+ghost { use Rattle.kernels.specs as specs };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from RattleIeee.Arithmetic use mul_add };
+ghost { from RattleIeee.Float use binary64 };
+ghost { from native.List use drop, length, take };
+ghost { from std.List use ◌++◌ };
+ghost { from std.Logic use ◌⊎◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// The matrix product of `rows` x `inner` and `inner` x `cols` cells.
+pub fn matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usize) -> Vec<f64>
+    requires left { length left.now ≡ rows * inner }
+    requires right { length right.now ≡ inner * cols }
+    requires fits { rows * cols < 2 ^ 64 }
+    ensures { specs.Product rows inner cols left.now right.now result }
+{
+    let mut out = vec![0.0; rows * cols];
+    let mut panel = Vec::new();
+    let mut j = 0usize;
+    while j < cols {
+        let wide = if cols - j < 8 { cols - j } else { 8 };
+        pack(right, inner, cols, j, wide, &mut panel);
+        let mut i = 0usize;
+        while rows - i >= 4 {
+            let (a, b, c, d) = four(
+                row(left, rows, inner, i),
+                row(left, rows, inner, i + 1),
+                row(left, rows, inner, i + 2),
+                row(left, rows, inner, i + 3),
+                &panel,
+            );
+            put(&mut out, rows, cols, i, j, wide, a);
+            put(&mut out, rows, cols, i + 1, j, wide, b);
+            put(&mut out, rows, cols, i + 2, j, wide, c);
+            put(&mut out, rows, cols, i + 3, j, wide, d);
+            i += 4;
+        }
+        while i < rows {
+            let a = one(row(left, rows, inner, i), &panel);
+            put(&mut out, rows, cols, i, j, wide, a);
+            i += 1;
+        }
+        j += wide;
+    }
+    out
+}
+
+/// One row of a table.
+#[inline(always)]
+fn row<'a>(table: &'a [f64], rows: usize, cols: usize, i: usize) -> &'a [f64]
+    requires long { length table.now ≡ rows * cols }
+    requires inside { i < rows }
+    ensures long { length result.now ≡ cols }
+    ensures cells { (k : ℕ) → k < cols → specs.item result.now k ≡ specs.item table.now (i * cols + k) }
+{
+    table.split_at(i * cols).1.split_at(cols).0
+}
+
+/// Copy up to eight columns so that each row's cells lie together. Every row
+/// takes eight places.
+fn pack(right: &[f64], inner: usize, cols: usize, from: usize, wide: usize, panel: &mut Vec<f64>)
+    requires long { length right.now ≡ inner * cols }
+    requires inside { (wide ≤ 8) × (from + wide ≤ cols) }
+    ensures long { length panel.new ≡ inner * 8 }
+    ensures cells { specs.Packed inner cols from wide right.now panel.new }
+{
+    panel.clear();
+    let mut k = 0usize;
+    while k < inner {
+        let cells = row(right, inner, cols, k);
+        if wide == 8 {
+            panel.extend_from_slice(cells.split_at(from).1.split_at(8).0);
+        } else {
+            let mut c = 0usize;
+            while c < 8 {
+                panel.push(if c < wide { cells[from + c] } else { 0.0 });
+                c += 1;
+            }
+        }
+        k += 1;
+    }
+}
+
+/// Add one term to each of eight sums. Each sum rounds once.
+#[inline(always)]
+fn step(sums: f64x8, a: f64, b: f64x8) -> f64x8
+    ensures {
+        (c : ℕ) → c < 8
+          → specs.number (specs.item result c)
+            ≡ mul_add binary64 (specs.number a) (specs.number (specs.item b c)) (specs.number (specs.item sums c))
+    }
+{
+    f64x8::splat(a).mul_add(b, sums)
+}
+
+/// Row `k` of a panel.
+#[inline(always)]
+fn eight(panel: &[f64], k: usize) -> f64x8
+    requires { k * 8 + 8 ≤ length panel.now }
+    ensures { (c : ℕ) → c < 8 → specs.item result c ≡ specs.item panel.now (k * 8 + c) }
+{
+    f64x8::from_slice(panel.split_at(k * 8).1)
+}
+
+/// Four rows times the eight columns of a panel.
+fn four(a: &[f64], b: &[f64], c: &[f64], d: &[f64], panel: &[f64]) -> (f64x8, f64x8, f64x8, f64x8)
+    requires rows { (length b.now ≡ length a.now) × (length c.now ≡ length a.now) × (length d.now ≡ length a.now) }
+    requires panel { length panel.now ≡ length a.now * 8 }
+    ensures a { specs.Sums a.now panel.now (length a.now) result.0 }
+    ensures b { specs.Sums b.now panel.now (length a.now) result.1 }
+    ensures c { specs.Sums c.now panel.now (length a.now) result.2 }
+    ensures d { specs.Sums d.now panel.now (length a.now) result.3 }
+{
+    let mut in_a = f64x8::splat(0.0);
+    let mut in_b = f64x8::splat(0.0);
+    let mut in_c = f64x8::splat(0.0);
+    let mut in_d = f64x8::splat(0.0);
+    let mut k = 0usize;
+    while k < a.len() {
+        let cells = eight(panel, k);
+        in_a = step(in_a, a[k], cells);
+        in_b = step(in_b, b[k], cells);
+        in_c = step(in_c, c[k], cells);
+        in_d = step(in_d, d[k], cells);
+        k += 1;
+    }
+    (in_a, in_b, in_c, in_d)
+}
+
+/// One row times the eight columns of a panel.
+fn one(a: &[f64], panel: &[f64]) -> f64x8
+    requires { length panel.now ≡ length a.now * 8 }
+    ensures { specs.Sums a.now panel.now (length a.now) result }
+{
+    let mut sums = f64x8::splat(0.0);
+    let mut k = 0usize;
+    while k < a.len() {
+        sums = step(sums, a[k], eight(panel, k));
+        k += 1;
+    }
+    sums
+}
+
+/// Write the first `wide` sums into row `i`, from column `j` on.
+#[inline(always)]
+fn put(out: &mut [f64], rows: usize, cols: usize, i: usize, j: usize, wide: usize, sums: f64x8)
+    requires long { length out.old ≡ rows * cols }
+    requires inside { (i < rows) × (j + wide ≤ cols) × (wide ≤ 8) }
+    ensures long { length out.new ≡ length out.old }
+    ensures wrote { (c : ℕ) → c < wide → specs.item out.new (i * cols + j + c) ≡ specs.item sums c }
+    ensures kept {
+        (at : ℕ) → (at < i * cols + j) ⊎ (i * cols + j + wide ≤ at) → specs.item out.new at ≡ specs.item out.old at
+    }
+{
+    let at = i * cols + j;
+    if wide == 8 {
+        sums.copy_to_slice(out.split_at_mut(at).1);
+    } else {
+        let cells = sums.to_array();
+        let mut c = 0usize;
+        while c < wide {
+            out[at + c] = cells[c];
+            c += 1;
+        }
+    }
+}

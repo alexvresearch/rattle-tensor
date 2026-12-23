@@ -87,9 +87,25 @@ The first order costs 9 and weighs 1. The second costs 22 and weighs 3.5.
 
 A contract names the exact 64-bit operations behind a result and their
 order. For `matmul`, each cell is its row times its column, summed from the
-first term to the last. The proofs make no claim about the distance to a
-real-number result. They don't cover speed, and nothing here has been
-benchmarked yet.
+first term to the last, and each step multiplies and adds with one rounding.
+The proofs make no claim about the distance to a real-number result, and they
+don't cover speed.
+
+## Speed
+
+`matmul` works on eight columns and four rows at a time with vector
+instructions. These are the best times for square matrices on one core, in an
+x86-64 container on an Apple M4 Pro. That processor emulates x86-64, so other
+machines will differ. NumPy is version 2.3.5 with OpenBLAS.
+
+| Size | `matmul` | NumPy |
+| --- | ---: | ---: |
+| 8 x 8 | 0.1 µs | 0.8 µs |
+| 64 x 64 | 28.1 µs | 21.7 µs |
+| 256 x 256 | 1.84 ms | 1.23 ms |
+| 1024 x 1024 | 143 ms | 85.20 ms |
+Run `./run bench` for the first column and
+[`benches/matmul.py`](benches/matmul.py) for the second.
 
 ## Contributing
 

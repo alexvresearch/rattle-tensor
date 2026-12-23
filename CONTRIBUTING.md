@@ -24,7 +24,7 @@ inside its slices, not to overflow an integer and not to panic. `shapes` and
 | --- | --- |
 | `Tensor::new`, `shape`, `data`, `reshape` | The shape and cells are the ones given. An array always holds as many cells as its shape says. |
 | `get` | The cell at the index's row-major place. |
-| `matmul` | Both shapes fit, and each cell is its row times its column, summed from the first term to the last. |
+| `matmul` | Both shapes fit, and each cell is its row times its column, summed from the first term to the last. Each step multiplies and adds with one rounding. |
 | `combine`, `scale` | The shape is kept, and each cell is one rounded operation on its inputs. |
 | `sum` | The cells added one by one from zero. |
 | `broadcast` | Each axis agrees with both shapes, where missing axes count as one. |

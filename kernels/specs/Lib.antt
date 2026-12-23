@@ -1,10 +1,11 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌
-from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Arithmetic use add, div, mul, mul_add, sub
 from RattleIeee.Float use Float, binary64, canonicalize, fin
 from RattleIntegers.Integer use pos
 from native.List use get_or, length
 from std.Bool use false
 from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 from Rattle.kernels.types use Add, Binary, Div, Mul, Sub
 
@@ -18,18 +19,40 @@ none = fin false 0 (pos 0)
 abbrev pub item : List Float → ℕ → Float
 item list i = get_or list i none
 
--- Row `i` of the left table times column `j` of the right one, summed from
--- the first of `n` terms to the last. Each step is rounded.
+-- The first `n` products `a k * b k`, added in order. Each step multiplies and
+-- adds with one rounding.
+abbrev pub chain : (a b : ℕ → Float) → ℕ → Float
+chain a b zero = none
+chain a b (suc k) = mul_add binary64 (number (a k)) (number (b k)) (chain a b k)
+
+-- Row `i` of the left table times column `j` of the right one.
 abbrev pub dot : (inner cols : ℕ) (left right : List Float) (i j : ℕ) → ℕ → Float
-dot inner cols left right i j zero = none
-dot inner cols left right i j (suc k) =
-    add binary64 (dot inner cols left right i j k)
-      (mul binary64 (number (item left (i * inner + k))) (number (item right (k * cols + j))))
+dot inner cols left right i j = chain (λ k. item left (i * inner + k)) (λ k. item right (k * cols + j))
 
 abbrev pub Product : (rows inner cols : ℕ) (left right out : List Float) → Type 0
 Product rows inner cols left right out =
     (length out ≡ rows * cols)
       × ((i j : ℕ) → i < rows → j < cols → number (item out (i * cols + j)) ≡ dot inner cols left right i j inner)
+
+-- A panel holds columns `from` to `from + wide` of a table, eight places to a row.
+abbrev pub Packed : (inner cols from wide : ℕ) (right panel : List Float) → Type 0
+Packed inner cols from wide right panel =
+    (k c : ℕ) → k < inner → c < wide → item panel (k * 8 + c) ≡ item right (k * cols + (from + c))
+
+-- Eight sums over the first `n` cells of a row and the columns of a panel.
+abbrev pub Sums : (row panel : List Float) → ℕ → List Float → Type 0
+Sums row panel n sums = (c : ℕ) → c < 8 → number (item sums c) ≡ chain (item row) (λ k. item panel (k * 8 + c)) n
+
+-- The cells that are done hold their row times their column.
+abbrev pub Filled : (done : ℕ → ℕ → Type 0) (rows inner cols : ℕ) (left right out : List Float) → Type 0
+Filled done rows inner cols left right out =
+    (length out ≡ rows * cols)
+      × ((r c : ℕ) → r < rows → c < cols → done r c
+          → number (item out (r * cols + c)) ≡ dot inner cols left right r c inner)
+
+-- The columns before `j`, and `wide` more in the rows before `i`.
+abbrev pub Until : (j wide i : ℕ) → ℕ → ℕ → Type 0
+Until j wide i r c = (c < j) ⊎ ((c < j + wide) × (r < i))
 
 -- One operation on two cells, rounded once.
 abbrev pub apply : Binary → Float → Float → Float
