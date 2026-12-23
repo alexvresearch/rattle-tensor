@@ -1,0 +1,10 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.gradients.crate.needs {𝓁} as goal
+use Rattle.gradients.specs as specs
+use Rattle.kernels.specs as kernel_specs
+use Rattle.slopes.specs as slope_specs
+use Rattle.tensors.specs as tensor_specs
+from Rattle.core.specs.Lemmas.Auto use auto
+
+pub ruleset default_tactic = (auto)

@@ -1,0 +1,70 @@
+use gradients::{through_columns, through_left, through_map, through_right, through_rows, through_sum};
+use tensors::{Binary, Error, Fold, Tensor, Unary};
+
+/// Numbers from 0.5 to 2.5 without a pattern, so every operation has a slope.
+fn numbers(shape: &[usize], add: usize) -> Tensor {
+    let count = shape.iter().product::<usize>();
+    Tensor::new(shape.to_vec(), (0..count).map(|i| ((i * 37 + add) % 101) as f64 / 50.0 + 0.5).collect()).unwrap()
+}
+
+/// All cells of the result times the weights, added up.
+fn weighed(y: &Tensor, g: &Tensor) -> f64 {
+    y.data().iter().zip(g.data()).map(|(a, b)| a * b).sum()
+}
+
+/// Compare a gradient with the change of `run` over a small step in each cell.
+fn check(x: &Tensor, made: &Tensor, name: &str, run: impl Fn(&Tensor) -> f64 + Drop) {
+    assert_eq!(made.shape(), x.shape(), "{name}");
+    let step = 1e-6;
+    for i in 0..x.data().len() {
+        let moved = |by: f64| {
+            let mut cells = x.data().to_vec();
+            cells[i] += by;
+            run(&Tensor::new(x.shape().to_vec(), cells).unwrap())
+        };
+        let slope = (moved(step) - moved(-step)) / (2.0 * step);
+        let got = made.data()[i];
+        assert!((slope - got).abs() <= 1e-5 * (1.0 + got.abs()), "{name}, cell {i}: {got} against {slope}");
+    }
+}
+
+fn main() {
+    for op in [Unary::Negate, Unary::Abs, Unary::Sqrt, Unary::Exp, Unary::Ln, Unary::Tanh, Unary::Sigmoid, Unary::Relu] {
+        let x = numbers(&[3, 4], 5);
+        let (y, g) = (x.map(op), numbers(&[3, 4], 60));
+        check(&x, &through_map(op, &x, &y, &g).unwrap(), "map", |x| weighed(&x.map(op), &g));
+    }
+    let pairs: [(&[usize], &[usize]); 7] =
+        [(&[3, 4], &[3, 4]), (&[3, 4], &[4]), (&[3, 1], &[1, 4]), (&[], &[2, 3]), (&[2, 1, 4], &[3, 1]), (&[1], &[1]), (&[2, 3, 2], &[1, 2])];
+    for (left, right) in pairs {
+        for op in [Binary::Add, Binary::Sub, Binary::Mul, Binary::Div, Binary::Max, Binary::Min] {
+            let (a, b) = (numbers(left, 3), numbers(right, 44));
+            let y = a.combine(op, &b).unwrap();
+            let g = numbers(y.shape(), 70);
+            check(&a, &through_left(op, &a, &b, &y, &g).unwrap(), "left", |a| weighed(&a.combine(op, &b).unwrap(), &g));
+            check(&b, &through_right(op, &a, &b, &y, &g).unwrap(), "right", |b| weighed(&a.combine(op, b).unwrap(), &g));
+        }
+    }
+    for (rows, inner, cols) in [(1, 1, 1), (2, 3, 4), (5, 2, 13)] {
+        let (a, b) = (numbers(&[rows, inner], 3), numbers(&[inner, cols], 44));
+        let g = numbers(&[rows, cols], 70);
+        check(&a, &through_rows(&b, &g, 1).unwrap(), "rows", |a| weighed(&a.matmul(&b).unwrap(), &g));
+        check(&b, &through_columns(&a, &g, 1).unwrap(), "columns", |b| weighed(&a.matmul(b).unwrap(), &g));
+    }
+    for axis in 0..3 {
+        let x = numbers(&[2, 3, 4], 9);
+        let g = numbers(x.fold(Fold::Sum, axis).unwrap().shape(), 70);
+        check(&x, &through_sum(&x, &g).unwrap(), "sum", |x| weighed(&x.fold(Fold::Sum, axis).unwrap(), &g));
+    }
+    // Arrays that don't belong together.
+    let (a, b) = (numbers(&[2, 3], 1), numbers(&[3, 2], 1));
+    let small = numbers(&[2], 1);
+    assert_eq!(through_map(Unary::Exp, &a, &a, &small), Err(Error::Mismatch));
+    assert_eq!(through_left(Binary::Add, &a, &b, &a, &a), Err(Error::Mismatch));
+    assert_eq!(through_left(Binary::Add, &a, &a, &a, &small), Err(Error::Mismatch));
+    assert_eq!(through_right(Binary::Add, &a, &a, &a, &small), Err(Error::Mismatch));
+    assert_eq!(through_rows(&a, &b, 1), Err(Error::Mismatch));
+    assert_eq!(through_columns(&small, &a, 1), Err(Error::Mismatch));
+    assert_eq!(through_sum(&a, &b), Err(Error::Mismatch));
+    println!("gradients ok");
+}

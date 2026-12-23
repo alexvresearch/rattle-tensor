@@ -38,6 +38,7 @@ inside its slices, not to overflow an integer and not to panic. `shapes` and
 | `scale` | The shape is kept, and each cell is one rounded operation on its input. |
 | `sum` | Eight sums that each take every eighth cell, added in order from zero, and then the cells that are left. |
 | `slopes`, not public yet | Each cell is the change in the result times the slope that `slopes/specs` writes down, with one rounding for each step. That these formulas are the derivatives is only tested, against small numeric steps. |
+| `gradients`, not public yet | The change passes back through `slopes` for each cell. For broadcast operations, both arrays are repeated first and the result is summed back into the original shape. For `matmul`, it is the product with the other matrix, its axes exchanged. For a sum, each cell gets the change of its sum. |
 | `broadcast` | Each axis agrees with both shapes, where missing axes count as one. |
 
 The contracts name the exact 64-bit floating-point operations and their order.

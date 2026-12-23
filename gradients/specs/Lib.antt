@@ -1,0 +1,41 @@
+from Prim.Native.Nat use ℕ
+from Rattle.kernels.specs use Each, Product
+from Rattle.kernels.types use Binary
+from Rattle.slopes.specs use backs_left, backs_right
+from Rattle.tensors.specs use Spread, Summed, Swapped
+from RattleIeee.Float use Float
+from native.List use length
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- Both arrays are repeated to fill the result's shape. Each cell of the change
+-- passes through its slope, and the cells that repeat one cell are added up.
+abbrev pub Left : (op : Binary) (a : List ℕ) (left : List Float) (b : List ℕ) (right : List Float)
+    (shape : List ℕ) (g out : List Float) → Type 0
+Left op a left b right shape g out =
+    (one : List Float) × (two : List Float) × (cells : List Float)
+      × Spread a left shape one × Spread b right shape two
+      × Each (backs_left op one two g) (length one) cells × Summed shape cells a out
+
+abbrev pub Right : (op : Binary) (a : List ℕ) (left : List Float) (b : List ℕ) (right : List Float)
+    (shape : List ℕ) (y g out : List Float) → Type 0
+Right op a left b right shape y g out =
+    (one : List Float) × (two : List Float) × (cells : List Float)
+      × Spread a left shape one × Spread b right shape two
+      × Each (backs_right op one two y g) (length one) cells × Summed shape cells b out
+
+-- `out` is the matrix product of the two arrays.
+abbrev pub Multiplied : (a : List ℕ) (left : List Float) (b : List ℕ) (right : List Float) (to : List ℕ) (out : List Float) → Type 0
+Multiplied a left b right to out =
+    (rows : ℕ) × (inner : ℕ) × (cols : ℕ)
+      × (a ≡ rows ∷ inner ∷ []) × (b ≡ inner ∷ cols ∷ []) × (to ≡ rows ∷ cols ∷ []) × Product rows inner cols left right out
+
+-- The change times the right matrix with its axes exchanged.
+abbrev pub Rows : (b : List ℕ) (right : List Float) (shape : List ℕ) (g : List Float) (to : List ℕ) (out : List Float) → Type 0
+Rows b right shape g to out =
+    (turned : List ℕ) × (cells : List Float) × Swapped 0 1 b right turned cells × Multiplied shape g turned cells to out
+
+-- The left matrix with its axes exchanged, times the change.
+abbrev pub Columns : (a : List ℕ) (left : List Float) (shape : List ℕ) (g : List Float) (to : List ℕ) (out : List Float) → Type 0
+Columns a left shape g to out =
+    (turned : List ℕ) × (cells : List Float) × Swapped 0 1 a left turned cells × Multiplied turned cells shape g to out

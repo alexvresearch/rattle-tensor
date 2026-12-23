@@ -1,0 +1,95 @@
+//! How a change in an array passes back through the operation that made it.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use kernels::{Binary, Unary};
+use tensors::{Error, Tensor};
+
+ghost { use Rattle.kernels.specs as kernel_specs };
+ghost { use Rattle.slopes.specs as slope_specs };
+ghost { use Rattle.tensors.specs as tensor_specs };
+ghost { from RattleGenerated.Prelude use Ok };
+ghost { from native.List use length };
+ghost { from std.Path use ◌≡◌ };
+
+/// Pass `g` back through a function of each cell of `x` that gave `y`.
+pub fn through_map(op: Unary, x: &Tensor, y: &Tensor, g: &Tensor) -> Result<Tensor, Error>
+    ensures passed {
+        (it : _) → result ≡ Ok it
+          → (it.shape ≡ x.now.shape)
+            × kernel_specs.Each (slope_specs.backs op x.now.values y.now.values g.now.values) (length x.now.values) it.values
+    }
+{
+    if y.data().len() != x.data().len() || g.data().len() != x.data().len() { return Err(Error::Mismatch); }
+    Tensor::new(x.shape().to_vec(), slopes::back(op, x.data(), y.data(), g.data()))
+}
+
+/// Pass `g` back to the left array of `combine`, which gave `y`.
+pub fn through_left(op: Binary, a: &Tensor, b: &Tensor, y: &Tensor, g: &Tensor) -> Result<Tensor, Error>
+    ensures passed {
+        (it : _) → result ≡ Ok it
+          → (it.shape ≡ a.now.shape)
+            × specs.Left op a.now.shape a.now.values b.now.shape b.now.values y.now.shape g.now.values it.values
+    }
+{
+    let left = match a.broadcast_to(y.shape().to_vec()) { Ok(it) => it, Err(error) => return Err(error) };
+    let right = match b.broadcast_to(y.shape().to_vec()) { Ok(it) => it, Err(error) => return Err(error) };
+    let count = left.data().len();
+    if right.data().len() != count || g.data().len() != count { return Err(Error::Mismatch); }
+    let cells = slopes::back_left(op, left.data(), right.data(), g.data());
+    let wide = match Tensor::new(y.shape().to_vec(), cells) { Ok(it) => it, Err(error) => return Err(error) };
+    wide.sum_to(a.shape().to_vec())
+}
+
+/// Pass `g` back to the right array of `combine`, which gave `y`.
+pub fn through_right(op: Binary, a: &Tensor, b: &Tensor, y: &Tensor, g: &Tensor) -> Result<Tensor, Error>
+    ensures passed {
+        (it : _) → result ≡ Ok it
+          → (it.shape ≡ b.now.shape)
+            × specs.Right op a.now.shape a.now.values b.now.shape b.now.values y.now.shape y.now.values g.now.values it.values
+    }
+{
+    let left = match a.broadcast_to(y.shape().to_vec()) { Ok(it) => it, Err(error) => return Err(error) };
+    let right = match b.broadcast_to(y.shape().to_vec()) { Ok(it) => it, Err(error) => return Err(error) };
+    let count = left.data().len();
+    if right.data().len() != count || y.data().len() != count || g.data().len() != count { return Err(Error::Mismatch); }
+    let cells = slopes::back_right(op, left.data(), right.data(), y.data(), g.data());
+    let wide = match Tensor::new(y.shape().to_vec(), cells) { Ok(it) => it, Err(error) => return Err(error) };
+    wide.sum_to(b.shape().to_vec())
+}
+
+/// Pass `g` back to the left matrix of `matmul`: `g` times `b` with its axes
+/// exchanged.
+pub fn through_rows(b: &Tensor, g: &Tensor, threads: usize) -> Result<Tensor, Error>
+    ensures passed {
+        (it : _) → result ≡ Ok it → specs.Rows b.now.shape b.now.values g.now.shape g.now.values it.shape it.values
+    }
+{
+    match b.swap_axes(0, 1) {
+        Ok(turned) => g.matmul_on(&turned, threads),
+        Err(error) => Err(error),
+    }
+}
+
+/// Pass `g` back to the right matrix of `matmul`: `a` with its axes exchanged,
+/// times `g`.
+pub fn through_columns(a: &Tensor, g: &Tensor, threads: usize) -> Result<Tensor, Error>
+    ensures passed {
+        (it : _) → result ≡ Ok it → specs.Columns a.now.shape a.now.values g.now.shape g.now.values it.shape it.values
+    }
+{
+    match a.swap_axes(0, 1) {
+        Ok(turned) => turned.matmul_on(g, threads),
+        Err(error) => Err(error),
+    }
+}
+
+/// Pass `g` back through a sum along an axis of `x`: each cell that was added
+/// gets the change of its sum.
+pub fn through_sum(x: &Tensor, g: &Tensor) -> Result<Tensor, Error>
+    ensures passed {
+        (it : _) → result ≡ Ok it
+          → (it.shape ≡ x.now.shape) × tensor_specs.Spread g.now.shape g.now.values it.shape it.values
+    }
+{ g.broadcast_to(x.shape().to_vec()) }

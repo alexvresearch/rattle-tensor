@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "gradients",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//kernels:kernels",
+        "//shapes:shapes",
+        "//slopes:slopes",
+        "//stretching:stretching",
+        "//tensors:tensors",
+        "//workers:workers",
+        "@rattle//library/std",
+    ],
+)
