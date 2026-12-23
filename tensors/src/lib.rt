@@ -17,7 +17,7 @@ ghost { from RattleIeee.Convert use of_int };
 ghost { from RattleIeee.Float use binary64 };
 ghost { from RattleIntegers.Integer use pos };
 ghost { from RattleGenerated.Prelude use Ok, Some };
-ghost { from native.List use get_elem?, length };
+ghost { from native.List use get_elem?, length, set };
 ghost { from std.Bool use true };
 ghost { from std.List use [], ◌∷◌ };
 ghost { from std.Path use ◌≡◌ };
@@ -129,6 +129,40 @@ impl Tensor {
         Ok(Self { shape, values })
     }
 
+    /// The array with two axes exchanged. For a matrix, `swap_axes(0, 1)` is its
+    /// transpose.
+    pub fn swap_axes(&self, a: usize, b: usize) -> Result<Self, Error>
+        ensures swapped {
+            (it : _) → result ≡ Ok it → specs.Swapped a b self.now.shape self.now.values it.shape it.values
+        }
+    {
+        if a >= self.shape.len() || b >= self.shape.len() { return Err(Error::Mismatch); }
+        let Some(steps) = shapes::strides(&self.shape) else { return Err(Error::Shape); };
+        let shape = swapped(&self.shape, a, b);
+        let values = stretching::gather(&self.values, &shape, &swapped(&steps, a, b), 0);
+        Ok(Self { shape, values })
+    }
+
+    /// The cells at `start`, `start + step` and so on before `end` on one axis.
+    pub fn slice(&self, axis: usize, start: usize, end: usize, step: usize) -> Result<Self, Error>
+        ensures sliced {
+            (it : _) → result ≡ Ok it
+              → specs.Sliced axis start end step self.now.shape self.now.values it.shape it.values
+        }
+    {
+        if axis >= self.shape.len() || step == 0 { return Err(Error::Mismatch); }
+        if start > end || end > self.shape[axis] { return Err(Error::Mismatch); }
+        let Some(steps) = shapes::strides(&self.shape) else { return Err(Error::Shape); };
+        let count = count_steps(start, end, step);
+        let Some(first) = start.checked_mul(steps[axis]) else { return Err(Error::Shape); };
+        // With one cell or none, the step isn't used and its product may overflow.
+        let wide = if count > 1 { step } else { 1 };
+        let Some(stride) = wide.checked_mul(steps[axis]) else { return Err(Error::Shape); };
+        let shape = replaced(&self.shape, axis, count);
+        let values = stretching::gather(&self.values, &shape, &replaced(&steps, axis, stride), first);
+        Ok(Self { shape, values })
+    }
+
     /// One operation on each cell and a number to its right.
     pub fn scale(&self, op: Binary, by: f64) -> Self
         ensures shape { result.shape ≡ self.now.shape }
@@ -187,6 +221,32 @@ impl Tensor {
         ensures { kernel_specs.number result ≡ kernel_specs.total kernel_types.Sum self.now.values }
     { self.fold_all(Fold::Sum) }
 }
+
+/// How many of `start`, `start + step`, ... come before `end`.
+fn count_steps(start: usize, end: usize, step: usize) -> usize
+    requires step { 0 < step }
+    ensures { specs.Steps start end step result }
+{
+    if start >= end { return 0; }
+    (end - start - 1) / step + 1
+}
+
+/// A copy of a list with one number replaced.
+fn replaced(list: &[usize], at: usize, with: usize) -> Vec<usize>
+    requires inside { at < length list.now }
+    ensures { result ≡ set list.now at with }
+{
+    let mut out = list.to_vec();
+    out[at] = with;
+    out
+}
+
+/// A copy of a list with two numbers exchanged.
+fn swapped(list: &[usize], a: usize, b: usize) -> Vec<usize>
+    requires left { a < length list.now }
+    requires right { b < length list.now }
+    ensures { result ≡ shape_specs.swap list.now a b }
+{ replaced(&replaced(list, a, list[b]), b, list[a]) }
 
 /// The float nearest to a count.
 fn count_of(count: usize) -> f64

@@ -26,6 +26,8 @@ inside its slices, not to overflow an integer and not to panic. `shapes` and
 | `get` | The cell at the index's row-major place. |
 | `matmul`, `matmul_on` | Both shapes fit, and each cell is its row times its column, summed from the first term to the last. Each step multiplies and adds with one rounding. The number of threads never changes a result. |
 | `combine` | The shape is what both shapes broadcast to. At each index, the cell is one rounded operation on the source cells: the last axes of the index, with zero on each axis of length one. |
+| `swap_axes` | The two lengths are exchanged. The cell at each index is the cell at that index with the two places exchanged. |
+| `slice` | Place `i` is kept exactly when `start + i * step` is before `end`, and holds the cell from there. The other axes don't change. |
 | `fold`, `mean` | The axis gets length one, and the others are kept. At each index, the cell folds the cells along the axis in the stated order, with one rounding for each step. `mean` divides by the length, rounded once more. |
 | `fold_all` | The fold of all cells, in the order that `sum` states. |
 | `map` | The shape is kept. `Exp`, `Ln` and `Tanh` give the float nearest to a number within a part in 2^56 of the real value, except that the smallest results may round twice. `Sigmoid` is one rounded sum and one rounded quotient around `Exp`. The others are exact, or rounded once. |

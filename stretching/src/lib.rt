@@ -107,3 +107,57 @@ fn fill(values: &[f64], from: &[usize], to: &[usize], base: usize, size: usize, 
         k += 1;
     }
 }
+
+/// The cells at a start and a step for each axis, as an array of shape `shape`.
+pub fn gather(values: &[f64], shape: &[usize], steps: &[usize], start: usize) -> Vec<f64>
+    requires paired { length steps.now ≡ length shape.now }
+    requires inside {
+        (index : _) → shape_specs.Inside shape.now index → start + shape_specs.offset index steps.now < length values.now
+    }
+    ensures full { length result ≡ shape_specs.cells shape.now }
+    ensures cells {
+        (index : _) → shape_specs.Inside shape.now index
+          → kernel_specs.item result (shape_specs.place shape.now index)
+            ≡ kernel_specs.item values.now (start + shape_specs.offset index steps.now)
+    }
+{
+    let mut k = 0usize;
+    while k < shape.len() {
+        if shape[k] == 0 { return Vec::new(); }
+        k += 1;
+    }
+    let mut out = Vec::with_capacity(shapes::count(shape).unwrap_or(0));
+    take_block(values, shape, steps, start, &mut out);
+    out
+}
+
+/// Append the cells of the block that starts at `at`.
+fn take_block(values: &[f64], shape: &[usize], steps: &[usize], at: usize, out: &mut Vec<f64>)
+    requires within { specs.Within shape.now steps.now at (length values.now) }
+    ensures { out.new ≡ out.old ++ specs.gathered values.now shape.now steps.now at }
+{
+    if shape.is_empty() {
+        out.push(values[at]);
+        return;
+    }
+    let size = shape[0];
+    let step = steps[0];
+    let rest = shape.split_at(1).1;
+    let more = steps.split_at(1).1;
+    let mut k = 0usize;
+    if rest.is_empty() {
+        if step == 1 {
+            out.extend_from_slice(values.split_at(at).1.split_at(size).0);
+            return;
+        }
+        while k < size {
+            out.push(values[at + k * step]);
+            k += 1;
+        }
+        return;
+    }
+    while k < size {
+        take_block(values, rest, more, at + k * step, out);
+        k += 1;
+    }
+}

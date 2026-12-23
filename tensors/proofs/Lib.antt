@@ -8,7 +8,8 @@ use Rattle.tensors.specs as specs
 from Rattle.kernels.types use Binary, fold-Fold as Fold
 from Rattle.stretching.specs.Covering use covers-left, covers-right, source-whole
 from Rattle.shapes.specs.Places use
-    after-inside, before-inside, cells-split, drop-set-same, place-inside, place-split, take-set-same
+    after-inside, before-inside, cells-split, drop-set-same, place-inside, place-split, take-set-same,
+    assoc, offset-set, offset-step, place-offset, strides-long, swap-inside, swap-long, swap-offset
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
 from RattleIeee.Arithmetic use div
@@ -19,8 +20,10 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from RattleGenerated.Prelude use Some
 from native.List use
-    drop, drop-drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-drop, get_or-set_same, length, length-set, set, take
+    drop, drop-drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-drop, get_or-set-ne, get_or-set_same, length, length-set, set, take
 from std.List use List, [], ◌∷◌, ◌++◌
+from native.Nat use add-mul
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
 
 pub ruleset default_tactic = (auto)
@@ -310,3 +313,295 @@ impl-Tensor-mean-returns-clause-averaged known it is =
               (known.count_of.ensures.value ∙ ap (λ it. kernel_specs.number (of_int binary64 (pos it))) count)) in
     subst (λ x. specs.Averaged axis shape known.args.self.now.values x.shape x.values) (sym same-it)
       (subst (λ x. specs.Averaged axis shape known.args.self.now.values x known.scale.result.values) (sym known.scale.ensures.shape) made)
+
+-- ---- Exchanging axes
+
+swap-place : (shape index : List ℕ) (a b : ℕ) → a < length shape → b < length shape → shape_specs.Inside (shape_specs.swap shape a b) index
+    → 0 + shape_specs.offset index (shape_specs.swap (shape_specs.strides shape) a b) ≡ shape_specs.place shape (shape_specs.swap index a b)
+swap-place shape index a b less more inside =
+    let long : length index ≡ length shape = inside.0 ∙ swap-long shape a b in
+    let wide = strides-long shape in
+    let zero-in : 0 + shape_specs.offset index (shape_specs.swap (shape_specs.strides shape) a b)
+        ≡ shape_specs.offset index (shape_specs.swap (shape_specs.strides shape) a b) = omega in
+    zero-in
+      ∙ swap-offset index (shape_specs.strides shape) a b (omega only (less, long)) (omega only (more, long)) (wide ∙ sym long)
+      ∙ sym (place-offset shape (shape_specs.swap index a b) (swap-long index a b ∙ long))
+
+pub swapped-returns : goal.swapped-returns-goal
+swapped-returns known =
+    let list = known.args.list.now in
+    let a = known.args.a in
+    let b = known.args.b in
+    known.replaced-2.ensures.value
+      ∙ ap₂ (λ x y. set x b y) (known.deref.ensures.value ∙ known.replaced.ensures.value)
+          (sym (nat-read list a known.element-list-2.value known.element-list-2.is))
+      ∙ ap (λ x. set (set list a x) b (get_or list a 0)) (sym (nat-read list b known.element-list.value known.element-list.is))
+
+swap-steps : (shape slice steps list : List ℕ) (a b : ℕ) (made last : List ℕ) → slice ≡ shape → steps ≡ shape_specs.strides slice → list ≡ steps
+    → made ≡ shape_specs.swap list a b → last ≡ made → last ≡ shape_specs.swap (shape_specs.strides shape) a b
+swap-steps shape slice steps list a b made last one two three four five =
+    five ∙ four ∙ ap (λ it. shape_specs.swap it a b) (three ∙ two ∙ ap shape_specs.strides one)
+
+pub impl-Tensor-swap_axes-swapped-requires-clause-left : goal.impl-Tensor-swap_axes-swapped-requires-clause-left-goal
+impl-Tensor-swap_axes-swapped-requires-clause-left known =
+    let long : length known.deref-5.result.now ≡ length known.args.self.now.shape =
+      ap length (known.deref-5.ensures.value ∙ known.strides-steps.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap shape_specs.strides known.deref.ensures.value)
+        ∙ strides-long known.args.self.now.shape in
+    let test = known.if-a-len.is in let all = known.len.ensures.value in
+    omega only (test, all, long)
+
+pub impl-Tensor-swap_axes-swapped-requires-clause-right : goal.impl-Tensor-swap_axes-swapped-requires-clause-right-goal
+impl-Tensor-swap_axes-swapped-requires-clause-right known =
+    let long : length known.deref-5.result.now ≡ length known.args.self.now.shape =
+      ap length (known.deref-5.ensures.value ∙ known.strides-steps.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap shape_specs.strides known.deref.ensures.value)
+        ∙ strides-long known.args.self.now.shape in
+    let test = known.if-b-len.is in let all = known.len-else-a-len.ensures.value in
+    omega only (test, all, long)
+
+pub impl-Tensor-swap_axes-gather-values-requires-clause-paired : goal.impl-Tensor-swap_axes-gather-values-requires-clause-paired-goal
+impl-Tensor-swap_axes-gather-values-requires-clause-paired known =
+    let shape = known.args.self.now.shape in
+    let a = known.args.a in
+    let b = known.args.b in
+    let steps = swap-steps shape known.deref.result.now known.in-Some.field-0 known.deref-5.result.now a b known.swapped.result known.deref-6.result.now
+      known.deref.ensures.value (known.strides-steps.ensures.value known.in-Some.field-0 known.in-Some.is) known.deref-5.ensures.value
+      known.swapped.ensures.value known.deref-6.ensures.value in
+    let to : known.deref-4.result.now ≡ shape_specs.swap shape a b =
+      known.deref-4.ensures.value ∙ known.swapped-shape.ensures.value ∙ ap (λ it. shape_specs.swap it a b) known.deref-2.ensures.value in
+    ap length steps ∙ swap-long (shape_specs.strides shape) a b ∙ strides-long shape ∙ sym (ap length to ∙ swap-long shape a b)
+
+pub impl-Tensor-swap_axes-gather-values-requires-clause-inside : goal.impl-Tensor-swap_axes-gather-values-requires-clause-inside-goal
+impl-Tensor-swap_axes-gather-values-requires-clause-inside known index within =
+    let shape = known.args.self.now.shape in
+    let a = known.args.a in
+    let b = known.args.b in
+    let less : a < length shape = let x = known.if-a-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let more : b < length shape = let x = known.if-b-len.is in let y = known.len-else-a-len.ensures.value in omega only (x, y) in
+    let steps = swap-steps shape known.deref.result.now known.in-Some.field-0 known.deref-5.result.now a b known.swapped.result known.deref-6.result.now
+      known.deref.ensures.value (known.strides-steps.ensures.value known.in-Some.field-0 known.in-Some.is) known.deref-5.ensures.value
+      known.swapped.ensures.value known.deref-6.ensures.value in
+    let to : known.deref-4.result.now ≡ shape_specs.swap shape a b =
+      known.deref-4.ensures.value ∙ known.swapped-shape.ensures.value ∙ ap (λ it. shape_specs.swap it a b) known.deref-2.ensures.value in
+    let inside : shape_specs.Inside (shape_specs.swap shape a b) index = subst (λ it. shape_specs.Inside it index) to within in
+    let there = swap-inside shape index a b less more inside in
+    let small = place-inside shape (shape_specs.swap index a b) there.0 there.1 in
+    let same : 0 + shape_specs.offset index known.deref-6.result.now ≡ shape_specs.place shape (shape_specs.swap index a b) =
+      ap (λ it. 0 + shape_specs.offset index it) steps ∙ swap-place shape index a b less more inside in
+    let long : length known.deref-3.result.now ≡ shape_specs.cells shape =
+      ap length known.deref-3.ensures.value ∙ sym known.ranges.self-invariant.full in
+    omega only (small, same, long)
+
+pub impl-Tensor-swap_axes-returns-clause-swapped : goal.impl-Tensor-swap_axes-returns-clause-swapped-goal
+impl-Tensor-swap_axes-returns-clause-swapped known it is =
+    let shape = known.args.self.now.shape in
+    let values = known.args.self.now.values in
+    let a = known.args.a in
+    let b = known.args.b in
+    let out = known.gather-values.result in
+    let made-shape = known.swapped-shape.result in
+    let less : a < length shape = let x = known.if-a-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let more : b < length shape = let x = known.if-b-len.is in let y = known.len-else-a-len.ensures.value in omega only (x, y) in
+    let steps = swap-steps shape known.deref.result.now known.in-Some.field-0 known.deref-5.result.now a b known.swapped.result known.deref-6.result.now
+      known.deref.ensures.value (known.strides-steps.ensures.value known.in-Some.field-0 known.in-Some.is) known.deref-5.ensures.value
+      known.swapped.ensures.value known.deref-6.ensures.value in
+    let to : made-shape ≡ shape_specs.swap shape a b =
+      known.swapped-shape.ensures.value ∙ ap (λ it. shape_specs.swap it a b) known.deref-2.ensures.value in
+    let same-it : it ≡ record { shape = made-shape; values = out; } = grind only is in
+    let made : specs.Swapped a b shape values made-shape out =
+      (less, more, to, λ index within.
+        ap (λ x. kernel_specs.item out (shape_specs.place x index)) (sym known.deref-4.ensures.value)
+          ∙ known.gather-values.ensures.cells index (subst (λ x. shape_specs.Inside x index) (sym known.deref-4.ensures.value) within)
+          ∙ ap₂ kernel_specs.item known.deref-3.ensures.value
+              (ap (λ x. 0 + shape_specs.offset index x) steps
+                ∙ swap-place shape index a b less more (subst (λ x. shape_specs.Inside x index) to within))) in
+    subst (λ x. specs.Swapped a b shape values x.shape x.values) (sym same-it) made
+
+-- ---- Slices
+
+-- Where a cell of a slice comes from. With one step or none, the stride isn't used.
+slice-place : (shape index : List ℕ) (axis start step count wide first stride : ℕ) → axis < length shape → length index ≡ length shape
+    → get_or index axis 0 < count → (wide ≡ step) ⊎ (count ≤ 1)
+    → first ≡ start * get_or (shape_specs.strides shape) axis 0 → stride ≡ wide * get_or (shape_specs.strides shape) axis 0
+    → first + shape_specs.offset index (set (shape_specs.strides shape) axis stride)
+        ≡ shape_specs.place shape (set index axis (start + get_or index axis 0 * step))
+slice-place shape index axis start step count wide first stride less long small used first-is stride-is =
+    let steps = shape_specs.strides shape in
+    let i = get_or index axis 0 in
+    let st = get_or steps axis 0 in
+    let x = start + i * step in
+    let less-in : axis < length index = omega only (less, long) in
+    let wide-long : length steps ≡ length index = strides-long shape ∙ sym long in
+    let one = offset-step index steps axis stride less-in wide-long in
+    let two = offset-set index steps axis x less-in wide-long in
+    let parts : x * st ≡ start * st + i * (step * st) = add-mul start (i * step) st ∙ ap (λ it. start * st + it) (assoc i step st) in
+    let moved : i * stride ≡ i * (step * st) = elim used [
+      | inl is ↦ ap (λ it. i * it) (stride-is ∙ ap (λ it. it * st) is)
+      | inr few ↦
+        let none : i ≡ 0 = omega only (small, few) in
+        ap (λ it. it * stride) none ∙ (let it : 0 * stride ≡ 0 * (step * st) = omega in it) ∙ ap (λ it. it * (step * st)) (sym none)
+      ] in
+    (let it : first + shape_specs.offset index (set steps axis stride) ≡ shape_specs.offset (set index axis x) steps =
+        omega only (one, two, parts, moved, first-is) in it)
+      ∙ sym (place-offset shape (set index axis x) (length-set index axis x ∙ long))
+
+slice-inside : (shape index : List ℕ) (axis start end step count : ℕ) → axis < length shape → end ≤ get_or shape axis 0
+    → specs.Steps start end step count → shape_specs.Inside (set shape axis count) index
+    → (get_or index axis 0 < count) × shape_specs.Inside shape (set index axis (start + get_or index axis 0 * step))
+slice-inside shape index axis start end step count less room steps inside =
+    let x = start + get_or index axis 0 * step in
+    let wide = length-set shape axis count in
+    let long : length index ≡ length shape = inside.0 ∙ wide in
+    let less-in : axis < length index = omega only (less, long) in
+    let small : get_or index axis 0 < count =
+      subst (λ it. get_or index axis 0 < it) (get_or-set_same shape axis count 0 less) (inside.1 axis (omega only (less, wide))) in
+    let before = (steps (get_or index axis 0)).0 small in
+    (small, (length-set index axis x ∙ long, λ k small-k.
+      let cases : (axis ≡ k) ⊎ (axis ≢ k) = omega in
+      elim cases [
+        | inl is ↦
+          let here = get_or-set_same index axis x 0 less-in in
+          let it : get_or (set index axis x) axis 0 < get_or shape axis 0 = omega only (here, before, room) in
+          subst (λ k. get_or (set index axis x) k 0 < get_or shape k 0) is it
+        | inr other ↦
+          let at-k = inside.1 k (omega only (small-k, wide)) in
+          let one = get_or-set-ne shape axis k count 0 other in
+          let two = get_or-set-ne index axis k x 0 other in
+          omega only (at-k, one, two)
+        ]))
+
+steps-at : (shape slice steps list : List ℕ) (axis x : ℕ) → slice ≡ shape → steps ≡ shape_specs.strides slice → list ≡ steps
+    → get_elem? list axis ≡ Some x → x ≡ get_or (shape_specs.strides shape) axis 0
+steps-at shape slice steps list axis x one two three at =
+    sym (nat-read list axis x at) ∙ ap (λ it. get_or it axis 0) (three ∙ two ∙ ap shape_specs.strides one)
+
+pub impl-Tensor-slice-in_bounds-value-2 : goal.impl-Tensor-slice-in_bounds-value-2-goal
+impl-Tensor-slice-in_bounds-value-2 known =
+    let long : length known.deref-3.result.now ≡ length known.args.self.now.shape =
+      ap length (known.deref-3.ensures.value ∙ known.strides-steps.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap shape_specs.strides known.deref-2.ensures.value)
+        ∙ strides-long known.args.self.now.shape in
+    let test = known.if-axis-len.is in let all = known.len.ensures.value in
+    omega only (test, all, long)
+
+pub impl-Tensor-slice-in_bounds-value-3 : goal.impl-Tensor-slice-in_bounds-value-3-goal
+impl-Tensor-slice-in_bounds-value-3 known =
+    let long : length known.deref-4.result.now ≡ length known.args.self.now.shape =
+      ap length (known.deref-4.ensures.value ∙ known.strides-steps.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap shape_specs.strides known.deref-2.ensures.value)
+        ∙ strides-long known.args.self.now.shape in
+    let test = known.if-axis-len.is in let all = known.len.ensures.value in
+    omega only (test, all, long)
+
+pub impl-Tensor-slice-replaced-requires-clause-inside : goal.impl-Tensor-slice-replaced-requires-clause-inside-goal
+impl-Tensor-slice-replaced-requires-clause-inside known =
+    let long : length known.deref-8.result.now ≡ length known.args.self.now.shape =
+      ap length (known.deref-8.ensures.value ∙ known.strides-steps.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap shape_specs.strides known.deref-2.ensures.value)
+        ∙ strides-long known.args.self.now.shape in
+    let test = known.if-axis-len.is in let all = known.len.ensures.value in
+    omega only (test, all, long)
+
+pub impl-Tensor-slice-gather-values-requires-clause-paired : goal.impl-Tensor-slice-gather-values-requires-clause-paired-goal
+impl-Tensor-slice-gather-values-requires-clause-paired known =
+    let shape = known.args.self.now.shape in
+    let axis = known.args.axis in
+    ap length (known.deref-9.ensures.value ∙ known.replaced.ensures.value) ∙ length-set known.deref-8.result.now axis known.in-Some-checked_mul-2.field-0
+      ∙ ap length (known.deref-8.ensures.value ∙ known.strides-steps.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap shape_specs.strides known.deref-2.ensures.value)
+      ∙ strides-long shape
+      ∙ sym (ap length (known.deref-7.ensures.value ∙ known.replaced-shape.ensures.value) ∙ length-set known.deref-5.result.now axis known.count_steps-count.result
+          ∙ ap length known.deref-5.ensures.value)
+
+pub impl-Tensor-slice-gather-values-requires-clause-inside : goal.impl-Tensor-slice-gather-values-requires-clause-inside-goal
+impl-Tensor-slice-gather-values-requires-clause-inside known index within =
+    let shape = known.args.self.now.shape in
+    let values = known.args.self.now.values in
+    let axis = known.args.axis in
+    let start = known.args.start in
+    let end = known.args.end in
+    let step = known.args.step in
+    let count = known.count_steps-count.result in
+    let first = known.in-Some-checked_mul.field-0 in
+    let stride = known.in-Some-checked_mul-2.field-0 in
+    let wide = known.if-count-gt1.wide in
+    let less : axis < length shape = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let room : end ≤ get_or shape axis 0 =
+      let x = known.if-end-deref.is in
+      let y = nat-read known.deref.result.now axis known.element-value.value known.element-value.is in
+      let z = ap (λ it. get_or it axis 0) known.deref.ensures.value in omega only (x, y, z) in
+    let strides-is = known.strides-steps.ensures.value known.in-Some.field-0 known.in-Some.is in
+    let first-is : first ≡ start * get_or (shape_specs.strides shape) axis 0 =
+      (let a = known.checked_mul-first.ensures.value in let b = known.in-Some-checked_mul.is in
+        let it : first ≡ start * known.element-value-2.value = grind only (a, b) in it)
+        ∙ ap (λ it. start * it) (steps-at shape known.deref-2.result.now known.in-Some.field-0 known.deref-3.result.now axis known.element-value-2.value
+            known.deref-2.ensures.value strides-is known.deref-3.ensures.value known.element-value-2.is) in
+    let stride-is : stride ≡ wide * get_or (shape_specs.strides shape) axis 0 =
+      (let a = known.checked_mul-stride.ensures.value in let b = known.in-Some-checked_mul-2.is in
+        let it : stride ≡ wide * known.element-value-3.value = grind only (a, b) in it)
+        ∙ ap (λ it. wide * it) (steps-at shape known.deref-2.result.now known.in-Some.field-0 known.deref-4.result.now axis known.element-value-3.value
+            known.deref-2.ensures.value strides-is known.deref-4.ensures.value known.element-value-3.is) in
+    let used : (wide ≡ step) ⊎ (count ≤ 1) = elim known.if-count-gt1.branch [
+      | inl way ↦ inl way.wide-is
+      | inr way ↦ inr way.if-count-gt1.is
+      ] in
+    let steps : known.deref-9.result.now ≡ set (shape_specs.strides shape) axis stride =
+      known.deref-9.ensures.value ∙ known.replaced.ensures.value
+        ∙ ap (λ it. set it axis stride) (known.deref-8.ensures.value ∙ strides-is ∙ ap shape_specs.strides known.deref-2.ensures.value) in
+    let to : known.replaced-shape.result ≡ set shape axis count =
+      known.replaced-shape.ensures.value ∙ ap (λ it. set it axis count) known.deref-5.ensures.value in
+    let inside : shape_specs.Inside (set shape axis count) index = subst (λ it. shape_specs.Inside it index) (known.deref-7.ensures.value ∙ to) within in
+    let there = slice-inside shape index axis start end step count less room known.count_steps-count.ensures.value inside in
+    let from = set index axis (start + get_or index axis 0 * step) in
+    let small = place-inside shape from there.1.0 there.1.1 in
+    let same : first + shape_specs.offset index known.deref-9.result.now ≡ shape_specs.place shape from =
+      ap (λ it. first + shape_specs.offset index it) steps
+        ∙ slice-place shape index axis start step count wide first stride less (inside.0 ∙ length-set shape axis count) there.0 used first-is stride-is in
+    let long : length known.deref-6.result.now ≡ shape_specs.cells shape = ap length known.deref-6.ensures.value ∙ sym known.ranges.self-invariant.full in
+    omega only (small, same, long)
+
+pub impl-Tensor-slice-returns-clause-sliced : goal.impl-Tensor-slice-returns-clause-sliced-goal
+impl-Tensor-slice-returns-clause-sliced known it is =
+    let shape = known.args.self.now.shape in
+    let values = known.args.self.now.values in
+    let axis = known.args.axis in
+    let start = known.args.start in
+    let end = known.args.end in
+    let step = known.args.step in
+    let count = known.count_steps-count.result in
+    let first = known.in-Some-checked_mul.field-0 in
+    let stride = known.in-Some-checked_mul-2.field-0 in
+    let wide = known.if-count-gt1.wide in
+    let less : axis < length shape = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let room : end ≤ get_or shape axis 0 =
+      let x = known.if-end-deref.is in
+      let y = nat-read known.deref.result.now axis known.element-value.value known.element-value.is in
+      let z = ap (λ it. get_or it axis 0) known.deref.ensures.value in omega only (x, y, z) in
+    let strides-is = known.strides-steps.ensures.value known.in-Some.field-0 known.in-Some.is in
+    let first-is : first ≡ start * get_or (shape_specs.strides shape) axis 0 =
+      (let a = known.checked_mul-first.ensures.value in let b = known.in-Some-checked_mul.is in
+        let it : first ≡ start * known.element-value-2.value = grind only (a, b) in it)
+        ∙ ap (λ it. start * it) (steps-at shape known.deref-2.result.now known.in-Some.field-0 known.deref-3.result.now axis known.element-value-2.value
+            known.deref-2.ensures.value strides-is known.deref-3.ensures.value known.element-value-2.is) in
+    let stride-is : stride ≡ wide * get_or (shape_specs.strides shape) axis 0 =
+      (let a = known.checked_mul-stride.ensures.value in let b = known.in-Some-checked_mul-2.is in
+        let it : stride ≡ wide * known.element-value-3.value = grind only (a, b) in it)
+        ∙ ap (λ it. wide * it) (steps-at shape known.deref-2.result.now known.in-Some.field-0 known.deref-4.result.now axis known.element-value-3.value
+            known.deref-2.ensures.value strides-is known.deref-4.ensures.value known.element-value-3.is) in
+    let used : (wide ≡ step) ⊎ (count ≤ 1) = elim known.if-count-gt1.branch [
+      | inl way ↦ inl way.wide-is
+      | inr way ↦ inr way.if-count-gt1.is
+      ] in
+    let steps : known.deref-9.result.now ≡ set (shape_specs.strides shape) axis stride =
+      known.deref-9.ensures.value ∙ known.replaced.ensures.value
+        ∙ ap (λ it. set it axis stride) (known.deref-8.ensures.value ∙ strides-is ∙ ap shape_specs.strides known.deref-2.ensures.value) in
+    let to : known.replaced-shape.result ≡ set shape axis count =
+      known.replaced-shape.ensures.value ∙ ap (λ it. set it axis count) known.deref-5.ensures.value in
+    let out = known.gather-values.result in
+    let made-shape = known.replaced-shape.result in
+    let same-it : it ≡ record { shape = made-shape; values = out; } = grind only is in
+    let made : specs.Sliced axis start end step shape values made-shape out =
+      (less, room, count, known.count_steps-count.ensures.value, to, λ index within.
+        let inside : shape_specs.Inside (set shape axis count) index = subst (λ x. shape_specs.Inside x index) to within in
+        let there = slice-inside shape index axis start end step count less room known.count_steps-count.ensures.value inside in
+        ap (λ x. kernel_specs.item out (shape_specs.place x index)) (sym known.deref-7.ensures.value)
+          ∙ known.gather-values.ensures.cells index (subst (λ x. shape_specs.Inside x index) (sym known.deref-7.ensures.value) within)
+          ∙ ap₂ kernel_specs.item known.deref-6.ensures.value
+              (ap (λ x. first + shape_specs.offset index x) steps
+                ∙ slice-place shape index axis start step count wide first stride less (inside.0 ∙ length-set shape axis count) there.0 used first-is stride-is)) in
+    subst (λ x. specs.Sliced axis start end step shape values x.shape x.values) (sym same-it) made

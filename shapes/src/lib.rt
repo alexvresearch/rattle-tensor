@@ -71,3 +71,20 @@ pub fn broadcast(a: &[usize], b: &[usize]) -> Option<Vec<usize>>
     }
     Some(out)
 }
+
+/// How far apart neighbors on each axis are. None if the cells after an axis
+/// overflow.
+pub fn strides(shape: &[usize]) -> Option<Vec<usize>>
+    ensures { (it : _) → result ≡ Some it → it ≡ specs.strides shape.now }
+{
+    let mut out = vec![0; shape.len()];
+    let mut block = 1usize;
+    let mut k = shape.len();
+    while k > 0 {
+        k -= 1;
+        out[k] = block;
+        let Some(next) = shape[k].checked_mul(block) else { return None; };
+        block = next;
+    }
+    Some(out)
+}

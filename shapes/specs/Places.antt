@@ -1,11 +1,12 @@
 -- Facts about cells and places.
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
-from Rattle.shapes.specs use cells, place, scaled, walked
-from native.List use drop, get_or, get_or-drop, get_or-take, length, length-drop, length-take_of_le, set, take
+from Rattle.shapes.specs use Inside, cells, offset, place, scaled, strides, swap, walked
+from native.List use
+    drop, get_or, get_or-drop, get_or-set-ne, get_or-set_same, get_or-take, length, length-drop, length-set, length-take_of_le, set, take
 from native.Nat use add-mul, mul-le-mul_right
 from std.List use List, [], ◌∷◌
-from std.Logic use inl, inr, ◌⊎◌
-from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, sym
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
 
 pub assoc : (a b c : ℕ) → a * b * c ≡ a * (b * c)
 assoc zero b c = omega
@@ -122,3 +123,119 @@ after-inside shape index from long each =
       let a = get_or-drop from index k 0 in
       let b = get_or-drop from shape k 0 in
       omega only (there, a, b))
+
+-- ---- Strides
+
+pub strides-long : (shape : List ℕ) → length (strides shape) ≡ length shape
+strides-long [] = refl
+strides-long (_ ∷ sizes) = ap suc (strides-long sizes)
+
+-- The place of an index is its offset by the strides.
+pub place-offset : (shape index : List ℕ) → length index ≡ length shape → place shape index ≡ offset index (strides shape)
+place-offset [] [] long = refl
+place-offset [] (_ ∷ _) long = absurd (let no : ⊥ = omega only long in no)
+place-offset (_ ∷ _) [] long = absurd (let no : ⊥ = omega only long in no)
+place-offset (size ∷ sizes) (i ∷ index) long =
+    let rest : length index ≡ length sizes = omega only long in
+    place-next size i sizes index rest ∙ ap (λ it. i * cells sizes + it) (place-offset sizes index rest)
+
+-- Moving along one axis moves by its stride.
+pub offset-set : (index steps : List ℕ) (axis x : ℕ) → axis < length index → length steps ≡ length index
+    → offset (set index axis x) steps + get_or index axis 0 * get_or steps axis 0 ≡ offset index steps + x * get_or steps axis 0
+offset-set [] steps axis x less long = absurd (let no : ⊥ = omega only less in no)
+offset-set (i ∷ index) [] axis x less long = absurd (let no : ⊥ = omega only long in no)
+offset-set (i ∷ index) (step ∷ steps) zero x less long = omega
+offset-set (i ∷ index) (step ∷ steps) (suc axis) x less long =
+    let rest = offset-set index steps axis x (omega only less) (omega only long) in omega only rest
+
+-- Changing one stride moves an index by its place on that axis.
+pub offset-step : (index steps : List ℕ) (axis x : ℕ) → axis < length index → length steps ≡ length index
+    → offset index (set steps axis x) + get_or index axis 0 * get_or steps axis 0 ≡ offset index steps + get_or index axis 0 * x
+offset-step [] steps axis x less long = absurd (let no : ⊥ = omega only less in no)
+offset-step (i ∷ index) [] axis x less long = absurd (let no : ⊥ = omega only long in no)
+offset-step (i ∷ index) (step ∷ steps) zero x less long = omega
+offset-step (i ∷ index) (step ∷ steps) (suc axis) x less long =
+    let rest = offset-step index steps axis x (omega only less) (omega only long) in omega only rest
+
+-- ---- Exchanged places
+
+-- After the first change, the second place still holds what it held.
+second-held : (list : List ℕ) (a b : ℕ) → a < length list → get_or (set list a (get_or list b 0)) b 0 ≡ get_or list b 0
+second-held list a b less =
+    let cases : (a ≡ b) ⊎ (a ≢ b) = omega in
+    elim cases [
+      | inl is ↦ ap (λ it. get_or (set list a (get_or list b 0)) it 0) (sym is) ∙ get_or-set_same list a (get_or list b 0) 0 less
+      | inr other ↦ get_or-set-ne list a b (get_or list b 0) 0 other
+      ]
+
+pub swap-long : (list : List ℕ) (a b : ℕ) → length (swap list a b) ≡ length list
+swap-long list a b = length-set (set list a (get_or list b 0)) b (get_or list a 0) ∙ length-set list a (get_or list b 0)
+
+pub swap-right : (list : List ℕ) (a b : ℕ) → b < length list → get_or (swap list a b) b 0 ≡ get_or list a 0
+swap-right list a b less =
+    let first = set list a (get_or list b 0) in
+    get_or-set_same first b (get_or list a 0) 0 (subst (λ it. b < it) (sym (length-set list a (get_or list b 0))) less)
+
+pub swap-left : (list : List ℕ) (a b : ℕ) → a < length list → b < length list → get_or (swap list a b) a 0 ≡ get_or list b 0
+swap-left list a b less more =
+    let first = set list a (get_or list b 0) in
+    let cases : (b ≡ a) ⊎ (b ≢ a) = omega in
+    elim cases [
+      | inl is ↦ ap (λ it. get_or (swap list a b) it 0) (sym is) ∙ swap-right list a b more ∙ ap (λ it. get_or list it 0) (sym is)
+      | inr other ↦ get_or-set-ne first b a (get_or list a 0) 0 other ∙ get_or-set_same list a (get_or list b 0) 0 less
+      ]
+
+pub swap-other : (list : List ℕ) (a b k : ℕ) → a ≢ k → b ≢ k → get_or (swap list a b) k 0 ≡ get_or list k 0
+swap-other list a b k no-a no-b =
+    get_or-set-ne (set list a (get_or list b 0)) b k (get_or list a 0) 0 no-b ∙ get_or-set-ne list a k (get_or list b 0) 0 no-a
+
+-- An index of the exchanged shape, exchanged, is one of the shape.
+pub swap-inside : (shape index : List ℕ) (a b : ℕ) → a < length shape → b < length shape → Inside (swap shape a b) index
+    → Inside shape (swap index a b)
+swap-inside shape index a b less more inside =
+    let long : length index ≡ length shape = inside.0 ∙ swap-long shape a b in
+    let a-less : a < length index = omega only (less, long) in
+    let b-less : b < length index = omega only (more, long) in
+    let wide = swap-long shape a b in
+    (swap-long index a b ∙ long, λ k small.
+      let cases : (b ≡ k) ⊎ ((b ≢ k) × ((a ≡ k) ⊎ (a ≢ k))) = omega in
+      elim cases [
+        | inl is ↦
+          let at-a = inside.1 a (omega only (less, wide)) in
+          let left = swap-left shape a b less more in
+          let right = swap-right index a b b-less in
+          let it : get_or (swap index a b) b 0 < get_or shape b 0 = omega only (at-a, left, right) in
+          subst (λ k. get_or (swap index a b) k 0 < get_or shape k 0) is it
+        | inr rest ↦ elim (rest.1) [
+          | inl is ↦
+            let at-b = inside.1 b (omega only (more, wide)) in
+            let right = swap-right shape a b more in
+            let left = swap-left index a b a-less b-less in
+            let it : get_or (swap index a b) a 0 < get_or shape a 0 = omega only (at-b, left, right) in
+            subst (λ k. get_or (swap index a b) k 0 < get_or shape k 0) is it
+          | inr other ↦
+            let at-k = inside.1 k (omega only (small, wide)) in
+            let one = swap-other shape a b k other rest.0 in
+            let two = swap-other index a b k other rest.0 in
+            omega only (at-k, one, two)
+          ]
+        ])
+
+-- Exchanging two strides is the same as exchanging two places.
+pub swap-offset : (index steps : List ℕ) (a b : ℕ) → a < length index → b < length index → length steps ≡ length index
+    → offset index (swap steps a b) ≡ offset (swap index a b) steps
+swap-offset index steps a b less more long =
+    let ia = get_or index a 0 in
+    let ib = get_or index b 0 in
+    let sa = get_or steps a 0 in
+    let sb = get_or steps b 0 in
+    let s-less : a < length steps = omega only (less, long) in
+    let one = offset-step index steps a sb less long in
+    let two : offset index (swap steps a b) + ib * sb ≡ offset index (set steps a sb) + ib * sa =
+      ap (λ it. offset index (swap steps a b) + ib * it) (sym (second-held steps a b s-less))
+        ∙ offset-step index (set steps a sb) b sa more (length-set steps a sb ∙ long) in
+    let three = offset-set index steps a ib less long in
+    let four : offset (swap index a b) steps + ib * sb ≡ offset (set index a ib) steps + ia * sb =
+      ap (λ it. offset (swap index a b) steps + it * sb) (sym (second-held index a b less))
+        ∙ offset-set (set index a ib) steps b ia (subst (λ it. b < it) (sym (length-set index a ib)) more) (long ∙ sym (length-set index a ib)) in
+    omega only (one, two, three, four)

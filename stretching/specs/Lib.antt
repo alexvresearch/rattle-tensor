@@ -1,6 +1,6 @@
 pub mod Covering
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.kernels.specs use item
 from Rattle.shapes.specs use cells
 from RattleIeee.Float use Float
@@ -53,3 +53,16 @@ Covers from to = (length from ≤ length to) × Fits (padded from (length to)) t
 -- axes, with zero on each axis of length one.
 abbrev pub source : (from index : List ℕ) → List ℕ
 source from index = held from (drop (length index - length from) index)
+
+-- The cells at fixed steps from the one at `at`.
+abbrev pub gathered : (values : List Float) (shape steps : List ℕ) (at : ℕ) → List Float
+gathered values [] steps at = item values at ∷ []
+gathered values (_ ∷ _) [] at = []
+gathered values (size ∷ shape) (step ∷ steps) at = repeated (λ k. gathered values shape steps (at + k * step)) size
+
+-- No axis is empty, and the last cell at these steps is before `end`.
+abbrev pub Within : (shape steps : List ℕ) (at end : ℕ) → Type 0
+Within [] [] at end = at < end
+Within [] (_ ∷ _) at end = ⊥
+Within (_ ∷ _) [] at end = ⊥
+Within (size ∷ shape) (step ∷ steps) at end = (0 < size) × Within shape steps (at + (size - 1) * step) end

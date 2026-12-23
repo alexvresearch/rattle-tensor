@@ -26,6 +26,7 @@ fn main() {
     assert_eq!(zero.data(), &[0.0, 0.0, 0.0, 0.0]);
     broadcasts();
     folds();
+    moves();
     println!("tensors ok");
 }
 
@@ -120,4 +121,60 @@ fn folds() {
     assert!(b.fold(Fold::Sum, 0).unwrap().data()[0].is_nan());
     let huge = Tensor::new(vec![1 << 40, 1 << 40, 0], vec![]);
     assert!(huge == Err(Error::Shape) || huge.unwrap().fold(Fold::Sum, 2) == Err(Error::Shape));
+}
+
+/// The index of a cell in row-major order.
+fn index_of(shape: &[usize], cell: usize) -> Vec<usize> {
+    let mut index = vec![0usize; shape.len()];
+    let mut rest = cell;
+    for k in (0..shape.len()).rev() { index[k] = rest % shape[k]; rest /= shape[k]; }
+    index
+}
+
+/// Compare exchanged axes and slices with a slow version that looks up each cell.
+fn moves() {
+    let shapes: [&[usize]; 11] = [
+        &[1], &[9], &[0], &[4, 3], &[3, 40], &[5, 0], &[0, 5], &[2, 3, 4], &[2, 1, 17], &[3, 2, 1], &[2, 3, 2, 9],
+    ];
+    for shape in shapes {
+        let count = shape.iter().product::<usize>();
+        let a = Tensor::new(shape.to_vec(), (0..count).map(|i| i as f64).collect()).unwrap();
+        for x in 0..shape.len() {
+            for y in 0..shape.len() {
+                let out = a.swap_axes(x, y).unwrap();
+                let mut to = shape.to_vec();
+                to.swap(x, y);
+                assert_eq!(out.shape(), &to[..]);
+                assert_eq!(out.data().len(), count);
+                for cell in 0..count {
+                    let mut index = index_of(&to, cell);
+                    index.swap(x, y);
+                    assert_eq!(out.data()[cell], a.get(&index).unwrap());
+                }
+                assert_eq!(out.swap_axes(x, y).unwrap(), a);
+            }
+            for start in 0..shape[x] + 1 {
+                for end in start..shape[x] + 1 {
+                    for step in [1, 2, 3, 7, usize::MAX] {
+                        let out = a.slice(x, start, end, step).unwrap();
+                        let taken: Vec<usize> = (start..end).step_by(step).collect();
+                        let mut to = shape.to_vec();
+                        to[x] = taken.len();
+                        assert_eq!(out.shape(), &to[..]);
+                        for cell in 0..to.iter().product::<usize>() {
+                            let mut index = index_of(&to, cell);
+                            index[x] = taken[index[x]];
+                            assert_eq!(out.data()[cell], a.get(&index).unwrap());
+                        }
+                    }
+                }
+            }
+            assert_eq!(a.slice(x, 0, shape[x], 0), Err(Error::Mismatch));
+            assert_eq!(a.slice(x, 0, shape[x] + 1, 1), Err(Error::Mismatch));
+            assert_eq!(a.slice(x, 1, 0, 1), Err(Error::Mismatch));
+        }
+        assert_eq!(a.swap_axes(0, shape.len()), Err(Error::Mismatch));
+        assert_eq!(a.swap_axes(shape.len(), 0), Err(Error::Mismatch));
+        assert_eq!(a.slice(shape.len(), 0, 0, 1), Err(Error::Mismatch));
+    }
 }

@@ -32,6 +32,8 @@ operation is proved as it is added.
 | Add, subtract, multiply or divide two arrays, with broadcasting | `combine` |
 | Take the larger or smaller cell, or compare two arrays | `combine` |
 | Apply `exp`, `ln`, `tanh`, `sqrt`, `sigmoid` or `relu` to each cell | `map` |
+| Exchange two axes, or transpose a matrix | `swap_axes` |
+| Take a range of an axis, with a step | `slice` |
 | Take sums, extremes or means along an axis | `fold`, `mean` |
 | Fold all cells into one | `fold_all`, `sum` |
 | Repeat an array to fill a larger shape | `broadcast_to` |
@@ -152,7 +154,17 @@ Folds of a square matrix along one axis, on one thread:
 | `Largest` down each column | 0.3 µs | 2.0 µs | 28.9 µs | 33.0 µs | 0.29 ms | 0.30 ms |
 | `Largest` along each row | 0.6 µs | 2.5 µs | 31.4 µs | 36.7 µs | 0.32 ms | 0.24 ms |
 
-Run `./run bench` with `matmul`, `elementwise`, `functions` or `axes` for this library's
+Copies of a square matrix, on one thread. NumPy can also give a view without
+copying, and this library can't:
+
+| Copy | 32 x 32 | NumPy | 316 x 316 | NumPy | 1,000 x 1,000 | NumPy |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Exchange the axes | 0.6 µs | 0.7 µs | 43.7 µs | 26.8 µs | 0.49 ms | 0.50 ms |
+| Half of the rows | 0.2 µs | 0.5 µs | 8.7 µs | 8.3 µs | 79.3 µs | 0.11 ms |
+| Half of the columns | 0.2 µs | 0.8 µs | 11.6 µs | 12.5 µs | 90.3 µs | 0.12 ms |
+| Every second column | 0.4 µs | 0.7 µs | 22.0 µs | 11.8 µs | 0.22 ms | 0.11 ms |
+
+Run `./run bench` with `matmul`, `elementwise`, `functions`, `axes` or `moves` for this library's
 times, and the Python files in [`benches`](benches) for NumPy's.
 
 ## Contributing

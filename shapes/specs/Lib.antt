@@ -2,7 +2,7 @@ pub mod Places
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from native.Bool use ltb
-from native.List use get_or, length
+from native.List use get_or, length, set
 from std.Bool use cond
 from std.List use List, [], ◌∷◌
 from std.Logic use ◌⊎◌
@@ -39,3 +39,22 @@ Broadcast a b shape =
     (length a ≤ length shape) × (length b ≤ length shape) × ((length shape ≡ length a) ⊎ (length shape ≡ length b))
       × ((k : ℕ) → k < length shape
           → Joined (extent a (length shape) k) (extent b (length shape) k) (get_or shape k 0))
+
+-- An index with one place on each axis of a shape.
+abbrev pub Inside : (shape index : List ℕ) → Type 0
+Inside shape index = (length index ≡ length shape) × ((k : ℕ) → k < length shape → get_or index k 0 < get_or shape k 0)
+
+-- How far apart neighbors on each axis are.
+abbrev pub strides : List ℕ → List ℕ
+strides [] = []
+strides (_ ∷ sizes) = cells sizes ∷ strides sizes
+
+-- How far an index is from the first cell.
+abbrev pub offset : (index steps : List ℕ) → ℕ
+offset [] _ = 0
+offset (_ ∷ _) [] = 0
+offset (i ∷ index) (step ∷ steps) = i * step + offset index steps
+
+-- A list with two places exchanged.
+abbrev pub swap : (list : List ℕ) (a b : ℕ) → List ℕ
+swap list a b = set (set list a (get_or list b 0)) b (get_or list a 0)

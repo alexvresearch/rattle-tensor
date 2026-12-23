@@ -1,6 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.stretching.crate.given {𝓁} as goal
+use Rattle.kernels.specs as kernel_specs
 use Rattle.stretching.specs as specs
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from native.List use get_or, length, replicate, take
@@ -42,4 +43,32 @@ covers = record {
     fits : (k : ℕ) → k < now.k → (get_or now.own k 0 ≡ get_or now.to.now k 0) ⊎ (get_or now.own k 0 ≡ 1);
   };
   loop-k-measure = λ now. length now.to - now.k;
+}
+
+abbrev pub gather : goal.gather-given {0}
+gather = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ length now.shape.now;
+    some : (k : ℕ) → k < now.k → 0 < get_or now.shape.now k 0;
+  };
+  loop-k-measure = λ now. length now.shape - now.k;
+}
+
+abbrev pub take_block-size : goal.take_block-size-type
+take_block-size _ shape _ _ _ = length shape.now
+
+abbrev pub take_block : goal.take_block-given {0}
+take_block = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ now.size;
+    filled : now.out.old ≡ now.args.out.old
+      ++ specs.repeated (λ k. kernel_specs.item now.values.now (now.at + k * now.step) ∷ []) now.k;
+  };
+  loop-k-measure = λ now. now.size - now.k;
+  loop-k-2 = λ now. record {
+    inside : now.k ≤ now.size;
+    filled : now.out.old ≡ now.args.out.old
+      ++ specs.repeated (λ k. specs.gathered now.values.now now.rest.now now.more.now (now.at + k * now.step)) now.k;
+  };
+  loop-k-2-measure = λ now. now.size - now.k;
 }

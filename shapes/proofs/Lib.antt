@@ -4,16 +4,17 @@ use Rattle.shapes.crate.needs {𝓁} as goal
 use Rattle.shapes.specs as specs
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.shapes.specs.Places use cells-next
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
 from RattleGenerated.Prelude use Some
 from native.Bool use ltb-eq-false_iff, ltb-eq-true_iff
 from native.Nat use mul-le-mul_right
 from native.List use
-    drop, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, length, length-append
+    drop, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, length, length-append, length-set, set
 from std.Bool use cond
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
 
 pub ruleset default_tactic = (auto, drop_next, drop_of_length-le)
 
@@ -142,3 +143,37 @@ place-returns-clause-bounded known it is =
     subst (λ n. n < specs.cells shape) (sym (same ∙ placed))
       (walked-inside shape index 0 1 (omega only (equal, long, long-2)) omega
         (λ k inside. before.below k (omega only (inside, done))))
+
+drop-set : (list : List ℕ) (i x : ℕ) → i < length list → drop i (set list i x) ≡ x ∷ drop (suc i) list
+drop-set [] i x less = absurd (let no : ⊥ = omega only less in no)
+drop-set (_ ∷ list) zero x less = refl
+drop-set (_ ∷ list) (suc i) x less = drop-set list i x (omega only less)
+
+pub strides-loop-k-preserved : goal.strides-loop-k-preserved-goal
+strides-loop-k-preserved known =
+    let shape = known.args.shape.now in
+    let old = known.loop-k.out in
+    let k = known.loop-k.k in
+    let j = known.k.result in
+    let block = known.loop-k.block in
+    let size = known.element-shape.value in
+    let before = known.loop-k.invariant in
+    let test = known.loop-k-test.is in
+    let next = known.k.is in
+    let up : suc j ≡ k = omega only (next, test) in
+    let up-one : j + 1 ≡ k = omega only (next, test) in
+    let inside = before.inside in
+    let long = before.long in
+    let made : known.borrow-deref_mut.new ≡ set old j block =
+      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ it. set it j block) known.deref_mut.ensures.before in
+    let here : drop j shape ≡ size ∷ drop k shape =
+      drop_next shape j known.element-shape.is ∙ ap (λ it. size ∷ drop it shape) up-one in
+    let product : known.in-Some.field-0 ≡ size * block =
+      let a = known.checked_mul-next.ensures.value in let b = known.in-Some.is in grind only (a, b) in
+    record {
+      inside = omega only (inside, next);
+      long = ap length made ∙ length-set old j block ∙ long;
+      block = product ∙ ap (λ it. size * it) before.block ∙ sym (ap specs.cells here ∙ cells-next size (drop k shape));
+      out = ap (drop j) made ∙ drop-set old j block (omega only (inside, long, up)) ∙ ap (λ it. block ∷ drop it old) up
+        ∙ ap₂ (λ a b. a ∷ b) before.block before.out ∙ ap specs.strides (sym here);
+    }

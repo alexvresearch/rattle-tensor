@@ -1,0 +1,32 @@
+//! Times exchanged axes and slices of a square matrix. Prints the name, the
+//! number of cells and the best time in nanoseconds.
+
+use std::hint::black_box;
+use std::time::Instant;
+use tensor::Tensor;
+
+fn main() {
+    for n in [32usize, 316, 1_000] {
+        let values: Vec<f64> = (0..n * n).map(|i| ((i * 7919) % 1000 + 1) as f64 / 200.0).collect();
+        let a = Tensor::new(vec![n, n], values).unwrap();
+        for (kind, name) in ["swap", "rows", "columns", "stepped"].iter().enumerate() {
+            let start = Instant::now();
+            let mut best = u128::MAX;
+            let mut runs = 0usize;
+            while runs < 3 || (start.elapsed().as_millis() < 300 && runs < 10_000) {
+                let one = Instant::now();
+                let a = black_box(&a);
+                let out = match kind {
+                    0 => a.swap_axes(0, 1),
+                    1 => a.slice(0, n / 4, n / 4 * 3, 1),
+                    2 => a.slice(1, n / 4, n / 4 * 3, 1),
+                    _ => a.slice(1, 0, n, 2),
+                };
+                let _ = black_box(out.unwrap());
+                best = best.min(one.elapsed().as_nanos());
+                runs += 1;
+            }
+            println!("{name} {} {best}", n * n);
+        }
+    }
+}

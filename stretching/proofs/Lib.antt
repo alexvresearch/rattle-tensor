@@ -517,3 +517,264 @@ widen-returns-clause-cells known index long each =
       ∙ ap (λ it. kernel_specs.item known.args.values.now (shape_specs.place it (specs.held it index))) is
       ∙ ap (kernel_specs.item known.args.values.now) (ones-place missing from index (omega only (long, fits))
           ∙ ap (λ it. shape_specs.place from (specs.held from (drop it index))) (ap (λ it. it - length from) (sym long)))
+
+-- ---- Cells at fixed steps
+
+within-low : (shape steps : List ℕ) (at low end : ℕ) → low ≤ at → specs.Within shape steps at end → specs.Within shape steps low end
+within-low [] [] at low end less is = omega only (less, is)
+within-low [] (_ ∷ _) at low end less is = absurd is
+within-low (_ ∷ _) [] at low end less is = absurd is
+within-low (size ∷ shape) (step ∷ steps) at low end less is =
+    (is.0, within-low shape steps (at + (size - 1) * step) (low + (size - 1) * step) end (omega only less) is.1)
+
+within-end : (shape steps : List ℕ) (at end : ℕ) → specs.Within shape steps at end → at < end
+within-end [] [] at end is = is
+within-end [] (_ ∷ _) at end is = absurd is
+within-end (_ ∷ _) [] at end is = absurd is
+within-end (size ∷ shape) (step ∷ steps) at end is =
+    let last = within-end shape steps (at + (size - 1) * step) end is.1 in omega only last
+
+within-step : (shape steps : List ℕ) (size step at end k : ℕ) → k < size → specs.Within (size ∷ shape) (step ∷ steps) at end
+    → specs.Within shape steps (at + k * step) end
+within-step shape steps size step at end k less is =
+    let far : k * step ≤ (size - 1) * step = mul-le-mul_right step (let it : k ≤ size - 1 = omega only less in it) in
+    within-low shape steps (at + (size - 1) * step) (at + k * step) end (omega only far) is.1
+
+within-long : (shape steps : List ℕ) (at end : ℕ) → specs.Within shape steps at end → length steps ≡ length shape
+within-long [] [] at end is = refl
+within-long [] (_ ∷ _) at end is = absurd is
+within-long (_ ∷ _) [] at end is = absurd is
+within-long (size ∷ shape) (step ∷ steps) at end is = ap suc (within-long shape steps (at + (size - 1) * step) end is.1)
+
+inside-next : (size i : ℕ) (shape index : List ℕ) → i < size → shape_specs.Inside shape index
+    → (k : ℕ) → k < length (size ∷ shape) → get_or (i ∷ index) k 0 < get_or (size ∷ shape) k 0
+inside-next size i shape index less inside zero _ = less
+inside-next size i shape index less inside (suc k) small = inside.1 k (omega only small)
+
+-- If each index stays before the end, so does the last cell of each block.
+within-of : (shape steps : List ℕ) (at end : ℕ) → length steps ≡ length shape → ((k : ℕ) → k < length shape → 0 < get_or shape k 0)
+    → ((index : List ℕ) → shape_specs.Inside shape index → at + shape_specs.offset index steps < end) → specs.Within shape steps at end
+within-of [] [] at end long some all = let it = all [] (refl, λ k less. absurd (omega only less)) in omega only it
+within-of [] (_ ∷ _) at end long some all = absurd (let no : ⊥ = omega only long in no)
+within-of (_ ∷ _) [] at end long some all = absurd (let no : ⊥ = omega only long in no)
+within-of (size ∷ shape) (step ∷ steps) at end long some all =
+    let positive : 0 < size = some 0 omega in
+    (positive, within-of shape steps (at + (size - 1) * step) end (omega only long) (λ k less. some (suc k) (omega only less))
+      (λ index inside.
+        let it = all ((size - 1) ∷ index) (ap suc inside.0, inside-next size (size - 1) shape index (omega only positive) inside) in
+        omega only it))
+
+gathered-long : (values : List Float) (shape steps : List ℕ) (at : ℕ) → length steps ≡ length shape
+    → length (specs.gathered values shape steps at) ≡ shape_specs.cells shape
+gathered-long values [] steps at long = refl
+gathered-long values (_ ∷ _) [] at long = absurd (let no : ⊥ = omega only long in no)
+gathered-long values (size ∷ shape) (step ∷ steps) at long =
+    repeated-long (λ k. specs.gathered values shape steps (at + k * step)) size (shape_specs.cells shape)
+        (λ k. gathered-long values shape steps (at + k * step) (omega only long))
+      ∙ sym (cells-next size shape)
+
+gathered-at : (values : List Float) (shape steps index : List ℕ) (at : ℕ) → length steps ≡ length shape → shape_specs.Inside shape index
+    → kernel_specs.item (specs.gathered values shape steps at) (shape_specs.place shape index)
+        ≡ kernel_specs.item values (at + shape_specs.offset index steps)
+gathered-at values [] steps [] at long inside = ap (kernel_specs.item values) omega
+gathered-at values [] steps (_ ∷ _) at long inside = absurd (let long = inside.0 in let no : ⊥ = omega only long in no)
+gathered-at values (_ ∷ _) [] index at long inside = absurd (let no : ⊥ = omega only long in no)
+gathered-at values (_ ∷ _) (_ ∷ _) [] at long inside = absurd (let long = inside.0 in let no : ⊥ = omega only long in no)
+gathered-at values (size ∷ shape) (step ∷ steps) (i ∷ index) at long inside =
+    let part : ℕ → List Float = λ k. specs.gathered values shape steps (at + k * step) in
+    let all = inside.0 in
+    let rest : length index ≡ length shape = omega only all in
+    let inner : (k : ℕ) → k < length shape → get_or index k 0 < get_or shape k 0 = λ k less. inside.1 (suc k) (omega only less) in
+    ap (kernel_specs.item (specs.repeated part size)) (place-next size i shape index rest)
+      ∙ repeated-at part size (shape_specs.cells shape) i (shape_specs.place shape index)
+          (λ k. gathered-long values shape steps (at + k * step) (omega only long))
+          (inside.1 0 omega) (place-inside shape index rest inner)
+      ∙ gathered-at values shape steps index (at + i * step) (omega only long) (rest, inner)
+      ∙ ap (kernel_specs.item values) omega
+
+no-cells : (shape : List ℕ) (k : ℕ) → k < length shape → get_or shape k 0 ≡ 0 → shape_specs.cells shape ≡ 0
+no-cells [] k less is = absurd (let no : ⊥ = omega only less in no)
+no-cells (size ∷ shape) zero less is = cells-next size shape ∙ ap (λ it. it * shape_specs.cells shape) is ∙ omega
+no-cells (size ∷ shape) (suc k) less is =
+    cells-next size shape ∙ ap (λ it. size * it) (no-cells shape k (omega only less) is) ∙ omega
+
+pub gather-returns-then-shape-eq0-clause-full : goal.gather-returns-then-shape-eq0-clause-full-goal
+gather-returns-then-shape-eq0-clause-full known =
+    let shape = known.args.shape.now in
+    ap length known.new.ensures.value
+      ∙ sym (no-cells shape known.loop-k.k (at_bound shape known.loop-k.k known.element-shape.is)
+          (nat-read shape known.loop-k.k known.element-shape.value known.element-shape.is ∙ known.if-shape-eq0.is))
+
+pub gather-returns-then-shape-eq0-clause-cells : goal.gather-returns-then-shape-eq0-clause-cells-goal
+gather-returns-then-shape-eq0-clause-cells known index inside =
+    let shape = known.args.shape.now in
+    let k = known.loop-k.k in
+    let empty : get_or shape k 0 ≡ 0 = nat-read shape k known.element-shape.value known.element-shape.is ∙ known.if-shape-eq0.is in
+    let there = inside.1 k (at_bound shape k known.element-shape.is) in
+    absurd (let no : ⊥ = omega only (there, empty) in no)
+
+pub gather-loop-k-preserved : goal.gather-loop-k-preserved-goal
+gather-loop-k-preserved known =
+    let shape = known.args.shape.now in
+    let k = known.loop-k.k in
+    let next = known.k.is in
+    let less = at_bound shape k known.element-shape.is in
+    let here = nat-read shape k known.element-shape.value known.element-shape.is in
+    let some = known.if-shape-eq0.is in
+    record {
+      inside = omega only (less, next);
+      some = λ j small.
+        let cases : (j < k) ⊎ (j ≡ k) = omega only (small, next) in
+        elim cases [
+          | inl old ↦ known.loop-k.invariant.some j old
+          | inr new ↦ subst (λ it. 0 < get_or shape it 0) (sym new) (omega only (here, some))
+          ];
+    }
+
+pub gather-take_block-requires-clause-within : goal.gather-take_block-requires-clause-within-goal
+gather-take_block-requires-clause-within known =
+    let end = known.loop-k-test.is in
+    let long = known.len.ensures.value in
+    within-of known.args.shape.now known.args.steps.now known.args.start (length known.args.values.now) known.requires.paired
+      (λ k less. known.loop-k.invariant.some k (omega only (less, end, long))) known.requires.inside
+
+pub gather-returns-clause-full : goal.gather-returns-clause-full-goal
+gather-returns-clause-full known =
+    ap length (known.take_block.ensures.value ∙ ap (λ it. it ++ specs.gathered known.args.values.now known.args.shape.now known.args.steps.now known.args.start) known.with_capacity-out.ensures.value)
+      ∙ gathered-long known.args.values.now known.args.shape.now known.args.steps.now known.args.start known.requires.paired
+
+pub gather-returns-clause-cells : goal.gather-returns-clause-cells-goal
+gather-returns-clause-cells known index inside =
+    ap (λ it. kernel_specs.item it (shape_specs.place known.args.shape.now index))
+        (known.take_block.ensures.value ∙ ap (λ it. it ++ specs.gathered known.args.values.now known.args.shape.now known.args.steps.now known.args.start) known.with_capacity-out.ensures.value)
+      ∙ gathered-at known.args.values.now known.args.shape.now known.args.steps.now index known.args.start known.requires.paired inside
+
+-- One axis off the front, as the loops walk it.
+split-gathered : (values : List Float) (shape steps : List ℕ) (size step at : ℕ) → get_elem? shape 0 ≡ Some size → get_elem? steps 0 ≡ Some step
+    → specs.gathered values shape steps at ≡ specs.repeated (λ k. specs.gathered values (drop 1 shape) (drop 1 steps) (at + k * step)) size
+split-gathered values shape steps size step at a b = ap₂ (λ x y. specs.gathered values x y at) (opened shape size a) (opened steps step b)
+
+split-within : (shape steps : List ℕ) (size step at end : ℕ) → get_elem? shape 0 ≡ Some size → get_elem? steps 0 ≡ Some step
+    → specs.Within shape steps at end → specs.Within (size ∷ drop 1 shape) (step ∷ drop 1 steps) at end
+split-within shape steps size step at end a b is =
+    subst (λ it. specs.Within (size ∷ drop 1 shape) it at end) (opened steps step b) (subst (λ it. specs.Within it steps at end) (opened shape size a) is)
+
+pub take_block-returns-then-is_empty : goal.take_block-returns-then-is_empty-goal
+take_block-returns-then-is_empty known =
+    let values = known.args.values.now in
+    let shape = known.args.shape.now in
+    let no-shape : shape ≡ [] = is_nil shape ((eqb-eq-true_iff (length shape) 0).0 (sym known.is_empty.ensures.value ∙ known.if-is_empty.is)) in
+    known.push.ensures.value
+      ∙ ap (λ it. known.args.out.old ++ it ∷ []) (sym (read values known.args.at known.element-values.value known.element-values.is))
+      ∙ ap (λ it. known.args.out.old ++ specs.gathered values it known.args.steps.now known.args.at) (sym no-shape)
+
+pub take_block-loop-k-init : goal.take_block-loop-k-init-goal
+take_block-loop-k-init known = record { inside = omega; filled = sym (append-nil known.args.out.old); }
+
+pub take_block-loop-k-2-init : goal.take_block-loop-k-2-init-goal
+take_block-loop-k-2-init known = record { inside = omega; filled = sym (append-nil known.args.out.old); }
+
+pub take_block-loop-k-preserved : goal.take_block-loop-k-preserved-goal
+take_block-loop-k-preserved known =
+    let values = known.args.values.now in
+    let k = known.loop-k.k in
+    let at = known.args.at + k * known.element-steps.value in
+    let one : ℕ → List Float = λ k. kernel_specs.item values (known.args.at + k * known.element-steps.value) ∷ [] in
+    let before = known.loop-k.invariant in
+    let test = known.loop-k-test.is in
+    let next = known.k.is in
+    record {
+      inside = omega only (test, next);
+      filled = known.push-then-is_empty.ensures.value
+        ∙ ap₂ (λ a b. a ++ b ∷ []) before.filled (sym (read values at known.element-values.value known.element-values.is))
+        ∙ joined known.args.out.old (specs.repeated one k) (one k)
+        ∙ ap (λ it. known.args.out.old ++ specs.repeated one it) (sym (next ∙ (let it : k + 1 ≡ suc k = omega in it)));
+    }
+
+pub take_block-loop-k-2-preserved : goal.take_block-loop-k-2-preserved-goal
+take_block-loop-k-2-preserved known =
+    let part : ℕ → List Float = λ k.
+      specs.gathered known.args.values.now known.split_at-rest.result.1.now known.split_at-more.result.1.now (known.args.at + k * known.element-steps.value) in
+    let k = known.loop-k-2.k in
+    let before = known.loop-k-2.invariant in
+    let test = known.loop-k-2-test.is in
+    let next = known.k.is in
+    record {
+      inside = omega only (test, next);
+      filled = known.take_block.ensures.value ∙ ap (λ it. it ++ part k) before.filled
+        ∙ joined known.args.out.old (specs.repeated part k) (part k)
+        ∙ ap (λ it. known.args.out.old ++ specs.repeated part it) (sym (next ∙ (let it : k + 1 ≡ suc k = omega in it)));
+    }
+
+pub take_block-take_block-requires-clause-within : goal.take_block-take_block-requires-clause-within-goal
+take_block-take_block-requires-clause-within known =
+    let shape = known.args.shape.now in
+    let steps = known.args.steps.now in
+    let size = known.element-shape.value in
+    let step = known.element-steps.value in
+    let end = length known.args.values.now in
+    let at = known.args.at in
+    let k = known.loop-k-2.k in
+    subst (λ it. specs.Within it known.split_at-more.result.1.now (at + k * step) end) (sym known.split_at-rest.ensures.rest)
+      (subst (λ it. specs.Within (drop 1 shape) it (at + k * step) end) (sym known.split_at-more.ensures.rest)
+        (within-step (drop 1 shape) (drop 1 steps) size step at end k known.loop-k-2-test.is
+          (split-within shape steps size step at end known.element-shape.is known.element-steps.is known.requires.within)))
+
+pub take_block-overflow_add-at-2 : goal.take_block-overflow_add-at-2-goal
+take_block-overflow_add-at-2 known =
+    let shape = known.args.shape.now in
+    let steps = known.args.steps.now in
+    let size = known.element-shape.value in
+    let step = known.element-steps.value in
+    let end = length known.args.values.now in
+    let at = known.args.at in
+    let k = known.loop-k-2.k in
+    let less = within-end (drop 1 shape) (drop 1 steps) (at + k * step) end
+      (within-step (drop 1 shape) (drop 1 steps) size step at end k known.loop-k-2-test.is
+        (split-within shape steps size step at end known.element-shape.is known.element-steps.is known.requires.within)) in
+    let room = known.ranges.values-length in
+    omega only (less, room)
+
+pub take_block-overflow_mul-k-2 : goal.take_block-overflow_mul-k-2-goal
+take_block-overflow_mul-k-2 known =
+    let shape = known.args.shape.now in
+    let steps = known.args.steps.now in
+    let size = known.element-shape.value in
+    let step = known.element-steps.value in
+    let end = length known.args.values.now in
+    let at = known.args.at in
+    let k = known.loop-k-2.k in
+    let less = within-end (drop 1 shape) (drop 1 steps) (at + k * step) end
+      (within-step (drop 1 shape) (drop 1 steps) size step at end k known.loop-k-2-test.is
+        (split-within shape steps size step at end known.element-shape.is known.element-steps.is known.requires.within)) in
+    let room = known.ranges.values-length in
+    omega only (less, room)
+
+pub take_block-returns-then-step-eq1 : goal.take_block-returns-then-step-eq1-goal
+take_block-returns-then-step-eq1 known =
+    let values = known.args.values.now in
+    let shape = known.args.shape.now in
+    let steps = known.args.steps.now in
+    let size = known.element-shape.value in
+    let step = known.element-steps.value in
+    let at = known.args.at in
+    let left : length known.split_at-rest.result.1.now ≡ 0 =
+      (eqb-eq-true_iff (length known.split_at-rest.result.1.now) 0).0 (sym known.is_empty-2.ensures.value ∙ known.if-is_empty-2.is) in
+    let no-rest : drop 1 shape ≡ [] = sym known.split_at-rest.ensures.rest ∙ is_nil known.split_at-rest.result.1.now left in
+    let part : ℕ → List Float = λ k. specs.gathered values (drop 1 shape) (drop 1 steps) (at + k * step) in
+    let one : ℕ → List Float = λ k. kernel_specs.item values (at + k) ∷ [] in
+    let single = known.if-step-eq1.is in
+    let grown = known.extend_from_slice.ensures.value in
+    let is = split-within shape steps size step at (length values) known.element-shape.is known.element-steps.is known.requires.within in
+    let positive = is.0 in
+    let last = within-end (drop 1 shape) (drop 1 steps) (at + (size - 1) * step) (length values) is.1 in
+    let unit : (size - 1) * step ≡ (size - 1) * 1 = ap (λ it. (size - 1) * it) single in
+    let room : at + size ≤ length values = omega only (positive, last, unit) in
+    let taken : known.split_at-then-step-eq1.result.0.now ≡ take size (drop at values) =
+      known.split_at-then-step-eq1.ensures.front ∙ ap (take size) known.split_at.ensures.rest in
+    let each : (k : ℕ) → k < size → one k ≡ part k = λ k less.
+      sym (ap (λ it. specs.gathered values it (drop 1 steps) (at + k * step)) no-rest
+        ∙ ap (λ it. kernel_specs.item values (at + it) ∷ []) (ap (λ it. k * it) single ∙ (let it : k * 1 ≡ k = omega in it))) in
+    grown.2 ∙ ap (λ it. known.args.out.old ++ it)
+      (all_equal same-number _ _ grown.1 ∙ taken ∙ sym (run values at size room) ∙ repeated-same one part size each
+        ∙ sym (split-gathered values shape steps size step at known.element-shape.is known.element-steps.is))

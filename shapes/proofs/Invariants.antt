@@ -35,3 +35,14 @@ broadcast = record {
   };
   loop-k-measure = λ now. now.rank - now.k;
 }
+
+abbrev pub strides : goal.strides-given {0}
+strides = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ length now.shape.now;
+    long : length now.out ≡ length now.shape.now;
+    block : now.block ≡ specs.cells (drop now.k now.shape.now);
+    out : drop now.k now.out ≡ specs.strides (drop now.k now.shape.now);
+  };
+  loop-k-measure = λ now. now.k;
+}

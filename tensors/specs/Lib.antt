@@ -1,7 +1,7 @@
-from Prim.Native.Nat use suc, ℕ, ◌<◌
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.kernels.types use Binary, fold-Fold as Fold, Sum
 from Rattle.kernels.specs use along, apply, item, listed, number
-from Rattle.shapes.specs use Broadcast, cells, place
+from Rattle.shapes.specs use Broadcast, Inside, cells, place, swap
 from Rattle.stretching.specs use Covers, source
 from RattleIeee.Arithmetic use div
 from RattleIeee.Convert use of_int
@@ -10,10 +10,6 @@ from RattleIntegers.Integer use pos
 from native.List use drop, get_or, length, set
 from std.List use List
 from std.Path use ◌≡◌
-
--- An index with one place on each axis of a shape.
-abbrev pub Inside : (shape index : List ℕ) → Type 0
-Inside shape index = (length index ≡ length shape) × ((k : ℕ) → k < length shape → get_or index k 0 < get_or shape k 0)
 
 -- The cell of an array at an index of a shape that it's repeated to fill.
 abbrev pub cell : (shape : List ℕ) (values : List Float) (index : List ℕ) → Float
@@ -51,3 +47,20 @@ Averaged axis shape values to out =
           → number (item out (place to index))
               ≡ div binary64 (along Sum (cells (drop (suc axis) shape)) (across shape values axis index))
                   (number (of_int binary64 (pos (get_or shape axis 0)))))
+
+-- `out` holds the cells of `values` with two axes exchanged.
+abbrev pub Swapped : (a b : ℕ) (shape : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
+Swapped a b shape values to out =
+    (a < length shape) × (b < length shape) × (to ≡ swap shape a b)
+      × ((index : List ℕ) → Inside to index → item out (place to index) ≡ item values (place shape (swap index a b)))
+
+-- `count` is how many of `start`, `start + step`, ... come before `end`.
+abbrev pub Steps : (start end step count : ℕ) → Type 0
+Steps start end step count = (k : ℕ) → (k < count → start + k * step < end) × (start + k * step < end → k < count)
+
+-- `out` holds the cells at `start`, `start + step`, ... before `end` on one axis.
+abbrev pub Sliced : (axis start end step : ℕ) (shape : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
+Sliced axis start end step shape values to out =
+    (axis < length shape) × (end ≤ get_or shape axis 0) × (count : ℕ) × Steps start end step count × (to ≡ set shape axis count)
+      × ((index : List ℕ) → Inside to index
+          → item out (place to index) ≡ item values (place shape (set index axis (start + get_or index axis 0 * step))))

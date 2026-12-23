@@ -3,7 +3,7 @@
 The aim is a tensor library with gradients and neural network layers, in
 plain Rattle. Each step comes with its proofs.
 
-1. Slices, transposes, joins and products of stacked matrices.
+1. Joins and products of stacked matrices.
 2. Gradients.
 3. Layers, losses and optimizers.
 
