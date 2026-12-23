@@ -11,11 +11,12 @@ from std.Path use ◌≡◌
 
 abbrev pub product-matmul : goal.product-matmul-given {0}
 product-matmul = record {
-  loop-cols = λ now. record {
-    inside : now.j ≤ now.cols;
+  loop-last = λ now. record {
+    bound : now.last ≤ now.cols;
+    inside : now.j ≤ now.last;
     filled : specs.Filled (λ r c. c < now.j) now.rows now.inner now.cols now.left.now now.right.now now.out;
   };
-  loop-cols-measure = λ now. now.cols - now.j;
+  loop-last-measure = λ now. now.cols - now.j;
   loop-rows = λ now. record {
     inside : now.i ≤ now.rows;
     filled : specs.Filled (specs.Until now.j 12 now.i) now.rows now.inner now.cols now.left.now now.right.now now.out;

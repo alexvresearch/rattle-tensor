@@ -6,6 +6,7 @@
 use std::thread::join;
 
 ghost { use Rattle.kernels.specs as kernel_specs };
+ghost { use Rattle.workers.specs as specs };
 ghost { from Prim.Native.Nat use ◌*◌, ◌<◌, ◌^◌ };
 ghost { from native.List use length };
 ghost { from std.Path use ◌≡◌ };
@@ -17,7 +18,8 @@ pub fn matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usiz
     requires fits { rows * cols < 2 ^ 64 }
     ensures { kernel_specs.Product rows inner cols left.now right.now result }
 {
-    if threads < 2 || rows < 8 { return kernels::matmul(left, right, rows, inner, cols); }
+    // Starting a thread takes longer than a small product.
+    if threads < 2 || rows < 8 || left.len() < 16_384 { return kernels::matmul(left, right, rows, inner, cols); }
     let half = rows / 8 * 4;
     let rest = rows - half;
     let few = threads / 2;
@@ -39,4 +41,23 @@ pub fn matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usiz
     );
     top.extend_from_slice(&bottom);
     top
+}
+
+/// The products of two stacks of `count` matrices, one after the other. Each
+/// uses up to `threads` threads.
+pub fn stack(left: &[f64], right: &[f64], count: usize, rows: usize, inner: usize, cols: usize, threads: usize) -> Vec<f64>
+    requires left { length left.now ≡ count * (rows * inner) }
+    requires right { length right.now ≡ count * (inner * cols) }
+    requires fits { rows * cols < 2 ^ 64 }
+    ensures { specs.Stacked count rows inner cols left.now right.now result }
+{
+    let mut out = Vec::with_capacity(count.saturating_mul(rows * cols));
+    let mut s = 0usize;
+    while s < count {
+        let one = left.split_at(s * (rows * inner)).1.split_at(rows * inner).0;
+        let two = right.split_at(s * (inner * cols)).1.split_at(inner * cols).0;
+        out.extend_from_slice(&matmul(one, two, rows, inner, cols, threads));
+        s += 1;
+    }
+    out
 }

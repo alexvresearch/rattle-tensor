@@ -102,6 +102,32 @@ impl Tensor {
         Ok(Self { shape, values })
     }
 
+    /// The product of each two matrices at the same place. The last two axes are
+    /// the matrices, and the axes before them must be the same in both arrays.
+    pub fn matmul_each(&self, other: &Tensor, threads: usize) -> Result<Self, Error>
+        ensures products {
+            (it : _) → result ≡ Ok it
+              → specs.Products self.now.shape self.now.values other.now.shape other.now.values it.shape it.values
+        }
+    {
+        let rank = self.shape.len();
+        if rank < 2 || other.shape.len() != rank { return Err(Error::Mismatch); }
+        let (front, last) = self.shape.split_at(rank - 2);
+        let (others, end) = other.shape.split_at(rank - 2);
+        if !same(front, others) { return Err(Error::Mismatch); }
+        let rows = last[0];
+        let inner = last[1];
+        let cols = end[1];
+        if end[0] != inner { return Err(Error::Mismatch); }
+        let Some(count) = shapes::count(front) else { return Err(Error::Shape); };
+        if rows.checked_mul(cols).is_none() { return Err(Error::Shape); }
+        let values = workers::stack(&self.values, &other.values, count, rows, inner, cols, threads);
+        let mut shape = front.to_vec();
+        shape.push(rows);
+        shape.push(cols);
+        Ok(Self { shape, values })
+    }
+
     /// One operation on each pair of cells. The shapes broadcast as in NumPy:
     /// axes are matched from the last one, and an axis of length one is repeated.
     pub fn combine(&self, op: Binary, other: &Tensor) -> Result<Self, Error>

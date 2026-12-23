@@ -4,23 +4,24 @@ use Rattle.tensors.crate.needs {𝓁} as goal
 use Rattle.kernels.specs as kernel_specs
 use Rattle.shapes.specs as shape_specs
 use Rattle.stretching.specs as stretch_specs
+use Rattle.workers.specs as worker_specs
 use Rattle.tensors.specs as specs
 from Rattle.kernels.types use Binary, fold-Fold as Fold
 from Rattle.stretching.specs.Covering use covers-left, covers-right, source-whole
 from Rattle.shapes.specs.Places use
     after-inside, before-inside, cells-split, drop-set-same, place-inside, place-split, take-set-same,
-    assoc, offset-set, offset-step, place-offset, strides-long, swap-inside, swap-long, swap-offset
+    assoc, cells-stack, offset-set, offset-step, place-offset, strides-long, swap-inside, swap-long, swap-offset
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
 from RattleIeee.Arithmetic use div
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64
 from RattleIntegers.Integer use pos
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from RattleGenerated.Prelude use Some
 from native.List use
-    drop, drop-drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-drop, get_or-set-ne, get_or-set_same, length, length-set, set, take
+    drop, drop-drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-drop, get_or-set-ne, get_or-set_same, length, length-drop, length-set, set, take, take-append-drop
 from std.List use List, [], ◌∷◌, ◌++◌
 from native.Nat use add-mul, mul-le-mul_right
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
@@ -845,3 +846,118 @@ impl-Tensor-join-returns-clause-joined known it is =
       subst (λ x. specs.Joined axis a c b d x out) (sym to) (joined-at axis a b c d out less less-b agree rows) in
     let same-it : it ≡ record { shape = known.replaced-2.result; values = out; } = grind only is in
     subst (λ x. specs.Joined axis a c b d x.shape x.values) (sym same-it) made
+
+-- ---- Stacks of matrices
+
+two-list : (list : List ℕ) (x y : ℕ) → length list ≡ 2 → get_elem? list 0 ≡ Some x → get_elem? list 1 ≡ Some y → list ≡ x ∷ y ∷ []
+two-list [] x y long one two = absurd (let no : ⊥ = omega only long in no)
+two-list (_ ∷ []) x y long one two = absurd (let no : ⊥ = omega only long in no)
+two-list (a ∷ b ∷ []) x y long one two =
+    let first : a ≡ x = grind only one in let second : b ≡ y = grind only two in ap₂ (λ p q. p ∷ q ∷ []) first second
+two-list (_ ∷ _ ∷ _ ∷ _) x y long one two = absurd (let no : ⊥ = omega only long in no)
+
+-- A shape is its first axes and its last two.
+matrix-end : (shape slice front last : List ℕ) (rank x y : ℕ) → rank ≡ length shape → 2 ≤ rank → slice ≡ shape
+    → front ≡ take (rank - 2) slice → last ≡ drop (rank - 2) slice → get_elem? last 0 ≡ Some x → get_elem? last 1 ≡ Some y
+    → shape ≡ front ++ x ∷ y ∷ []
+matrix-end shape slice front last rank x y rank-is enough same front-is last-is one two =
+    let long : length last ≡ 2 =
+      let a = ap length last-is ∙ length-drop (rank - 2) slice in let b = ap length same in omega only (a, b, rank-is, enough) in
+    sym same ∙ sym (take-append-drop (rank - 2) slice) ∙ ap₂ (λ p q. p ++ q) (sym front-is) (sym last-is ∙ two-list last x y long one two)
+
+two-more : (list : List ℕ) (x y : ℕ) → list ++ x ∷ [] ++ y ∷ [] ≡ list ++ x ∷ y ∷ []
+two-more [] x y = refl
+two-more (a ∷ list) x y = ap (λ it. a ∷ it) (two-more list x y)
+
+pub impl-Tensor-matmul_each-stack-values-requires-clause-left : goal.impl-Tensor-matmul_each-stack-values-requires-clause-left-goal
+impl-Tensor-matmul_each-stack-values-requires-clause-left known =
+    let front = known.split_at-front.result.0.now in
+    let rows = known.element-last.value in
+    let inner = known.element-last-2.value in
+    let cols = known.element-end.value in
+    let count = known.count-count.ensures.value known.in-Some.field-0 known.in-Some.is in
+    let a-is : known.args.self.now.shape ≡ front ++ rows ∷ inner ∷ [] =
+      matrix-end known.args.self.now.shape known.deref.result.now front known.split_at-front.result.1.now known.len-rank.result rows inner
+        known.len-rank.ensures.value known.if-rank-lt2.is known.deref.ensures.value known.split_at-front.ensures.front known.split_at-front.ensures.rest
+        known.element-last.is known.element-last-2.is in
+    let b-is : known.args.other.now.shape ≡ front ++ inner ∷ cols ∷ [] =
+      matrix-end known.args.other.now.shape known.deref-2.result.now known.split_at-others.result.0.now known.split_at-others.result.1.now
+        known.len-rank.result known.element-end-2.value cols (sym known.if-len-rank.is ∙ known.len.ensures.value) known.if-rank-lt2.is
+        known.deref-2.ensures.value known.split_at-others.ensures.front known.split_at-others.ensures.rest known.element-end-2.is known.element-end.is
+        ∙ ap₂ (λ p q. p ++ q ∷ cols ∷ []) (known.same.ensures.value known.if-not-same.is) known.if-end-inner.is in
+    ap length known.deref-3.ensures.value ∙ sym known.ranges.self-invariant.full ∙ ap shape_specs.cells a-is ∙ cells-stack front rows inner
+      ∙ ap (λ it. it * (rows * inner)) (sym count)
+
+pub impl-Tensor-matmul_each-stack-values-requires-clause-right : goal.impl-Tensor-matmul_each-stack-values-requires-clause-right-goal
+impl-Tensor-matmul_each-stack-values-requires-clause-right known =
+    let front = known.split_at-front.result.0.now in
+    let rows = known.element-last.value in
+    let inner = known.element-last-2.value in
+    let cols = known.element-end.value in
+    let count = known.count-count.ensures.value known.in-Some.field-0 known.in-Some.is in
+    let a-is : known.args.self.now.shape ≡ front ++ rows ∷ inner ∷ [] =
+      matrix-end known.args.self.now.shape known.deref.result.now front known.split_at-front.result.1.now known.len-rank.result rows inner
+        known.len-rank.ensures.value known.if-rank-lt2.is known.deref.ensures.value known.split_at-front.ensures.front known.split_at-front.ensures.rest
+        known.element-last.is known.element-last-2.is in
+    let b-is : known.args.other.now.shape ≡ front ++ inner ∷ cols ∷ [] =
+      matrix-end known.args.other.now.shape known.deref-2.result.now known.split_at-others.result.0.now known.split_at-others.result.1.now
+        known.len-rank.result known.element-end-2.value cols (sym known.if-len-rank.is ∙ known.len.ensures.value) known.if-rank-lt2.is
+        known.deref-2.ensures.value known.split_at-others.ensures.front known.split_at-others.ensures.rest known.element-end-2.is known.element-end.is
+        ∙ ap₂ (λ p q. p ++ q ∷ cols ∷ []) (known.same.ensures.value known.if-not-same.is) known.if-end-inner.is in
+    ap length known.deref-4.ensures.value ∙ sym known.ranges.other-invariant.full ∙ ap shape_specs.cells b-is ∙ cells-stack front inner cols
+      ∙ ap (λ it. it * (inner * cols)) (sym count)
+
+pub impl-Tensor-matmul_each-invariant_of-result : goal.impl-Tensor-matmul_each-invariant_of-result-goal
+impl-Tensor-matmul_each-invariant_of-result known =
+    let front = known.split_at-front.result.0.now in
+    let rows = known.element-last.value in
+    let inner = known.element-last-2.value in
+    let cols = known.element-end.value in
+    let count = known.count-count.ensures.value known.in-Some.field-0 known.in-Some.is in
+    let a-is : known.args.self.now.shape ≡ front ++ rows ∷ inner ∷ [] =
+      matrix-end known.args.self.now.shape known.deref.result.now front known.split_at-front.result.1.now known.len-rank.result rows inner
+        known.len-rank.ensures.value known.if-rank-lt2.is known.deref.ensures.value known.split_at-front.ensures.front known.split_at-front.ensures.rest
+        known.element-last.is known.element-last-2.is in
+    let b-is : known.args.other.now.shape ≡ front ++ inner ∷ cols ∷ [] =
+      matrix-end known.args.other.now.shape known.deref-2.result.now known.split_at-others.result.0.now known.split_at-others.result.1.now
+        known.len-rank.result known.element-end-2.value cols (sym known.if-len-rank.is ∙ known.len.ensures.value) known.if-rank-lt2.is
+        known.deref-2.ensures.value known.split_at-others.ensures.front known.split_at-others.ensures.rest known.element-end-2.is known.element-end.is
+        ∙ ap₂ (λ p q. p ++ q ∷ cols ∷ []) (known.same.ensures.value known.if-not-same.is) known.if-end-inner.is in
+    let to : known.borrow-push-2.new ≡ front ++ rows ∷ cols ∷ [] =
+      known.push-2.ensures.value ∙ ap (λ it. it ++ cols ∷ []) (known.push.ensures.value
+        ∙ ap (λ it. it ++ rows ∷ []) (all_equal same-number _ _ known.to_vec-shape.ensures.value)) ∙ two-more front rows cols in
+    record {
+      full = ap shape_specs.cells to ∙ cells-stack front rows cols ∙ ap (λ it. it * (rows * cols)) (sym count) ∙ sym known.stack-values.ensures.value.0;
+    }
+
+pub impl-Tensor-matmul_each-returns-clause-products : goal.impl-Tensor-matmul_each-returns-clause-products-goal
+impl-Tensor-matmul_each-returns-clause-products known it is =
+    let front = known.split_at-front.result.0.now in
+    let rows = known.element-last.value in
+    let inner = known.element-last-2.value in
+    let cols = known.element-end.value in
+    let count = known.count-count.ensures.value known.in-Some.field-0 known.in-Some.is in
+    let a-is : known.args.self.now.shape ≡ front ++ rows ∷ inner ∷ [] =
+      matrix-end known.args.self.now.shape known.deref.result.now front known.split_at-front.result.1.now known.len-rank.result rows inner
+        known.len-rank.ensures.value known.if-rank-lt2.is known.deref.ensures.value known.split_at-front.ensures.front known.split_at-front.ensures.rest
+        known.element-last.is known.element-last-2.is in
+    let b-is : known.args.other.now.shape ≡ front ++ inner ∷ cols ∷ [] =
+      matrix-end known.args.other.now.shape known.deref-2.result.now known.split_at-others.result.0.now known.split_at-others.result.1.now
+        known.len-rank.result known.element-end-2.value cols (sym known.if-len-rank.is ∙ known.len.ensures.value) known.if-rank-lt2.is
+        known.deref-2.ensures.value known.split_at-others.ensures.front known.split_at-others.ensures.rest known.element-end-2.is known.element-end.is
+        ∙ ap₂ (λ p q. p ++ q ∷ cols ∷ []) (known.same.ensures.value known.if-not-same.is) known.if-end-inner.is in
+    let to : known.borrow-push-2.new ≡ front ++ rows ∷ cols ∷ [] =
+      known.push-2.ensures.value ∙ ap (λ it. it ++ cols ∷ []) (known.push.ensures.value
+        ∙ ap (λ it. it ++ rows ∷ []) (all_equal same-number _ _ known.to_vec-shape.ensures.value)) ∙ two-more front rows cols in
+    let left = known.args.self.now.values in
+    let right = known.args.other.now.values in
+    let out = known.stack-values.result in
+    let stacked =
+      subst (λ x. worker_specs.Stacked x rows inner cols left right out) count
+        (subst (λ x. worker_specs.Stacked known.in-Some.field-0 rows inner cols x right out) known.deref-3.ensures.value
+          (subst (λ x. worker_specs.Stacked known.in-Some.field-0 rows inner cols known.deref-3.result.now x out) known.deref-4.ensures.value
+            known.stack-values.ensures.value)) in
+    let made : specs.Products known.args.self.now.shape left known.args.other.now.shape right known.borrow-push-2.new out =
+      (front, rows, inner, cols, a-is, b-is, to, stacked) in
+    let same-it : it ≡ record { shape = known.borrow-push-2.new; values = out; } = grind only is in
+    subst (λ x. specs.Products known.args.self.now.shape left known.args.other.now.shape right x.shape x.values) (sym same-it) made

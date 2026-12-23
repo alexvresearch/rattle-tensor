@@ -1,0 +1,17 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌
+from Rattle.kernels.specs use Product
+from RattleIeee.Float use Float
+from native.List use drop, length, take
+from std.List use List
+from std.Path use ◌≡◌
+
+-- The matrix at place `s` of a stack of matrices with `size` cells each.
+abbrev pub block : (size s : ℕ) → List Float → List Float
+block size s values = take size (drop (s * size) values)
+
+-- `out` stacks `count` products, each of the matrices at the same place.
+abbrev pub Stacked : (count rows inner cols : ℕ) (left right out : List Float) → Type 0
+Stacked count rows inner cols left right out =
+    (length out ≡ count * (rows * cols))
+      × ((s : ℕ) → s < count
+          → Product rows inner cols (block (rows * inner) s left) (block (inner * cols) s right) (block (rows * cols) s out))

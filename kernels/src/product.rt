@@ -19,9 +19,13 @@ pub fn matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usiz
     ensures { specs.Product rows inner cols left.now right.now result }
 {
     let mut out = vec![0.0; rows * cols];
-    let mut panel = Vec::new();
+    // Room for twelve columns, but never more than the right side holds.
+    let mut panel = Vec::with_capacity(right.len().min(inner.saturating_mul(12)));
+    // Four columns that are left would waste half a pass, so sixteen are kept
+    // for two passes of eight.
+    let last = if cols >= 16 && cols % 12 == 4 { cols - 16 } else { cols };
     let mut j = 0usize;
-    while cols - j >= 12 {
+    while last - j >= 12 {
         pack(right, inner, cols, j, 12, 12, &mut panel);
         let mut i = 0usize;
         while rows - i >= 4 {

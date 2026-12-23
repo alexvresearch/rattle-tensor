@@ -2,13 +2,14 @@ from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.kernels.types use Binary, fold-Fold as Fold, Sum
 from Rattle.kernels.specs use along, apply, item, listed, number
 from Rattle.shapes.specs use Broadcast, Inside, cells, place, swap
+from Rattle.workers.specs use Stacked
 from Rattle.stretching.specs use Covers, source
 from RattleIeee.Arithmetic use div
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64
 from RattleIntegers.Integer use pos
 from native.List use drop, get_or, length, set
-from std.List use List
+from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use ◌≡◌
 
 -- The cell of an array at an index of a shape that it's repeated to fill.
@@ -74,3 +75,10 @@ Joined axis a left b right to out =
           → item out (place to index) ≡ item left (place a index))
       × ((index : List ℕ) (k : ℕ) → Inside to index → get_or index axis 0 ≡ get_or a axis 0 + k
           → item out (place to index) ≡ item right (place b (set index axis k)))
+
+-- Both arrays stack matrices along the same first axes, and `out` stacks their products.
+abbrev pub Products : (a : List ℕ) (left : List Float) (b : List ℕ) (right : List Float) (to : List ℕ) (out : List Float) → Type 0
+Products a left b right to out =
+    (front : List ℕ) × (rows : ℕ) × (inner : ℕ) × (cols : ℕ)
+      × (a ≡ front ++ rows ∷ inner ∷ []) × (b ≡ front ++ inner ∷ cols ∷ []) × (to ≡ front ++ rows ∷ cols ∷ [])
+      × Stacked (cells front) rows inner cols left right out

@@ -1,0 +1,23 @@
+//! Times products of stacked square matrices. Prints the name, the cells in one
+//! matrix and the best time in nanoseconds.
+
+use std::hint::black_box;
+use std::time::Instant;
+use tensor::Tensor;
+
+fn main() {
+    for (count, n) in [(1_000usize, 4usize), (1_000, 16), (100, 64), (10, 256)] {
+        let values: Vec<f64> = (0..count * n * n).map(|i| ((i * 7919) % 1000 + 1) as f64 / 200.0).collect();
+        let a = Tensor::new(vec![count, n, n], values).unwrap();
+        let start = Instant::now();
+        let mut best = u128::MAX;
+        let mut runs = 0usize;
+        while runs < 3 || (start.elapsed().as_millis() < 500 && runs < 10_000) {
+            let one = Instant::now();
+            let _ = black_box(black_box(&a).matmul_each(&a, 1).unwrap());
+            best = best.min(one.elapsed().as_nanos());
+            runs += 1;
+        }
+        println!("x{count} {} {best}", n * n);
+    }
+}

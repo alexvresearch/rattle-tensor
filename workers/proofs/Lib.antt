@@ -2,16 +2,18 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.workers.crate.needs {𝓁} as goal
 use Rattle.kernels.specs as specs
+use Rattle.workers.specs as stack_specs
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
 from Rattle.kernels.specs.Sums use same-chain
 from RattleIeee.Float use Float
-from native.List use drop, get_or-append, get_or-append_right, get_or-drop, get_or-take, length, length-append, take
+from native.List use
+    drop, drop-append_of_le, drop_left, take-append_of_le, take-length, length-drop, length-take_of_le, get_or-append, get_or-append_right, get_or-drop, get_or-take, length, length-append, take
 from native.Nat use mul-le-mul_right
 from std.List use List, ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
 
 pub ruleset default_tactic = (auto)
 
@@ -81,3 +83,106 @@ matmul-returns known =
       (stacked half known.rest.result rows inner cols known.args.left.now right top bottom (omega only (half-is, rest-is))
         (subst (λ it. specs.Product half inner cols it right top) known.split_at-above.ensures.front both.0.lower)
         (subst (λ it. specs.Product known.rest.result inner cols it right bottom) known.split_at-above.ensures.rest both.1.lower))
+
+-- ---- Stacks of matrices
+
+-- Block `s` ends inside the list.
+block-room : (s count size : ℕ) → s < count → s * size + size ≤ count * size
+block-room s count size less =
+    let far : (s + 1) * size ≤ count * size = mul-le-mul_right size (let it : s + 1 ≤ count = omega only less in it) in omega only far
+
+block-long : (values : List Float) (s count size : ℕ) → length values ≡ count * size → s < count → length (stack_specs.block size s values) ≡ size
+block-long values s count size full less =
+    let room = block-room s count size less in
+    let rest = length-drop (s * size) values in
+    length-take_of_le size (drop (s * size) values) (omega only (room, rest, full))
+
+-- Adding a block doesn't change the earlier ones.
+block-old : (old new : List Float) (t s size : ℕ) → length old ≡ s * size → t < s
+    → stack_specs.block size t (old ++ new) ≡ stack_specs.block size t old
+block-old old new t s size long less =
+    let room = block-room t s size less in
+    let rest = length-drop (t * size) old in
+    ap (take size) (drop-append_of_le (t * size) old new (omega only (room, long)))
+      ∙ take-append_of_le size (drop (t * size) old) new (omega only (room, rest, long))
+
+block-new : (old new : List Float) (s size : ℕ) → length old ≡ s * size → length new ≡ size → stack_specs.block size s (old ++ new) ≡ new
+block-new old new s size long full =
+    ap (λ it. take size (drop it (old ++ new))) (sym long) ∙ ap (take size) (drop_left old new) ∙ ap (λ it. take it new) (sym full) ∙ take-length new
+
+stack-room : (length-right s count size : ℕ) → length-right ≡ count * size → s < count → s * size + size ≤ length-right
+stack-room length-right s count size full less = let room = block-room s count size less in omega only (room, full)
+
+pub stack-overflow_mul-two-2 : goal.stack-overflow_mul-two-2-goal
+stack-overflow_mul-two-2 known =
+    let room = stack-room (length known.args.right.now) known.loop-s.s known.args.count (known.args.inner * known.args.cols)
+      known.requires.right known.loop-s-test.is in
+    let few = known.ranges.right-length in omega only (room, few)
+
+pub stack-overflow_mul-two-3 : goal.stack-overflow_mul-two-3-goal
+stack-overflow_mul-two-3 known =
+    let room = stack-room (length known.args.right.now) known.loop-s.s known.args.count (known.args.inner * known.args.cols)
+      known.requires.right known.loop-s-test.is in
+    let few = known.ranges.right-length in omega only (room, few)
+
+pub stack-split_at-2-requires : goal.stack-split_at-2-requires-goal
+stack-split_at-2-requires known =
+    let room = stack-room (length known.args.right.now) known.loop-s.s known.args.count (known.args.inner * known.args.cols)
+      known.requires.right known.loop-s-test.is in
+    omega only room
+
+pub stack-split_at-two-requires : goal.stack-split_at-two-requires-goal
+stack-split_at-two-requires known =
+    let from = known.loop-s.s * (known.args.inner * known.args.cols) in
+    let room = stack-room (length known.args.right.now) known.loop-s.s known.args.count (known.args.inner * known.args.cols)
+      known.requires.right known.loop-s-test.is in
+    let rest = ap length known.split_at-2.ensures.rest ∙ length-drop from known.args.right.now in
+    omega only (room, rest)
+
+pub stack-matmul-requires-clause-right : goal.stack-matmul-requires-clause-right-goal
+stack-matmul-requires-clause-right known =
+    let size = known.args.inner * known.args.cols in
+    ap length (known.split_at-two.ensures.front ∙ ap (take size) known.split_at-2.ensures.rest)
+      ∙ block-long known.args.right.now known.loop-s.s known.args.count size known.requires.right known.loop-s-test.is
+
+pub stack-loop-s-preserved : goal.stack-loop-s-preserved-goal
+stack-loop-s-preserved known =
+    let left = known.args.left.now in
+    let right = known.args.right.now in
+    let rows = known.args.rows in
+    let inner = known.args.inner in
+    let cols = known.args.cols in
+    let s = known.loop-s.s in
+    let old = known.loop-s.out in
+    let new = known.matmul.result in
+    let size = rows * cols in
+    let before = known.loop-s.invariant.stacked in
+    let test = known.loop-s-test.is in
+    let next = known.s.is in
+    let product : specs.Product rows inner cols (stack_specs.block (rows * inner) s left) (stack_specs.block (inner * cols) s right) new =
+      subst (λ it. specs.Product rows inner cols it (stack_specs.block (inner * cols) s right) new)
+        (known.split_at-one.ensures.front ∙ ap (take (rows * inner)) known.split_at.ensures.rest)
+        (subst (λ it. specs.Product rows inner cols known.split_at-one.result.0.now it new)
+          (known.split_at-two.ensures.front ∙ ap (take (inner * cols)) known.split_at-2.ensures.rest) known.matmul.ensures.value) in
+    let grown : known.borrow-extend_from_slice.new ≡ old ++ new =
+      known.extend_from_slice.ensures.value.2
+        ∙ ap (λ it. old ++ it) (all_equal same-number _ _ known.extend_from_slice.ensures.value.1 ∙ known.deref.ensures.value) in
+    record {
+      inside = omega only (test, next);
+      stacked = subst (λ it. stack_specs.Stacked it rows inner cols left right known.borrow-extend_from_slice.new) (sym next)
+        (subst (λ it. stack_specs.Stacked (s + 1) rows inner cols left right it) (sym grown)
+          ( (let both = length-append old new in let first = before.0 in let last = product.0 in
+              let it : length (old ++ new) ≡ (s + 1) * size = omega only (both, first, last) in it)
+          , λ t less.
+              let cases : (t < s) ⊎ (t ≡ s) = omega only less in
+              elim cases [
+                | inl early ↦
+                    subst (λ it. specs.Product rows inner cols (stack_specs.block (rows * inner) t left) (stack_specs.block (inner * cols) t right) it)
+                      (sym (block-old old new t s size before.0 early)) (before.1 t early)
+                | inr here ↦
+                    subst (λ t. specs.Product rows inner cols (stack_specs.block (rows * inner) t left) (stack_specs.block (inner * cols) t right)
+                        (stack_specs.block size t (old ++ new))) (sym here)
+                      (subst (λ it. specs.Product rows inner cols (stack_specs.block (rows * inner) s left) (stack_specs.block (inner * cols) s right) it)
+                        (sym (block-new old new s size before.0 product.0)) product)
+                ]));
+    }
