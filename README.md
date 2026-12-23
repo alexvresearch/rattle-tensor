@@ -34,6 +34,7 @@ operation is proved as it is added.
 | Apply `exp`, `ln`, `tanh`, `sqrt`, `sigmoid` or `relu` to each cell | `map` |
 | Exchange two axes, or transpose a matrix | `swap_axes` |
 | Take a range of an axis, with a step | `slice` |
+| Join two arrays along an axis | `join` |
 | Take sums, extremes or means along an axis | `fold`, `mean` |
 | Fold all cells into one | `fold_all`, `sum` |
 | Repeat an array to fill a larger shape | `broadcast_to` |
@@ -159,10 +160,12 @@ copying, and this library can't:
 
 | Copy | 32 x 32 | NumPy | 316 x 316 | NumPy | 1,000 x 1,000 | NumPy |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Exchange the axes | 0.6 µs | 0.7 µs | 43.7 µs | 26.8 µs | 0.49 ms | 0.50 ms |
-| Half of the rows | 0.2 µs | 0.5 µs | 8.7 µs | 8.3 µs | 79.3 µs | 0.11 ms |
-| Half of the columns | 0.2 µs | 0.8 µs | 11.6 µs | 12.5 µs | 90.3 µs | 0.12 ms |
-| Every second column | 0.4 µs | 0.7 µs | 22.0 µs | 11.8 µs | 0.22 ms | 0.11 ms |
+| Exchange the axes | 0.5 µs | 0.7 µs | 43.5 µs | 26.5 µs | 0.50 ms | 0.49 ms |
+| Half of the rows | 0.2 µs | 0.5 µs | 8.8 µs | 8.3 µs | 79.4 µs | 0.11 ms |
+| Half of the columns | 0.2 µs | 0.8 µs | 11.7 µs | 12.5 µs | 89.9 µs | 0.12 ms |
+| Every second column | 0.3 µs | 0.7 µs | 21.5 µs | 11.8 µs | 0.22 ms | 0.11 ms |
+| Join two one under the other | 0.2 µs | 1.0 µs | 30.4 µs | 31.8 µs | 0.31 ms | 0.40 ms |
+| Join two side by side | 0.2 µs | 1.4 µs | 29.4 µs | 38.0 µs | 0.30 ms | 0.49 ms |
 
 Run `./run bench` with `matmul`, `elementwise`, `functions`, `axes` or `moves` for this library's
 times, and the Python files in [`benches`](benches) for NumPy's.

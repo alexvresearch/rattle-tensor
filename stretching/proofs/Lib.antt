@@ -15,9 +15,8 @@ from RattleIeee.Float use Float
 from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
 from native.Nat use add-mul, mul-div_right, mul-le-mul_right
 from native.List use
-    drop, drop-drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-drop, length, replicate,
-    length-drop,
-    length-append, take, take-length
+    drop, drop-drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-take, length, replicate,
+    length-append, length-drop, length-take_of_le, take, take-length
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -48,32 +47,42 @@ repeated-same f g zero each = refl
 repeated-same f g (suc n) each =
     ap₂ (λ a b. a ++ b) (repeated-same f g n (λ k less. each k (omega only less))) (each n omega)
 
-repeated-long : (f : ℕ → List Float) (n size : ℕ) → ((k : ℕ) → length (f k) ≡ size) → length (specs.repeated f n) ≡ n * size
-repeated-long f zero size each = omega
-repeated-long f (suc n) size each =
-    let before = repeated-long f n size each in
-    let last = each n in
+-- The same facts when only the parts that are used have this length.
+some-long : (f : ℕ → List Float) (n size : ℕ) → ((k : ℕ) → k < n → length (f k) ≡ size) → length (specs.repeated f n) ≡ n * size
+some-long f zero size each = omega
+some-long f (suc n) size each =
+    let before = some-long f n size (λ k less. each k (omega only less)) in
+    let last = each n omega in
     let both = length-append (specs.repeated f n) (f n) in
     omega only (before, last, both)
 
-repeated-at : (f : ℕ → List Float) (n size k p : ℕ) → ((k : ℕ) → length (f k) ≡ size) → k < n → p < size
+some-at : (f : ℕ → List Float) (n size k p : ℕ) → ((k : ℕ) → k < n → length (f k) ≡ size) → k < n → p < size
     → kernel_specs.item (specs.repeated f n) (k * size + p) ≡ kernel_specs.item (f k) p
-repeated-at f zero size k p each less small = absurd (omega only less)
-repeated-at f (suc n) size k p each less small =
+some-at f zero size k p each less small = absurd (omega only less)
+some-at f (suc n) size k p each less small =
     let old = specs.repeated f n in
-    let long : length old ≡ n * size = repeated-long f n size each in
+    let each-old : (k : ℕ) → k < n → length (f k) ≡ size = λ k less. each k (omega only less) in
+    let long : length old ≡ n * size = some-long f n size each-old in
     let cases : (k < n) ⊎ (k ≡ n) = omega only less in
     elim cases [
       | inl before ↦
           let far : (k + 1) * size ≤ n * size = mul-le-mul_right size (let it : k + 1 ≤ n = omega only before in it) in
           get_or-append old (f n) kernel_specs.none (k * size + p) (omega only (far, long, small))
-            ∙ repeated-at f n size k p each before small
+            ∙ some-at f n size k p each-old before small
       | inr last ↦
           let start : k * size ≡ n * size = ap (λ it. it * size) last in
           get_or-append_right old (f n) kernel_specs.none (k * size + p) (omega only (start, long))
             ∙ ap (kernel_specs.item (f n)) (let it : k * size + p - length old ≡ p = omega only (start, long) in it)
             ∙ ap (λ it. kernel_specs.item (f it) p) (sym last)
       ]
+
+repeated-long : (f : ℕ → List Float) (n size : ℕ) → ((k : ℕ) → length (f k) ≡ size) → length (specs.repeated f n) ≡ n * size
+repeated-long f n size each = some-long f n size (λ k _. each k)
+
+repeated-at : (f : ℕ → List Float) (n size k p : ℕ) → ((k : ℕ) → length (f k) ≡ size) → k < n → p < size
+    → kernel_specs.item (specs.repeated f n) (k * size + p) ≡ kernel_specs.item (f k) p
+repeated-at f n size k p each = some-at f n size k p (λ k _. each k)
+
 
 -- A run of cells is that many lists of one cell.
 run : (values : List Float) (base n : ℕ) → base + n ≤ length values
@@ -778,3 +787,79 @@ take_block-returns-then-step-eq1 known =
     grown.2 ∙ ap (λ it. known.args.out.old ++ it)
       (all_equal same-number _ _ grown.1 ∙ taken ∙ sym (run values at size room) ∙ repeated-same one part size each
         ∙ sym (split-gathered values shape steps size step at known.element-shape.is known.element-steps.is))
+
+-- ---- Joining rows
+
+-- Row `o` of a table is inside it.
+row-room : (o outer size : ℕ) → o < outer → o * size + size ≤ outer * size
+row-room o outer size less =
+    let far : (o + 1) * size ≤ outer * size = mul-le-mul_right size (let it : o + 1 ≤ outer = omega only less in it) in omega only far
+
+row-long : (values : List Float) (o outer size : ℕ) → length values ≡ outer * size → o < outer → length (take size (drop (o * size) values)) ≡ size
+row-long values o outer size full less =
+    let room = row-room o outer size less in
+    let rest = length-drop (o * size) values in
+    length-take_of_le size (drop (o * size) values) (omega only (room, rest, full))
+
+row-at : (values : List Float) (o size i : ℕ) → i < size
+    → kernel_specs.item (take size (drop (o * size) values)) i ≡ kernel_specs.item values (o * size + i)
+row-at values o size i less =
+    get_or-take size (drop (o * size) values) i kernel_specs.none less ∙ get_or-drop (o * size) values i kernel_specs.none
+
+pub join-loop-o-preserved : goal.join-loop-o-preserved-goal
+join-loop-o-preserved known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let left = known.args.left in
+    let right = known.args.right in
+    let o = known.loop-o.o in
+    let one : List Float = take left (drop (o * left) a) in
+    let two : List Float = take right (drop (o * right) b) in
+    let part : ℕ → List Float = λ o. take left (drop (o * left) a) ++ take right (drop (o * right) b) in
+    let test = known.loop-o-test.is in
+    let next = known.o.is in
+    record {
+      inside = omega only (test, next);
+      filled = known.extend_from_slice-2.ensures.value.2
+        ∙ ap₂ (λ x y. x ++ y)
+            (known.extend_from_slice.ensures.value.2
+              ∙ ap₂ (λ x y. x ++ y) known.loop-o.invariant.filled
+                  (all_equal same-number _ _ known.extend_from_slice.ensures.value.1 ∙ known.split_at-2.ensures.front
+                    ∙ ap (take left) known.split_at.ensures.rest))
+            (all_equal same-number _ _ known.extend_from_slice-2.ensures.value.1 ∙ known.split_at-4.ensures.front
+              ∙ ap (take right) known.split_at-3.ensures.rest)
+        ∙ joined (specs.repeated part o) one two
+        ∙ ap (specs.repeated part) (sym (next ∙ (let it : o + 1 ≡ suc o = omega in it)));
+    }
+
+pub join-returns : goal.join-returns-goal
+join-returns known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let outer = known.args.outer in
+    let left = known.args.left in
+    let right = known.args.right in
+    let part : ℕ → List Float = λ o. take left (drop (o * left) a) ++ take right (drop (o * right) b) in
+    let before = known.loop-o.invariant in
+    let inside = before.inside in
+    let test = known.loop-o-test.is in
+    let end : known.loop-o.o ≡ outer = omega only (inside, test) in
+    let filled : known.loop-o.out ≡ specs.repeated part outer = before.filled ∙ ap (specs.repeated part) end in
+    let one : (o : ℕ) → o < outer → length (take left (drop (o * left) a)) ≡ left = λ o less. row-long a o outer left known.requires.front less in
+    let two : (o : ℕ) → o < outer → length (take right (drop (o * right) b)) ≡ right = λ o less. row-long b o outer right known.requires.back less in
+    let each : (o : ℕ) → o < outer → length (part o) ≡ left + right = λ o less.
+      length-append (take left (drop (o * left) a)) (take right (drop (o * right) b)) ∙ ap₂ (λ x y. x + y) (one o less) (two o less) in
+    subst (λ it. specs.Joined a b outer left right it) (sym filled)
+      (some-long part outer (left + right) each,
+        λ o i less small.
+          let long = one o less in
+          some-at part outer (left + right) o i each less (omega only small)
+            ∙ get_or-append (take left (drop (o * left) a)) (take right (drop (o * right) b)) kernel_specs.none i (omega only (long, small))
+            ∙ row-at a o left i small,
+        λ o i less small.
+          let long = one o less in
+          some-at part outer (left + right) o (left + i) each less (omega only small)
+            ∙ get_or-append_right (take left (drop (o * left) a)) (take right (drop (o * right) b)) kernel_specs.none (left + i) (omega only long)
+            ∙ ap (kernel_specs.item (take right (drop (o * right) b)))
+                (let it : left + i - length (take left (drop (o * left) a)) ≡ i = omega only long in it)
+            ∙ row-at b o right i small)

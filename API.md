@@ -21,6 +21,7 @@ A shape and its cells in row-major order. A shape without axes has one cell.
 | `scale(op, number)` | `op` on each cell and the number to its right |
 | `swap_axes(a, b)` | A copy with two axes exchanged. For a matrix, `swap_axes(0, 1)` is its transpose. `Error::Mismatch` if there is no such axis |
 | `slice(axis, start, end, step)` | A copy of the cells at `start`, `start + step` and so on before `end` on one axis. `Error::Mismatch` if there is no such axis, the range doesn't fit it, or the step is zero |
+| `join(other, axis)` | This array and then the other along one axis. `Error::Mismatch` if there is no such axis or another axis differs |
 | `fold(op, axis)` | The cells along an axis folded into one. The axis stays, with length one, so the result broadcasts against the array. `Error::Mismatch` if there is no such axis |
 | `mean(axis)` | The sum along an axis over its length. The axis stays, with length one |
 | `fold_all(op)` | All cells folded into one |

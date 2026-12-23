@@ -11,6 +11,8 @@ for n in [32, 316, 1_000]:
         ("rows", lambda: a[low:high].copy()),
         ("columns", lambda: a[:, low:high].copy()),
         ("stepped", lambda: a[:, ::2].copy()),
+        ("under", lambda: np.concatenate([a, a], axis=0)),
+        ("beside", lambda: np.concatenate([a, a], axis=1)),
     ]:
         start, fastest, runs = time.perf_counter(), float("inf"), 0
         while runs < 3 or (time.perf_counter() - start < 0.3 and runs < 10_000):

@@ -66,3 +66,10 @@ Within [] [] at end = at < end
 Within [] (_ ∷ _) at end = ⊥
 Within (_ ∷ _) [] at end = ⊥
 Within (size ∷ shape) (step ∷ steps) at end = (0 < size) × Within shape steps (at + (size - 1) * step) end
+
+-- Each row of `out` holds `left` cells of `a` and then `right` cells of `b`.
+abbrev pub Joined : (a b : List Float) (outer left right : ℕ) (out : List Float) → Type 0
+Joined a b outer left right out =
+    (length out ≡ outer * (left + right))
+      × ((o i : ℕ) → o < outer → i < left → item out (o * (left + right) + i) ≡ item a (o * left + i))
+      × ((o i : ℕ) → o < outer → i < right → item out (o * (left + right) + (left + i)) ≡ item b (o * right + i))

@@ -163,6 +163,27 @@ impl Tensor {
         Ok(Self { shape, values })
     }
 
+    /// Another array put after this one along an axis. Their other axes must agree.
+    pub fn join(&self, other: &Tensor, axis: usize) -> Result<Self, Error>
+        ensures joined {
+            (it : _) → result ≡ Ok it
+              → specs.Joined axis self.now.shape self.now.values other.now.shape other.now.values it.shape it.values
+        }
+    {
+        if axis >= self.shape.len() || axis >= other.shape.len() { return Err(Error::Mismatch); }
+        let one = self.shape[axis];
+        let two = other.shape[axis];
+        if !same(&self.shape, &replaced(&other.shape, axis, one)) { return Err(Error::Mismatch); }
+        let (front, rest) = self.shape.split_at(axis);
+        let Some(outer) = shapes::count(front) else { return Err(Error::Shape); };
+        let Some(inner) = shapes::count(rest.split_at(1).1) else { return Err(Error::Shape); };
+        let Some(both) = one.checked_add(two) else { return Err(Error::Shape); };
+        let Some(left) = one.checked_mul(inner) else { return Err(Error::Shape); };
+        let Some(right) = two.checked_mul(inner) else { return Err(Error::Shape); };
+        let values = stretching::join(&self.values, &other.values, outer, left, right);
+        Ok(Self { shape: replaced(&self.shape, axis, both), values })
+    }
+
     /// One operation on each cell and a number to its right.
     pub fn scale(&self, op: Binary, by: f64) -> Self
         ensures shape { result.shape ≡ self.now.shape }

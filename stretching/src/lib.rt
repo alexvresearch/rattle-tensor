@@ -161,3 +161,19 @@ fn take_block(values: &[f64], shape: &[usize], steps: &[usize], at: usize, out: 
         k += 1;
     }
 }
+
+/// Rows of `left` cells from `a`, each followed by `right` cells from `b`.
+pub fn join(a: &[f64], b: &[f64], outer: usize, left: usize, right: usize) -> Vec<f64>
+    requires front { length a.now ≡ outer * left }
+    requires back { length b.now ≡ outer * right }
+    ensures { specs.Joined a.now b.now outer left right result }
+{
+    let mut out = Vec::with_capacity(a.len() + b.len());
+    let mut o = 0usize;
+    while o < outer {
+        out.extend_from_slice(a.split_at(o * left).1.split_at(left).0);
+        out.extend_from_slice(b.split_at(o * right).1.split_at(right).0);
+        o += 1;
+    }
+    out
+}

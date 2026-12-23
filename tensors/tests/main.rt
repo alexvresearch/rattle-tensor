@@ -27,6 +27,7 @@ fn main() {
     broadcasts();
     folds();
     moves();
+    joins();
     println!("tensors ok");
 }
 
@@ -177,4 +178,47 @@ fn moves() {
         assert_eq!(a.swap_axes(shape.len(), 0), Err(Error::Mismatch));
         assert_eq!(a.slice(shape.len(), 0, 0, 1), Err(Error::Mismatch));
     }
+}
+
+/// Compare joined arrays with a slow version that looks up each cell.
+fn joins() {
+    let shapes: [&[usize]; 9] = [&[1], &[9], &[0], &[4, 3], &[5, 0], &[0, 5], &[2, 3, 4], &[3, 2, 1], &[2, 3, 2, 5]];
+    for shape in shapes {
+        let count = shape.iter().product::<usize>();
+        let a = Tensor::new(shape.to_vec(), (0..count).map(|i| i as f64).collect()).unwrap();
+        for axis in 0..shape.len() {
+            for more in [0usize, 1, 4] {
+                let mut wide = shape.to_vec();
+                wide[axis] = more;
+                let size = wide.iter().product::<usize>();
+                let b = Tensor::new(wide.clone(), (0..size).map(|i| -1.0 - i as f64).collect()).unwrap();
+                let out = a.join(&b, axis).unwrap();
+                let mut to = shape.to_vec();
+                to[axis] += more;
+                assert_eq!(out.shape(), &to[..]);
+                assert_eq!(out.data().len(), count + size);
+                for cell in 0..count + size {
+                    let mut index = index_of(&to, cell);
+                    let want = if index[axis] < shape[axis] { a.get(&index) } else { index[axis] -= shape[axis]; b.get(&index) };
+                    assert_eq!(out.data()[cell], want.unwrap());
+                }
+                assert_eq!(out.slice(axis, 0, shape[axis], 1).unwrap(), a);
+                assert_eq!(out.slice(axis, shape[axis], to[axis], 1).unwrap(), b);
+                for k in 0..shape.len() {
+                    if k != axis {
+                        wide[k] += 1;
+                        let bad = Tensor::new(wide.clone(), vec![0.0; wide.iter().product::<usize>()]).unwrap();
+                        assert_eq!(a.join(&bad, axis), Err(Error::Mismatch));
+                        wide[k] -= 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(a.join(&a, shape.len()), Err(Error::Mismatch));
+        let flat = Tensor::new(vec![], vec![1.0]).unwrap();
+        assert_eq!(a.join(&flat, 0), Err(Error::Mismatch));
+    }
+    let a = Tensor::new(vec![2, 3], vec![0.0; 6]).unwrap();
+    let b = Tensor::new(vec![2, 3, 1], vec![0.0; 6]).unwrap();
+    assert_eq!(a.join(&b, 0), Err(Error::Mismatch));
 }

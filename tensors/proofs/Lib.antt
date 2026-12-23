@@ -22,7 +22,7 @@ from RattleGenerated.Prelude use Some
 from native.List use
     drop, drop-drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-drop, get_or-set-ne, get_or-set_same, length, length-set, set, take
 from std.List use List, [], ◌∷◌, ◌++◌
-from native.Nat use add-mul
+from native.Nat use add-mul, mul-le-mul_right
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
 
@@ -605,3 +605,243 @@ impl-Tensor-slice-returns-clause-sliced known it is =
               (ap (λ x. first + shape_specs.offset index x) steps
                 ∙ slice-place shape index axis start step count wide first stride less (inside.0 ∙ length-set shape axis count) there.0 used first-is stride-is)) in
     subst (λ x. specs.Sliced axis start end step shape values x.shape x.values) (sym same-it) made
+
+-- ---- Joining arrays
+
+-- A place as a row of cells around the axis, and a place in the row.
+row-place : (shape index : List ℕ) (axis : ℕ) → axis < length shape → length index ≡ length shape
+    → shape_specs.place shape index
+        ≡ shape_specs.place (take axis shape) (take axis index) * (get_or shape axis 0 * shape_specs.cells (drop (suc axis) shape))
+          + (get_or index axis 0 * shape_specs.cells (drop (suc axis) shape) + shape_specs.place (drop (suc axis) shape) (drop (suc axis) index))
+row-place shape index axis less long =
+    let o = shape_specs.place (take axis shape) (take axis index) in
+    let size = get_or shape axis 0 in
+    let i = get_or index axis 0 in
+    let inner = shape_specs.cells (drop (suc axis) shape) in
+    let split = place-split shape index axis less long in
+    let parts : (o * size + i) * inner ≡ o * (size * inner) + i * inner = add-mul (o * size) i inner ∙ ap (λ it. it + i * inner) (assoc o size inner) in
+    omega only (split, parts)
+
+row-inside : (i size inner r : ℕ) → i < size → r < inner → i * inner + r < size * inner
+row-inside i size inner r less small =
+    let far : (i + 1) * inner ≤ size * inner = mul-le-mul_right inner (let it : i + 1 ≤ size = omega only less in it) in omega only (far, small)
+
+row-cells : (shape : List ℕ) (axis : ℕ) → axis < length shape
+    → shape_specs.cells shape ≡ shape_specs.cells (take axis shape) * (get_or shape axis 0 * shape_specs.cells (drop (suc axis) shape))
+row-cells shape axis less =
+    cells-split shape axis 1 less ∙ assoc (shape_specs.cells (take axis shape)) (get_or shape axis 0) (shape_specs.cells (drop (suc axis) shape))
+
+joined-at : (axis : ℕ) (a b : List ℕ) (left right out : List Float) → axis < length a → axis < length b → set b axis (get_or a axis 0) ≡ a
+    → stretch_specs.Joined left right (shape_specs.cells (take axis a)) (get_or a axis 0 * shape_specs.cells (drop (suc axis) a))
+        (get_or b axis 0 * shape_specs.cells (drop (suc axis) a)) out
+    → specs.Joined axis a left b right (set a axis (get_or a axis 0 + get_or b axis 0)) out
+joined-at axis a b left right out less less-b agree is =
+    let one = get_or a axis 0 in
+    let two = get_or b axis 0 in
+    let to = set a axis (one + two) in
+    let inner = shape_specs.cells (drop (suc axis) a) in
+    let front : take axis b ≡ take axis a = sym (take-set-same b axis one) ∙ ap (take axis) agree in
+    let back : drop (suc axis) b ≡ drop (suc axis) a = sym (drop-set-same b axis one) ∙ ap (drop (suc axis)) agree in
+    let long-to : length to ≡ length a = length-set a axis (one + two) in
+    let long-b : length b ≡ length a = sym (length-set b axis one) ∙ ap length agree in
+    let both : get_or to axis 0 ≡ one + two = get_or-set_same a axis (one + two) 0 less in
+    let less-to : axis < length to = omega only (less, long-to) in
+    let wide : (one + two) * inner ≡ one * inner + two * inner = add-mul one two inner in
+    let o : List ℕ → ℕ = λ index. shape_specs.place (take axis a) (take axis index) in
+    let r : List ℕ → ℕ = λ index. shape_specs.place (drop (suc axis) a) (drop (suc axis) index) in
+    let place : (index : List ℕ) → shape_specs.Inside to index
+        → shape_specs.place to index ≡ o index * (one * inner + two * inner) + (get_or index axis 0 * inner + r index) =
+      λ index inside.
+        row-place to index axis less-to inside.0
+          ∙ ap₂ (λ x y. shape_specs.place x (take axis index) * (get_or to axis 0 * shape_specs.cells y)
+              + (get_or index axis 0 * shape_specs.cells y + shape_specs.place y (drop (suc axis) index)))
+              (take-set-same a axis (one + two)) (drop-set-same a axis (one + two))
+          ∙ ap (λ x. o index * x + (get_or index axis 0 * inner + r index)) (ap (λ x. x * inner) both ∙ wide) in
+    let o-less : (index : List ℕ) → shape_specs.Inside to index → o index < shape_specs.cells (take axis a) = λ index inside.
+      subst (λ it. shape_specs.place it (take axis index) < shape_specs.cells it) (take-set-same a axis (one + two))
+        (before-inside to index axis less-to inside.0 inside.1) in
+    let r-less : (index : List ℕ) → shape_specs.Inside to index → r index < inner = λ index inside.
+      subst (λ it. shape_specs.place it (drop (suc axis) index) < shape_specs.cells it) (drop-set-same a axis (one + two))
+        (after-inside to index (suc axis) inside.0 inside.1) in
+    (less, agree, refl,
+      λ index inside small.
+        let i = get_or index axis 0 in
+        ap (kernel_specs.item out) (place index inside)
+          ∙ is.1 (o index) (i * inner + r index) (o-less index inside) (row-inside i one inner (r index) small (r-less index inside))
+          ∙ ap (kernel_specs.item left) (sym (row-place a index axis less (inside.0 ∙ long-to))),
+      λ index k inside far.
+        let i = get_or index axis 0 in
+        let x = set index axis k in
+        let long : length index ≡ length b = inside.0 ∙ long-to ∙ sym long-b in
+        let most = inside.1 axis less-to in
+        let small : k < two = omega only (most, both, far) in
+        let moved : i * inner + r index ≡ one * inner + (k * inner + r index) =
+          let it = ap (λ x. x * inner) far ∙ add-mul one k inner in omega only it in
+        let here : get_or x axis 0 ≡ k = get_or-set_same index axis k 0 (omega only (less-b, long)) in
+        let from : shape_specs.place b x ≡ o index * (two * inner) + (k * inner + r index) =
+          row-place b x axis less-b (length-set index axis k ∙ long)
+            ∙ ap₂ (λ y z. shape_specs.place y (take axis x) * (two * shape_specs.cells z)
+                + (get_or x axis 0 * shape_specs.cells z + shape_specs.place z (drop (suc axis) x))) front back
+            ∙ ap₂ (λ y z. shape_specs.place (take axis a) y * (two * inner) + (get_or x axis 0 * inner + shape_specs.place (drop (suc axis) a) z))
+                (take-set-same index axis k) (drop-set-same index axis k)
+            ∙ ap (λ y. o index * (two * inner) + (y * inner + r index)) here in
+        ap (kernel_specs.item out) (place index inside ∙ ap (λ it. o index * (one * inner + two * inner) + it) moved)
+          ∙ is.2 (o index) (k * inner + r index) (o-less index inside) (row-inside k two inner (r index) small (r-less index inside))
+          ∙ ap (kernel_specs.item right) (sym from))
+
+pub impl-Tensor-join-join-values-requires-clause-front : goal.impl-Tensor-join-join-values-requires-clause-front-goal
+impl-Tensor-join-join-values-requires-clause-front known =
+    let a = known.args.self.now.shape in
+    let b = known.args.other.now.shape in
+    let axis = known.args.axis in
+    let front = known.split_at-front in
+    let slice = known.deref-4.result.now in
+    let first = known.element-value.value in
+    let second = known.element-value-2.value in
+    let less : axis < length a = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let less-b : axis < length b = let x = known.if-axis-len-else-axis-len.is in let y = known.len-else-axis-len.ensures.value in omega only (x, y) in
+    let outer = outer-is a slice front.result.0.now axis known.in-Some.field-0 known.deref-4.ensures.value front.ensures.front
+      (known.count-outer.ensures.value known.in-Some.field-0 known.in-Some.is) in
+    let inner = inner-is a slice front.result.1.now known.split_at.result.1.now axis known.in-Some-count.field-0 known.deref-4.ensures.value front.ensures.rest
+      known.split_at.ensures.rest (known.count-inner.ensures.value known.in-Some-count.field-0 known.in-Some-count.is) in
+    let one : first ≡ get_or a axis 0 =
+      sym (nat-read known.deref-one.result.now axis first known.element-value.is) ∙ ap (λ it. get_or it axis 0) known.deref-one.ensures.value in
+    let two : second ≡ get_or b axis 0 =
+      sym (nat-read known.deref-two.result.now axis second known.element-value-2.is) ∙ ap (λ it. get_or it axis 0) known.deref-two.ensures.value in
+    let agree : set b axis (get_or a axis 0) ≡ a =
+      ap₂ (λ x y. set x axis y) (sym known.deref-2.ensures.value) (sym one)
+        ∙ sym known.replaced.ensures.value ∙ sym known.deref-3.ensures.value ∙ known.same.ensures.value known.if-not-same.is ∙ known.deref.ensures.value in
+    let left : known.in-Some-checked_mul.field-0 ≡ get_or a axis 0 * shape_specs.cells (drop (suc axis) a) =
+      (let x = known.checked_mul-left.ensures.value in let y = known.in-Some-checked_mul.is in
+        let it : known.in-Some-checked_mul.field-0 ≡ first * known.in-Some-count.field-0 = grind only (x, y) in it) ∙ ap₂ (λ x y. x * y) one inner in
+    let right : known.in-Some-checked_mul-2.field-0 ≡ get_or b axis 0 * shape_specs.cells (drop (suc axis) a) =
+      (let x = known.checked_mul-right.ensures.value in let y = known.in-Some-checked_mul-2.is in
+        let it : known.in-Some-checked_mul-2.field-0 ≡ second * known.in-Some-count.field-0 = grind only (x, y) in it) ∙ ap₂ (λ x y. x * y) two inner in
+    ap length known.deref-5.ensures.value ∙ sym known.ranges.self-invariant.full ∙ row-cells a axis less
+      ∙ sym (ap₂ (λ x y. x * y) outer left)
+
+pub impl-Tensor-join-join-values-requires-clause-back : goal.impl-Tensor-join-join-values-requires-clause-back-goal
+impl-Tensor-join-join-values-requires-clause-back known =
+    let a = known.args.self.now.shape in
+    let b = known.args.other.now.shape in
+    let axis = known.args.axis in
+    let front = known.split_at-front in
+    let slice = known.deref-4.result.now in
+    let first = known.element-value.value in
+    let second = known.element-value-2.value in
+    let less : axis < length a = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let less-b : axis < length b = let x = known.if-axis-len-else-axis-len.is in let y = known.len-else-axis-len.ensures.value in omega only (x, y) in
+    let outer = outer-is a slice front.result.0.now axis known.in-Some.field-0 known.deref-4.ensures.value front.ensures.front
+      (known.count-outer.ensures.value known.in-Some.field-0 known.in-Some.is) in
+    let inner = inner-is a slice front.result.1.now known.split_at.result.1.now axis known.in-Some-count.field-0 known.deref-4.ensures.value front.ensures.rest
+      known.split_at.ensures.rest (known.count-inner.ensures.value known.in-Some-count.field-0 known.in-Some-count.is) in
+    let one : first ≡ get_or a axis 0 =
+      sym (nat-read known.deref-one.result.now axis first known.element-value.is) ∙ ap (λ it. get_or it axis 0) known.deref-one.ensures.value in
+    let two : second ≡ get_or b axis 0 =
+      sym (nat-read known.deref-two.result.now axis second known.element-value-2.is) ∙ ap (λ it. get_or it axis 0) known.deref-two.ensures.value in
+    let agree : set b axis (get_or a axis 0) ≡ a =
+      ap₂ (λ x y. set x axis y) (sym known.deref-2.ensures.value) (sym one)
+        ∙ sym known.replaced.ensures.value ∙ sym known.deref-3.ensures.value ∙ known.same.ensures.value known.if-not-same.is ∙ known.deref.ensures.value in
+    let left : known.in-Some-checked_mul.field-0 ≡ get_or a axis 0 * shape_specs.cells (drop (suc axis) a) =
+      (let x = known.checked_mul-left.ensures.value in let y = known.in-Some-checked_mul.is in
+        let it : known.in-Some-checked_mul.field-0 ≡ first * known.in-Some-count.field-0 = grind only (x, y) in it) ∙ ap₂ (λ x y. x * y) one inner in
+    let right : known.in-Some-checked_mul-2.field-0 ≡ get_or b axis 0 * shape_specs.cells (drop (suc axis) a) =
+      (let x = known.checked_mul-right.ensures.value in let y = known.in-Some-checked_mul-2.is in
+        let it : known.in-Some-checked_mul-2.field-0 ≡ second * known.in-Some-count.field-0 = grind only (x, y) in it) ∙ ap₂ (λ x y. x * y) two inner in
+    ap length known.deref-6.ensures.value ∙ sym known.ranges.other-invariant.full ∙ row-cells b axis less-b
+      ∙ ap₂ (λ x y. shape_specs.cells x * (get_or b axis 0 * shape_specs.cells y))
+          (sym (take-set-same b axis (get_or a axis 0)) ∙ ap (take axis) agree) (sym (drop-set-same b axis (get_or a axis 0)) ∙ ap (drop (suc axis)) agree)
+      ∙ sym (ap₂ (λ x y. x * y) outer right)
+
+pub impl-Tensor-join-invariant_of-result : goal.impl-Tensor-join-invariant_of-result-goal
+impl-Tensor-join-invariant_of-result known =
+    let a = known.args.self.now.shape in
+    let b = known.args.other.now.shape in
+    let axis = known.args.axis in
+    let front = known.split_at-front in
+    let slice = known.deref-4.result.now in
+    let first = known.element-value.value in
+    let second = known.element-value-2.value in
+    let less : axis < length a = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let less-b : axis < length b = let x = known.if-axis-len-else-axis-len.is in let y = known.len-else-axis-len.ensures.value in omega only (x, y) in
+    let outer = outer-is a slice front.result.0.now axis known.in-Some.field-0 known.deref-4.ensures.value front.ensures.front
+      (known.count-outer.ensures.value known.in-Some.field-0 known.in-Some.is) in
+    let inner = inner-is a slice front.result.1.now known.split_at.result.1.now axis known.in-Some-count.field-0 known.deref-4.ensures.value front.ensures.rest
+      known.split_at.ensures.rest (known.count-inner.ensures.value known.in-Some-count.field-0 known.in-Some-count.is) in
+    let one : first ≡ get_or a axis 0 =
+      sym (nat-read known.deref-one.result.now axis first known.element-value.is) ∙ ap (λ it. get_or it axis 0) known.deref-one.ensures.value in
+    let two : second ≡ get_or b axis 0 =
+      sym (nat-read known.deref-two.result.now axis second known.element-value-2.is) ∙ ap (λ it. get_or it axis 0) known.deref-two.ensures.value in
+    let agree : set b axis (get_or a axis 0) ≡ a =
+      ap₂ (λ x y. set x axis y) (sym known.deref-2.ensures.value) (sym one)
+        ∙ sym known.replaced.ensures.value ∙ sym known.deref-3.ensures.value ∙ known.same.ensures.value known.if-not-same.is ∙ known.deref.ensures.value in
+    let left : known.in-Some-checked_mul.field-0 ≡ get_or a axis 0 * shape_specs.cells (drop (suc axis) a) =
+      (let x = known.checked_mul-left.ensures.value in let y = known.in-Some-checked_mul.is in
+        let it : known.in-Some-checked_mul.field-0 ≡ first * known.in-Some-count.field-0 = grind only (x, y) in it) ∙ ap₂ (λ x y. x * y) one inner in
+    let right : known.in-Some-checked_mul-2.field-0 ≡ get_or b axis 0 * shape_specs.cells (drop (suc axis) a) =
+      (let x = known.checked_mul-right.ensures.value in let y = known.in-Some-checked_mul-2.is in
+        let it : known.in-Some-checked_mul-2.field-0 ≡ second * known.in-Some-count.field-0 = grind only (x, y) in it) ∙ ap₂ (λ x y. x * y) two inner in
+    let out = known.join-values.result in
+    let sum : known.in-Some-checked_add.field-0 ≡ get_or a axis 0 + get_or b axis 0 =
+      (let x = known.checked_add-both.ensures.value in let y = known.in-Some-checked_add.is in
+        let it : known.in-Some-checked_add.field-0 ≡ first + second = grind only (x, y) in it) ∙ ap₂ (λ x y. x + y) one two in
+    let to : known.replaced-2.result ≡ set a axis (get_or a axis 0 + get_or b axis 0) =
+      known.replaced-2.ensures.value ∙ ap₂ (λ x y. set x axis y) known.deref-7.ensures.value sum in
+    let both = get_or a axis 0 + get_or b axis 0 in
+    let less-to : axis < length (set a axis both) = let x = length-set a axis both in omega only (x, less) in
+    record {
+      full = ap shape_specs.cells to ∙ row-cells (set a axis both) axis less-to
+        ∙ ap₂ (λ x y. shape_specs.cells x * (get_or (set a axis both) axis 0 * shape_specs.cells y)) (take-set-same a axis both) (drop-set-same a axis both)
+        ∙ ap (λ x. shape_specs.cells (take axis a) * x)
+            (ap (λ x. x * shape_specs.cells (drop (suc axis) a)) (get_or-set_same a axis both 0 less)
+              ∙ add-mul (get_or a axis 0) (get_or b axis 0) (shape_specs.cells (drop (suc axis) a)))
+        ∙ sym (known.join-values.ensures.value.0 ∙ ap₂ (λ x y. x * y) outer (ap₂ (λ x y. x + y) left right));
+    }
+
+pub impl-Tensor-join-returns-clause-joined : goal.impl-Tensor-join-returns-clause-joined-goal
+impl-Tensor-join-returns-clause-joined known it is =
+    let a = known.args.self.now.shape in
+    let b = known.args.other.now.shape in
+    let axis = known.args.axis in
+    let front = known.split_at-front in
+    let slice = known.deref-4.result.now in
+    let first = known.element-value.value in
+    let second = known.element-value-2.value in
+    let less : axis < length a = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let less-b : axis < length b = let x = known.if-axis-len-else-axis-len.is in let y = known.len-else-axis-len.ensures.value in omega only (x, y) in
+    let outer = outer-is a slice front.result.0.now axis known.in-Some.field-0 known.deref-4.ensures.value front.ensures.front
+      (known.count-outer.ensures.value known.in-Some.field-0 known.in-Some.is) in
+    let inner = inner-is a slice front.result.1.now known.split_at.result.1.now axis known.in-Some-count.field-0 known.deref-4.ensures.value front.ensures.rest
+      known.split_at.ensures.rest (known.count-inner.ensures.value known.in-Some-count.field-0 known.in-Some-count.is) in
+    let one : first ≡ get_or a axis 0 =
+      sym (nat-read known.deref-one.result.now axis first known.element-value.is) ∙ ap (λ it. get_or it axis 0) known.deref-one.ensures.value in
+    let two : second ≡ get_or b axis 0 =
+      sym (nat-read known.deref-two.result.now axis second known.element-value-2.is) ∙ ap (λ it. get_or it axis 0) known.deref-two.ensures.value in
+    let agree : set b axis (get_or a axis 0) ≡ a =
+      ap₂ (λ x y. set x axis y) (sym known.deref-2.ensures.value) (sym one)
+        ∙ sym known.replaced.ensures.value ∙ sym known.deref-3.ensures.value ∙ known.same.ensures.value known.if-not-same.is ∙ known.deref.ensures.value in
+    let left : known.in-Some-checked_mul.field-0 ≡ get_or a axis 0 * shape_specs.cells (drop (suc axis) a) =
+      (let x = known.checked_mul-left.ensures.value in let y = known.in-Some-checked_mul.is in
+        let it : known.in-Some-checked_mul.field-0 ≡ first * known.in-Some-count.field-0 = grind only (x, y) in it) ∙ ap₂ (λ x y. x * y) one inner in
+    let right : known.in-Some-checked_mul-2.field-0 ≡ get_or b axis 0 * shape_specs.cells (drop (suc axis) a) =
+      (let x = known.checked_mul-right.ensures.value in let y = known.in-Some-checked_mul-2.is in
+        let it : known.in-Some-checked_mul-2.field-0 ≡ second * known.in-Some-count.field-0 = grind only (x, y) in it) ∙ ap₂ (λ x y. x * y) two inner in
+    let out = known.join-values.result in
+    let sum : known.in-Some-checked_add.field-0 ≡ get_or a axis 0 + get_or b axis 0 =
+      (let x = known.checked_add-both.ensures.value in let y = known.in-Some-checked_add.is in
+        let it : known.in-Some-checked_add.field-0 ≡ first + second = grind only (x, y) in it) ∙ ap₂ (λ x y. x + y) one two in
+    let to : known.replaced-2.result ≡ set a axis (get_or a axis 0 + get_or b axis 0) =
+      known.replaced-2.ensures.value ∙ ap₂ (λ x y. set x axis y) known.deref-7.ensures.value sum in
+    let c = known.args.self.now.values in
+    let d = known.args.other.now.values in
+    let rows =
+      subst (λ x. stretch_specs.Joined c d x (get_or a axis 0 * shape_specs.cells (drop (suc axis) a)) (get_or b axis 0 * shape_specs.cells (drop (suc axis) a)) out) outer
+        (subst (λ x. stretch_specs.Joined c d known.in-Some.field-0 x (get_or b axis 0 * shape_specs.cells (drop (suc axis) a)) out) left
+          (subst (λ x. stretch_specs.Joined c d known.in-Some.field-0 known.in-Some-checked_mul.field-0 x out) right
+            (subst (λ x. stretch_specs.Joined x d known.in-Some.field-0 known.in-Some-checked_mul.field-0 known.in-Some-checked_mul-2.field-0 out) known.deref-5.ensures.value
+              (subst (λ x. stretch_specs.Joined known.deref-5.result.now x known.in-Some.field-0 known.in-Some-checked_mul.field-0 known.in-Some-checked_mul-2.field-0 out)
+                known.deref-6.ensures.value known.join-values.ensures.value)))) in
+    let made : specs.Joined axis a c b d known.replaced-2.result out =
+      subst (λ x. specs.Joined axis a c b d x out) (sym to) (joined-at axis a b c d out less less-b agree rows) in
+    let same-it : it ≡ record { shape = known.replaced-2.result; values = out; } = grind only is in
+    subst (λ x. specs.Joined axis a c b d x.shape x.values) (sym same-it) made

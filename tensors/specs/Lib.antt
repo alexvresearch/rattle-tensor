@@ -64,3 +64,13 @@ Sliced axis start end step shape values to out =
     (axis < length shape) × (end ≤ get_or shape axis 0) × (count : ℕ) × Steps start end step count × (to ≡ set shape axis count)
       × ((index : List ℕ) → Inside to index
           → item out (place to index) ≡ item values (place shape (set index axis (start + get_or index axis 0 * step))))
+
+-- The shapes agree on the other axes. Along this one, `out` holds the cells of
+-- `a` and then the cells of `b`.
+abbrev pub Joined : (axis : ℕ) (a : List ℕ) (left : List Float) (b : List ℕ) (right : List Float) (to : List ℕ) (out : List Float) → Type 0
+Joined axis a left b right to out =
+    (axis < length a) × (set b axis (get_or a axis 0) ≡ a) × (to ≡ set a axis (get_or a axis 0 + get_or b axis 0))
+      × ((index : List ℕ) → Inside to index → get_or index axis 0 < get_or a axis 0
+          → item out (place to index) ≡ item left (place a index))
+      × ((index : List ℕ) (k : ℕ) → Inside to index → get_or index axis 0 ≡ get_or a axis 0 + k
+          → item out (place to index) ≡ item right (place b (set index axis k)))
