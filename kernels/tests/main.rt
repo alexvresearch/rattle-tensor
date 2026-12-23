@@ -1,0 +1,18 @@
+use kernels::{apply, matmul, scale, sum, zip, Binary};
+
+fn main() {
+    let a = [1.5, -2.0, 0.1];
+    let b = [0.5, 4.0, 0.2];
+    assert_eq!(zip(Binary::Add, &a, &b), vec![2.0, 2.0, 0.1 + 0.2]);
+    assert_eq!(zip(Binary::Sub, &a, &b), vec![1.0, -6.0, 0.1 - 0.2]);
+    assert_eq!(zip(Binary::Mul, &a, &b), vec![0.75, -8.0, 0.1 * 0.2]);
+    assert_eq!(zip(Binary::Div, &a, &b), vec![3.0, -0.5, 0.1 / 0.2]);
+    assert_eq!(scale(Binary::Div, &a, 2.0), vec![0.75, -1.0, 0.05]);
+    assert_eq!(apply(Binary::Div, 1.0, 0.0), f64::INFINITY);
+    assert!(apply(Binary::Mul, f64::NAN, 0.0).is_nan());
+    assert_eq!(sum(&a), 1.5 + -2.0 + 0.1);
+    assert_eq!(sum(&[]), 0.0);
+    assert_eq!(matmul(&[1.0, 2.0], &[3.0, 4.0], 1, 2, 1), vec![11.0]);
+    assert_eq!(matmul(&[1.0, 2.0], &[3.0, 4.0], 2, 1, 2), vec![3.0, 4.0, 6.0, 8.0]);
+    println!("kernels ok");
+}

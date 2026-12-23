@@ -1,0 +1,60 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.kernels.crate.given {𝓁} as goal
+use Rattle.kernels.specs as specs
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from RattleIeee.Float use Float
+from native.List use drop, length
+from std.List use List
+from std.Path use ◌≡◌
+
+-- Every cell so far is its row times its column.
+abbrev pub Filled : (inner cols : ℕ) (left right out : List Float) → Type 0
+Filled inner cols left right out =
+    (i j : ℕ) → j < cols → i * cols + j < length out
+      → specs.number (specs.item out (i * cols + j)) ≡ specs.dot inner cols left right i j inner
+
+abbrev pub matmul : goal.matmul-given {0}
+matmul = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ now.rows;
+    long : length now.out ≡ now.i * now.cols;
+    filled : Filled now.inner now.cols now.left.now now.right.now now.out;
+  };
+  loop-i-measure = λ now. now.rows - now.i;
+  loop-j = λ now. record {
+    inside : now.j ≤ now.cols;
+    long : length now.out ≡ now.i * now.cols + now.j;
+    filled : Filled now.inner now.cols now.left.now now.right.now now.out;
+  };
+  loop-j-measure = λ now. now.cols - now.j;
+  loop-k = λ now. record {
+    inside : now.k ≤ now.inner;
+    sum : now.sum ≡ specs.dot now.inner now.cols now.left.now now.right.now now.i now.j now.k;
+  };
+  loop-k-measure = λ now. now.inner - now.k;
+}
+
+abbrev pub zip : goal.zip-given {0}
+zip = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.a.now;
+    each : specs.Each (specs.zipped now.op now.a.now now.b.now) now.i now.out;
+  };
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub scale : goal.scale-given {0}
+scale = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.a.now;
+    each : specs.Each (specs.scaled now.op now.a.now now.b) now.i now.out;
+  };
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub sum : goal.sum-given {0}
+sum = record {
+  loop-i = λ now. specs.summed now.total (drop now.i now.values.now) ≡ specs.summed specs.none now.values.now;
+  loop-i-measure = λ now. length now.values - now.i;
+}

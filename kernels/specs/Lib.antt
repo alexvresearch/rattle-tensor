@@ -1,0 +1,54 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌
+from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Float use Float, binary64, canonicalize, fin
+from RattleIntegers.Integer use pos
+from native.List use get_or, length
+from std.Bool use false
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+from Rattle.kernels.types use Add, Binary, Div, Mul, Sub
+
+-- The same number. Every NaN becomes one NaN.
+abbrev pub number : Float → Float
+number = canonicalize
+
+abbrev pub none : Float
+none = fin false 0 (pos 0)
+
+abbrev pub item : List Float → ℕ → Float
+item list i = get_or list i none
+
+-- Row `i` of the left table times column `j` of the right one, summed from
+-- the first of `n` terms to the last. Each step is rounded.
+abbrev pub dot : (inner cols : ℕ) (left right : List Float) (i j : ℕ) → ℕ → Float
+dot inner cols left right i j zero = none
+dot inner cols left right i j (suc k) =
+    add binary64 (dot inner cols left right i j k)
+      (mul binary64 (number (item left (i * inner + k))) (number (item right (k * cols + j))))
+
+abbrev pub Product : (rows inner cols : ℕ) (left right out : List Float) → Type 0
+Product rows inner cols left right out =
+    (length out ≡ rows * cols)
+      × ((i j : ℕ) → i < rows → j < cols → number (item out (i * cols + j)) ≡ dot inner cols left right i j inner)
+
+-- One operation on two cells, rounded once.
+abbrev pub apply : Binary → Float → Float → Float
+apply Add a b = add binary64 (number a) (number b)
+apply Sub a b = sub binary64 (number a) (number b)
+apply Mul a b = mul binary64 (number a) (number b)
+apply Div a b = div binary64 (number a) (number b)
+
+-- Each of the first `count` cells is what `gives` says for its place.
+abbrev pub Each : (ℕ → Float) → ℕ → List Float → Type 0
+Each gives count out = (length out ≡ count) × ((i : ℕ) → i < count → number (item out i) ≡ gives i)
+
+abbrev pub zipped : Binary → (a b : List Float) → ℕ → Float
+zipped op a b i = apply op (item a i) (item b i)
+
+abbrev pub scaled : Binary → List Float → Float → ℕ → Float
+scaled op a b i = apply op (item a i) b
+
+-- Add each cell, from the first to the last.
+abbrev pub summed : Float → List Float → Float
+summed total [] = total
+summed total (x ∷ rest) = summed (add binary64 total (number x)) rest

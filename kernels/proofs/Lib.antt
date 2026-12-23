@@ -1,0 +1,146 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.kernels.crate.needs {𝓁} as goal
+use Rattle.kernels.specs as specs
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+from RattleGenerated.Prelude use Some
+from RattleIeee.Arithmetic use add, mul
+from RattleIeee.Float use Float, binary64
+from native.List use drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, length, length-append
+from native.Nat use mul-le-mul_right
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+pub ruleset default_tactic = (auto, drop_next, drop_of_length-le)
+
+read : (list : List Float) (i : ℕ) (x : Float) → get_elem? list i ≡ Some x → get_or list i specs.none ≡ x
+read list i x at =
+    let same = get_elem?-eq-get_or list specs.none (at_bound list i at) in grind only (same, at)
+
+-- A later row starts at least one row further on.
+later : (cols i row j col : ℕ) → col < cols → i < row → i * cols + col < row * cols + j
+later cols i row j col less before =
+    let far : (i + 1) * cols ≤ row * cols = mul-le-mul_right cols (let it : i + 1 ≤ row = omega only before in it) in
+    omega only (far, less)
+
+-- A place has one row and one column.
+same-row : (cols i row j col : ℕ) → j < cols → col < cols → i * cols + col ≡ row * cols + j → i ≡ row
+same-row cols i row j col a b same =
+    let cases : (i < row) ⊎ (i ≡ row) ⊎ (row < i) = omega in
+    elim cases [
+    | inl less ↦ let far = later cols i row j col b less in omega only (far, same)
+    | inr (inl is) ↦ is
+    | inr (inr more) ↦ let far = later cols row i col j a more in omega only (far, same)
+    ]
+
+last-item : (list : List Float) (x : Float) (i : ℕ) → i ≡ length list → specs.item (list ++ [ x ]) i ≡ x
+last-item list x i is =
+    get_or-append_right list [ x ] specs.none i (omega only is)
+      ∙ ap (λ it. get_or [ x ] it specs.none) (let it : i - length list ≡ 0 = omega only is in it)
+
+pub matmul-loop-k-preserved : goal.matmul-loop-k-preserved-goal
+matmul-loop-k-preserved known =
+    let left = known.args.left.now in
+    let right = known.args.right.now in
+    let before = known.loop-k.invariant in
+    let next = known.k.is in
+    let test = known.loop-k-test.is in
+    let k = known.loop-k.k in
+    let a = read left _ known.element-left.value known.element-left.is in
+    let b = read right _ known.element-right.value known.element-right.is in
+    let up : known.k.result ≡ suc k = omega only next in
+    record {
+      inside = omega only (test, next);
+      sum = known.sum.is
+        ∙ ap (λ it. add binary64 it (mul binary64 known.new.result known.new-2.result)) before.sum
+        ∙ ap (λ it. add binary64 (specs.dot known.args.inner known.args.cols left right known.loop-i.i known.loop-j.j k) (mul binary64 it known.new-2.result))
+            (known.new.ensures.value ∙ ap specs.number (sym a))
+        ∙ ap (λ it. add binary64 (specs.dot known.args.inner known.args.cols left right known.loop-i.i known.loop-j.j k)
+              (mul binary64 (specs.number (specs.item left (known.loop-i.i * known.args.inner + k))) it))
+            (known.new-2.ensures.value ∙ ap specs.number (sym b))
+        ∙ ap (specs.dot known.args.inner known.args.cols left right known.loop-i.i known.loop-j.j) (sym up);
+    }
+
+pub matmul-loop-j-preserved : goal.matmul-loop-j-preserved-goal
+matmul-loop-j-preserved known =
+    let old = known.loop-j.out in
+    let cell = known.plain.result in
+    let before = known.loop-j.invariant in
+    let long = before.long in
+    let next = known.j.is in
+    let test = known.loop-j-test.is in
+    let done = known.loop-k-test.is in
+    let reached = known.loop-k.invariant.inside in
+    let all : known.loop-k.k ≡ known.args.inner = omega only (done, reached) in
+    let row = known.loop-i.i in
+    let col = known.loop-j.j in
+    let cols = known.args.cols in
+    let dot = specs.dot known.args.inner cols known.args.left.now known.args.right.now in
+    let pushed = known.push.ensures.value in
+    let grown = ap length pushed ∙ length-append old [ cell ] in
+    let value : specs.number cell ≡ dot row col known.args.inner =
+      known.plain.ensures.value ∙ known.loop-k.invariant.sum ∙ ap (dot row col) all in
+    record {
+      inside = omega only (test, next);
+      long = let size : length [ cell ] ≡ 1 = refl in omega only (grown, size, long, next);
+      filled = λ i j less inside.
+        let size : length [ cell ] ≡ 1 = refl in
+        let cases : (i * cols + j < length old) ⊎ (i * cols + j ≡ length old) = omega only (inside, grown, size) in
+        subst (λ it. specs.number (specs.item it (i * cols + j)) ≡ dot i j known.args.inner) (sym pushed)
+          (elim cases [
+            | inl kept ↦ ap specs.number (get_or-append old [ cell ] specs.none (i * cols + j) kept) ∙ before.filled i j less kept
+            | inr last ↦
+                let place : i * cols + j ≡ row * cols + col = last ∙ long in
+                let rows : i ≡ row = same-row cols i row col j test less place in
+                let columns : j ≡ col = let flat = ap (λ it. it * cols) rows in omega only (flat, place) in
+                ap specs.number (last-item old cell (i * cols + j) last)
+                  ∙ value ∙ ap (λ it. dot it col known.args.inner) (sym rows) ∙ ap (λ it. dot i it known.args.inner) (sym columns)
+            ]);
+    }
+
+-- One more cell.
+each-next : (gives : ℕ → Float) (i : ℕ) (out : List Float) (x : Float)
+    → specs.Each gives i out → specs.number x ≡ gives i → specs.Each gives (i + 1) (out ++ [ x ])
+each-next gives i out x before now =
+    let long = before.0 in
+    ( length-append out [ x ] ∙ ap (λ it. it + 1) long
+    , λ k less.
+        let cases : (k < i) ⊎ (k ≡ i) = omega only less in
+        elim cases [
+          | inl old ↦ ap specs.number (get_or-append out [ x ] specs.none k (omega only (old, long))) ∙ before.1 k old
+          | inr new ↦ ap specs.number (last-item out x k (omega only (new, long))) ∙ now ∙ ap gives (sym new)
+          ] )
+
+pub zip-loop-i-preserved : goal.zip-loop-i-preserved-goal
+zip-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let next = known.i.is in
+    let a = read known.args.a.now i known.element-a.value known.element-a.is in
+    let b = read known.args.b.now i known.element-b.value known.element-b.is in
+    let gives = specs.zipped known.args.op known.args.a.now known.args.b.now in
+    let cell : specs.number known.apply.result ≡ gives i =
+      known.apply.ensures.value ∙ ap₂ (specs.apply known.args.op) (sym a) (sym b) in
+    record {
+      inside = let less = at_bound known.args.a.now i known.element-a.is in omega only (less, next);
+      each = subst (λ n. specs.Each gives n known.borrow-push.new) (sym next)
+        (subst (specs.Each gives (i + 1)) (sym known.push.ensures.value)
+          (each-next gives i known.loop-i.out known.apply.result known.loop-i.invariant.each cell));
+    }
+
+pub scale-loop-i-preserved : goal.scale-loop-i-preserved-goal
+scale-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let next = known.i.is in
+    let a = read known.args.a.now i known.element-a.value known.element-a.is in
+    let gives = specs.scaled known.args.op known.args.a.now known.args.b in
+    let cell : specs.number known.apply.result ≡ gives i =
+      known.apply.ensures.value ∙ ap (λ it. specs.apply known.args.op it known.args.b) (sym a) in
+    record {
+      inside = let less = at_bound known.args.a.now i known.element-a.is in omega only (less, next);
+      each = subst (λ n. specs.Each gives n known.borrow-push.new) (sym next)
+        (subst (specs.Each gives (i + 1)) (sym known.push.ensures.value)
+          (each-next gives i known.loop-i.out known.apply.result known.loop-i.invariant.each cell));
+    }

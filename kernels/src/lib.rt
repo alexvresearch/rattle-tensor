@@ -1,0 +1,106 @@
+//! Loops over row-major tables of 64-bit floats.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use std::num::MaybeNan;
+
+ghost { from Prim.Native.Nat use ◌*◌ };
+ghost { from native.List use length };
+ghost { from std.Path use ◌≡◌ };
+
+/// A plain float with the same value. Which NaN it gives isn't promised.
+#[inline(always)]
+fn plain(value: MaybeNan<f64>) -> f64
+    ensures { specs.number result ≡ value }
+{
+    f64::from_bits(value.to_bits())
+}
+
+/// The matrix product of `rows` x `inner` and `inner` x `cols` cells.
+pub fn matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usize) -> Vec<f64>
+    requires left { length left.now ≡ rows * inner }
+    requires right { length right.now ≡ inner * cols }
+    ensures { specs.Product rows inner cols left.now right.now result }
+{
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < rows {
+        let mut j = 0usize;
+        while j < cols {
+            let mut sum = MaybeNan::new(0.0);
+            let mut k = 0usize;
+            while k < inner {
+                sum = sum + MaybeNan::new(left[i * inner + k]) * MaybeNan::new(right[k * cols + j]);
+                k += 1;
+            }
+            out.push(plain(sum));
+            j += 1;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// An operation on two numbers.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub enum Binary {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
+#[inline(always)]
+pub fn apply(op: Binary, a: f64, b: f64) -> f64
+    ensures { specs.number result ≡ specs.apply op a b }
+{
+    let a = MaybeNan::new(a);
+    let b = MaybeNan::new(b);
+    plain(match op {
+        Binary::Add => a + b,
+        Binary::Sub => a - b,
+        Binary::Mul => a * b,
+        Binary::Div => a / b,
+    })
+}
+
+/// Combine the cells at each place of two equally long lists.
+pub fn zip(op: Binary, a: &[f64], b: &[f64]) -> Vec<f64>
+    requires paired { length a.now ≡ length b.now }
+    ensures { specs.Each (specs.zipped op a.now b.now) (length a.now) result }
+{
+    let mut out = Vec::with_capacity(a.len());
+    let mut i = 0usize;
+    while i < a.len() {
+        out.push(apply(op, a[i], b[i]));
+        i += 1;
+    }
+    out
+}
+
+/// Combine every cell with one number on the right.
+pub fn scale(op: Binary, a: &[f64], b: f64) -> Vec<f64>
+    ensures { specs.Each (specs.scaled op a.now b) (length a.now) result }
+{
+    let mut out = Vec::with_capacity(a.len());
+    let mut i = 0usize;
+    while i < a.len() {
+        out.push(apply(op, a[i], b));
+        i += 1;
+    }
+    out
+}
+
+/// The sum of all cells, from left to right. An empty list has sum zero.
+pub fn sum(values: &[f64]) -> f64
+    ensures { specs.number result ≡ specs.summed specs.none values.now }
+{
+    let mut total = MaybeNan::new(0.0);
+    let mut i = 0usize;
+    while i < values.len() {
+        total = total + MaybeNan::new(values[i]);
+        i += 1;
+    }
+    plain(total)
+}
