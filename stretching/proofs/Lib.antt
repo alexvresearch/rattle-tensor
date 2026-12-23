@@ -207,13 +207,13 @@ opened list x at = drop_next list 0 at
 pub stretch-returns-clause-full : goal.stretch-returns-clause-full-goal
 stretch-returns-clause-full known =
     ap length (known.fill.ensures.value
-        ∙ ap (λ it. it ++ specs.stretched known.args.values.now known.args.from.now known.args.to.now 0) known.new-out.ensures.value)
+        ∙ ap (λ it. it ++ specs.stretched known.args.values.now known.args.from.now known.args.to.now 0) known.with_capacity-out.ensures.value)
       ∙ stretched-long known.args.values.now known.args.from.now known.args.to.now 0 known.requires.fits
 
 pub stretch-returns-clause-cells : goal.stretch-returns-clause-cells-goal
 stretch-returns-clause-cells known index long each =
     ap (λ it. kernel_specs.item it (shape_specs.place known.args.to.now index)) (known.fill.ensures.value
-        ∙ ap (λ it. it ++ specs.stretched known.args.values.now known.args.from.now known.args.to.now 0) known.new-out.ensures.value)
+        ∙ ap (λ it. it ++ specs.stretched known.args.values.now known.args.from.now known.args.to.now 0) known.with_capacity-out.ensures.value)
       ∙ stretched-at known.args.values.now known.args.from.now known.args.to.now index 0 known.requires.fits long each
       ∙ ap (kernel_specs.item known.args.values.now) omega
 
@@ -266,8 +266,8 @@ block from to own count size inner a b fits some-count is divided =
       ∙ ap (λ it. it / own) (is ∙ ap shape_specs.cells (opened from own a) ∙ cells-next own (drop 1 from))
       ∙ mul-div_right (shape_specs.cells (drop 1 from)) positive
 
-pub fill-loop-k-init : goal.fill-loop-k-init-goal
-fill-loop-k-init known = record { inside = omega; filled = sym (append-nil known.args.out.old); }
+pub fill-loop-k-2-init : goal.fill-loop-k-2-init-goal
+fill-loop-k-2-init known = record { inside = omega; filled = sym (append-nil known.args.out.old); }
 
 pub fill-fill-requires-clause-size : goal.fill-fill-requires-clause-size-goal
 fill-fill-requires-clause-size known =
@@ -281,7 +281,7 @@ fill-overflow_add-base known =
     let to = known.args.to.now in
     let own = known.element-from.value in
     let count = known.element-to.value in
-    let k = known.loop-k.k in
+    let k = known.loop-k-2.k in
     let inner = known.inner.result in
     let cells = shape_specs.cells (drop 1 from) in
     let is : inner ≡ cells =
@@ -291,7 +291,7 @@ fill-overflow_add-base known =
       known.requires.size ∙ ap shape_specs.cells (opened from own known.element-from.is) ∙ cells-next own (drop 1 from) in
     let inside = known.requires.inside in
     let room = known.ranges.values-length in
-    let test = known.loop-k-test.is in
+    let test = known.loop-k-2-test.is in
     let far : k * known.if-own-eq1.step ≤ known.args.size = elim known.if-own-eq1.branch [
       | inl way ↦ let none-moved : k * known.if-own-eq1.step ≡ k * 0 = ap (λ it. k * it) way.step-is in omega only none-moved
       | inr way ↦
@@ -305,14 +305,14 @@ fill-overflow_add-base known =
       ] in
     omega only (far, inside, room)
 
-pub fill-loop-k-preserved : goal.fill-loop-k-preserved-goal
-fill-loop-k-preserved known =
+pub fill-loop-k-2-preserved : goal.fill-loop-k-2-preserved-goal
+fill-loop-k-2-preserved known =
     let values = known.args.values.now in
     let part : ℕ → List Float = λ k.
       specs.stretched values known.split_at-from_rest.result.1.now known.split_at-to_rest.result.1.now (known.args.base + k * known.if-own-eq1.step) in
-    let k = known.loop-k.k in
-    let before = known.loop-k.invariant in
-    let test = known.loop-k-test.is in
+    let k = known.loop-k-2.k in
+    let before = known.loop-k-2.invariant in
+    let test = known.loop-k-2-test.is in
     let next = known.k.is in
     record {
       inside = omega only (test, next);
@@ -329,10 +329,10 @@ fill-returns known =
     let base = known.args.base in
     let own = known.element-from.value in
     let count = known.element-to.value in
-    let before = known.loop-k.invariant in
-    let test = known.loop-k-test.is in
+    let before = known.loop-k-2.invariant in
+    let test = known.loop-k-2-test.is in
     let inside = before.inside in
-    let last : known.loop-k.k ≡ count = omega only (test, inside) in
+    let last : known.loop-k-2.k ≡ count = omega only (test, inside) in
     let is : known.inner.result ≡ shape_specs.cells (drop 1 from) =
       block from to own count known.args.size known.inner.result known.element-from.is known.element-to.is known.requires.fits
         known.if-count-eq0.is known.requires.size known.inner.is in
@@ -350,6 +350,62 @@ fill-returns known =
     known.end-out ∙ before.filled
       ∙ ap (λ it. known.args.out.old ++ it)
           (ap (specs.repeated code) last ∙ repeated-same code part count each
+            ∙ sym (split-shape values from to own count base known.element-from.is known.element-to.is))
+
+pub fill-loop-k-init : goal.fill-loop-k-init-goal
+fill-loop-k-init known = record { inside = omega; filled = sym (append-nil known.args.out.old); }
+
+pub fill-loop-k-preserved : goal.fill-loop-k-preserved-goal
+fill-loop-k-preserved known =
+    let one : ℕ → List Float = λ k. known.element-values.value ∷ [] in
+    let k = known.loop-k.k in
+    let before = known.loop-k.invariant in
+    let test = known.loop-k-test.is in
+    let next = known.k.is in
+    record {
+      inside = omega only (test, next);
+      filled = known.push-then-is_empty.ensures.value ∙ ap (λ it. it ++ one k) before.filled
+        ∙ joined known.args.out.old (specs.repeated one k) (one k)
+        ∙ ap (λ it. known.args.out.old ++ specs.repeated one it) (sym (next ∙ (let it : k + 1 ≡ suc k = omega in it)));
+    }
+
+pub fill-returns-then-is_empty-2 : goal.fill-returns-then-is_empty-2-goal
+fill-returns-then-is_empty-2 known =
+    let values = known.args.values.now in
+    let from = known.args.from.now in
+    let to = known.args.to.now in
+    let base = known.args.base in
+    let own = known.element-from.value in
+    let count = known.element-to.value in
+    let cell = known.element-values.value in
+    let before = known.loop-k.invariant in
+    let test = known.loop-k-test.is in
+    let inside = before.inside in
+    let last : known.loop-k.k ≡ count = omega only (test, inside) in
+    let part : ℕ → List Float = λ k. specs.stretched values (drop 1 from) (drop 1 to) (base + k * specs.step own (drop 1 from)) in
+    let one : ℕ → List Float = λ k. cell ∷ [] in
+    let left : length known.split_at-to_rest.result.1.now ≡ 0 =
+      (eqb-eq-true_iff (length known.split_at-to_rest.result.1.now) 0).0 (sym known.is_empty-3.ensures.value ∙ known.if-is_empty-3.is) in
+    let no-to : drop 1 to ≡ [] = sym known.split_at-to_rest.ensures.rest ∙ is_nil known.split_at-to_rest.result.1.now left in
+    let fits = split-fits from to own count known.element-from.is known.element-to.is known.requires.fits in
+    let same-long = fits-long (drop 1 from) (drop 1 to) fits.1 in
+    let none-long : length (drop 1 to) ≡ 0 = ap length no-to in
+    let no-from : drop 1 from ≡ [] = is_nil (drop 1 from) (omega only (same-long, none-long)) in
+    let single : own ≡ 1 = elim fits.0 [
+      | inr is ↦ is
+      | inl same ↦ elim known.not-then-is_empty.branch [
+          | inl way ↦ absurd ((eqb-eq-false_iff (length known.split_at-to_rest.result.1.now) 0).0 (sym known.is_empty-2.ensures.value ∙ way.if-is_empty-2.is) left)
+          | inr way ↦ absurd (way.if-own-count.is same)
+          ]
+      ] in
+    let each : (k : ℕ) → k < count → one k ≡ part k = λ k less.
+      let still : k * specs.step own [] ≡ k * 0 = ap (λ it. k * it) (step-one own [] single) in
+      sym (ap₂ (λ x y. specs.stretched values x y (base + k * specs.step own x)) no-from no-to
+        ∙ ap (λ it. kernel_specs.item values it ∷ []) (let it : base + k * specs.step own [] ≡ base = omega only still in it)
+        ∙ ap (λ it. it ∷ []) (read values base cell known.element-values.is)) in
+    known.end-out ∙ before.filled
+      ∙ ap (λ it. known.args.out.old ++ it)
+          (ap (specs.repeated one) last ∙ repeated-same one part count each
             ∙ sym (split-shape values from to own count base known.element-from.is known.element-to.is))
 
 pub fill-returns-then-own-count : goal.fill-returns-then-own-count-goal

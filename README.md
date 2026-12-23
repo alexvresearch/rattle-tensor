@@ -113,10 +113,18 @@ Operations on every cell, on one thread:
 
 | Operation | 1,000 cells | NumPy | 100,000 cells | NumPy | 1,000,000 cells | NumPy |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `combine`, add | 0.2 µs | 0.6 µs | 30.5 µs | 21.2 µs | 0.32 ms | 0.35 ms |
-| `combine`, divide | 0.2 µs | 0.6 µs | 30.9 µs | 21.5 µs | 0.32 ms | 0.34 ms |
-| `scale` | 0.2 µs | 0.8 µs | 22.8 µs | 16.5 µs | 0.22 ms | 0.29 ms |
-| `sum` | 0.1 µs | 1.0 µs | 12.0 µs | 17.9 µs | 0.12 ms | 0.17 ms |
+| `combine`, add | 0.2 µs | 0.6 µs | 30.6 µs | 21.3 µs | 0.33 ms | 0.37 ms |
+| `combine`, divide | 0.2 µs | 0.6 µs | 31.0 µs | 23.5 µs | 0.33 ms | 0.37 ms |
+| `scale` | 0.2 µs | 0.8 µs | 22.7 µs | 16.5 µs | 0.23 ms | 0.30 ms |
+| `sum` | 0.1 µs | 1.0 µs | 12.0 µs | 19.5 µs | 0.13 ms | 0.17 ms |
+
+Broadcasting, for a square result, on one thread:
+
+| `combine` | 32 x 32 | NumPy | 316 x 316 | NumPy | 1,000 x 1,000 | NumPy |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Table plus a row | 0.5 µs | 1.2 µs | 46.0 µs | 38.0 µs | 0.48 ms | 0.53 ms |
+| Table plus a column | 0.5 µs | 1.1 µs | 47.0 µs | 35.6 µs | 0.47 ms | 0.50 ms |
+| Column times a row | 0.9 µs | 1.5 µs | 60.5 µs | 54.5 µs | 0.61 ms | 0.65 ms |
 
 Run `./run bench matmul` and `./run bench elementwise` for this library's
 times, and the Python files in [`benches`](benches) for NumPy's.

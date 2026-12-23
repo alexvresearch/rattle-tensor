@@ -65,7 +65,7 @@ fn stretch(values: &[f64], from: &[usize], to: &[usize]) -> Vec<f64>
             ≡ kernel_specs.item values.now (shape_specs.place from.now (specs.held from.now index))
     }
 {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(shapes::count(to).unwrap_or(0));
     fill(values, from, to, 0, values.len(), &mut out);
     out
 }
@@ -90,6 +90,15 @@ fn fill(values: &[f64], from: &[usize], to: &[usize], base: usize, size: usize, 
     let to_rest = to.split_at(1).1;
     if to_rest.is_empty() && own == count {
         out.extend_from_slice(values.split_at(base).1.split_at(count).0);
+        return;
+    }
+    if to_rest.is_empty() {
+        let cell = values[base];
+        let mut k = 0usize;
+        while k < count {
+            out.push(cell);
+            k += 1;
+        }
         return;
     }
     let mut k = 0usize;

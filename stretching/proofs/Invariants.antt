@@ -4,7 +4,7 @@ use Rattle.stretching.crate.given {𝓁} as goal
 use Rattle.stretching.specs as specs
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from native.List use get_or, length, replicate, take
-from std.List use ◌++◌
+from std.List use [], ◌∷◌, ◌++◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
@@ -15,10 +15,15 @@ abbrev pub fill : goal.fill-given {0}
 fill = record {
   loop-k = λ now. record {
     inside : now.k ≤ now.count;
+    filled : now.out.old ≡ now.args.out.old ++ specs.repeated (λ k. now.cell ∷ []) now.k;
+  };
+  loop-k-measure = λ now. now.count - now.k;
+  loop-k-2 = λ now. record {
+    inside : now.k ≤ now.count;
     filled : now.out.old ≡ now.args.out.old
       ++ specs.repeated (λ k. specs.stretched now.values.now now.from_rest.now now.to_rest.now (now.base + k * now.step)) now.k;
   };
-  loop-k-measure = λ now. now.count - now.k;
+  loop-k-2-measure = λ now. now.count - now.k;
 }
 
 abbrev pub pad : goal.pad-given {0}
