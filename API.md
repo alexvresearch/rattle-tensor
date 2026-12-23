@@ -15,6 +15,7 @@ A shape and its cells in row-major order. A shape without axes has one cell.
 | `reshape(shape)` | The same cells in another shape, or `Error::Shape` |
 | `matmul(&other)` | The product of two matrices, or `Error::Mismatch` if the shapes don't fit |
 | `matmul_on(&other, threads)` | The same product, with its rows split over up to `threads` threads |
+| `matmul_each(&other, threads)` | The product of each two matrices at the same place. The last two axes are the matrices, and the axes before them must be the same in both arrays. `Error::Mismatch` if they aren't, or if the matrices don't fit |
 | `combine(op, &other)` | `op` on each pair of cells. Shapes broadcast as in NumPy, or give `Error::Mismatch` |
 | `map(op)` | A function of each cell |
 | `broadcast_to(shape)` | The array repeated to fill a larger shape, or `Error::Mismatch` if it doesn't fit |

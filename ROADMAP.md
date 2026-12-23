@@ -3,9 +3,8 @@
 The aim is a tensor library with gradients and neural network layers, in
 plain Rattle. Each step comes with its proofs.
 
-1. Products of stacked matrices.
-2. Gradients.
-3. Layers, losses and optimizers.
+1. Gradients.
+2. Layers, losses and optimizers.
 
 Where something can only be tested, the
 [proof coverage](CONTRIBUTING.md#proof-coverage) says so.

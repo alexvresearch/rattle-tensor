@@ -47,5 +47,5 @@ case "${1-example}" in
         ;;
     check) ./run test; ./run example; exec ./run prove ;;
     *.rt) compile "$1" ;;
-    *) echo "usage: ./run [example|test|bench [matmul|elementwise|functions|axes|moves]|prove|check|examples/file.rt]" >&2; exit 2 ;;
+    *) echo "usage: ./run [example|test|bench [matmul|elementwise|functions|axes|moves|stacks]|prove|check|examples/file.rt]" >&2; exit 2 ;;
 esac

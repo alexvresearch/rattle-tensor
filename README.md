@@ -29,6 +29,7 @@ operation is proved as it is added.
 | Make an array and read a cell | `Tensor::new`, `get`, `shape`, `data` |
 | Keep the cells and change the shape | `reshape` |
 | Multiply two matrices | `matmul`, `matmul_on` |
+| Multiply stacks of matrices | `matmul_each` |
 | Add, subtract, multiply or divide two arrays, with broadcasting | `combine` |
 | Take the larger or smaller cell, or compare two arrays | `combine` |
 | Apply `exp`, `ln`, `tanh`, `sqrt`, `sigmoid` or `relu` to each cell | `map` |
@@ -102,8 +103,9 @@ don't cover speed.
 ## Speed
 
 `matmul` works on twelve columns and four rows at a time with vector
-instructions. `matmul_on` also splits the rows over threads. Starting threads
-costs more than it saves on small matrices, such as 64 x 64.
+instructions. `matmul_on` also splits the rows over threads. Small matrices,
+such as 64 x 64, stay on one thread, because starting threads costs more than it
+saves.
 
 These are the best times for square matrices in an x86-64 container with eight
 cores on an Apple M4 Pro. That processor emulates x86-64, so other machines
@@ -111,10 +113,20 @@ will differ. NumPy is version 2.3.5 with OpenBLAS.
 
 | Size | One thread | NumPy, one thread | Eight threads | NumPy, eight threads |
 | --- | ---: | ---: | ---: | ---: |
-| 64 x 64 | 28.1 µs | 21.9 µs | 0.24 ms | 21.9 µs |
-| 256 x 256 | 1.59 ms | 1.41 ms | 0.66 ms | 0.19 ms |
-| 512 x 512 | 12 ms | 11 ms | 2.20 ms | 1.47 ms |
-| 1024 x 1024 | 113 ms | 86 ms | 16 ms | 11 ms |
+| 8 x 8 | 0.1 µs | 0.8 µs | 0.1 µs | 0.9 µs |
+| 64 x 64 | 24.0 µs | 21.7 µs | 24.0 µs | 23.9 µs |
+| 256 x 256 | 1.42 ms | 1.28 ms | 0.72 ms | 0.19 ms |
+| 512 x 512 | 12 ms | 9.86 ms | 2.50 ms | 1.47 ms |
+| 1024 x 1024 | 107 ms | 81 ms | 17 ms | 11 ms |
+
+`matmul_each` on stacks of square matrices, on one thread:
+
+| Stack | Time | NumPy |
+| --- | ---: | ---: |
+| 1,000 of 4 x 4 | 70.8 µs | 61.1 µs |
+| 1,000 of 16 x 16 | 0.67 ms | 0.48 ms |
+| 100 of 64 x 64 | 2.63 ms | 2.07 ms |
+| 10 of 256 x 256 | 16 ms | 13 ms |
 
 Operations on every cell, on one thread:
 
@@ -167,7 +179,7 @@ copying, and this library can't:
 | Join two one under the other | 0.2 µs | 1.0 µs | 30.4 µs | 31.8 µs | 0.31 ms | 0.40 ms |
 | Join two side by side | 0.2 µs | 1.4 µs | 29.4 µs | 38.0 µs | 0.30 ms | 0.49 ms |
 
-Run `./run bench` with `matmul`, `elementwise`, `functions`, `axes` or `moves` for this library's
+Run `./run bench` with `matmul`, `elementwise`, `functions`, `axes`, `moves` or `stacks` for this library's
 times, and the Python files in [`benches`](benches) for NumPy's.
 
 ## Contributing
