@@ -1,0 +1,34 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.slopes.crate.given {𝓁} as goal
+use Rattle.slopes.specs as specs
+use Rattle.kernels.specs as kernel_specs
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from native.List use length
+
+abbrev pub back_loop : goal.back_loop-given {0}
+back_loop = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.x.now;
+    each : kernel_specs.Each (specs.backs now.op now.x.now now.y.now now.g.now) now.i now.out;
+  };
+  loop-i-measure = λ now. length now.x - now.i;
+}
+
+abbrev pub left_loop : goal.left_loop-given {0}
+left_loop = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.a.now;
+    each : kernel_specs.Each (specs.backs_left now.op now.a.now now.b.now now.g.now) now.i now.out;
+  };
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub right_loop : goal.right_loop-given {0}
+right_loop = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.a.now;
+    each : kernel_specs.Each (specs.backs_right now.op now.a.now now.b.now now.y.now now.g.now) now.i now.out;
+  };
+  loop-i-measure = λ now. length now.a - now.i;
+}

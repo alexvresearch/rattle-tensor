@@ -1,0 +1,99 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.slopes.crate.needs {𝓁} as goal
+use Rattle.slopes.specs as specs
+use Rattle.kernels.specs as kernel_specs
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from RattleGenerated.Prelude use Some
+from RattleIeee.Float use Float
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, length, length-append
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+pub ruleset default_tactic = (auto)
+
+read : (list : List Float) (i : ℕ) (x : Float) → get_elem? list i ≡ Some x → get_or list i kernel_specs.none ≡ x
+read list i x at =
+    let same = get_elem?-eq-get_or list kernel_specs.none (at_bound list i at) in grind only (same, at)
+
+last-item : (list : List Float) (x : Float) (i : ℕ) → i ≡ length list → kernel_specs.item (list ++ [ x ]) i ≡ x
+last-item list x i is =
+    get_or-append_right list [ x ] kernel_specs.none i (omega only is)
+      ∙ ap (λ it. get_or [ x ] it kernel_specs.none) (let it : i - length list ≡ 0 = omega only is in it)
+
+each-next : (gives : ℕ → Float) (i : ℕ) (out : List Float) (x : Float)
+    → kernel_specs.Each gives i out → kernel_specs.number x ≡ gives i → kernel_specs.Each gives (i + 1) (out ++ [ x ])
+each-next gives i out x before now =
+    let long = before.0 in
+    ( length-append out [ x ] ∙ ap (λ it. it + 1) long
+    , λ k less.
+        let cases : (k < i) ⊎ (k ≡ i) = omega only less in
+        elim cases [
+          | inl old ↦ ap kernel_specs.number (get_or-append out [ x ] kernel_specs.none k (omega only (old, long))) ∙ before.1 k old
+          | inr new ↦ ap kernel_specs.number (last-item out x k (omega only (new, long))) ∙ now ∙ ap gives (sym new)
+          ] )
+
+pub back_loop-loop-i-preserved : goal.back_loop-loop-i-preserved-goal
+back_loop-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let next = known.i.is in
+    let x = read known.args.x.now i known.element-x.value known.element-x.is in
+    let y = read known.args.y.now i known.element-y.value known.element-y.is in
+    let g = read known.args.g.now i known.element-g.value known.element-g.is in
+    let gives = specs.backs known.args.op known.args.x.now known.args.y.now known.args.g.now in
+    let cell : kernel_specs.number known.slope.result ≡ gives i =
+      known.slope.ensures.value
+        ∙ ap (λ it. specs.slope known.args.op it known.element-y.value known.element-g.value) (sym x)
+        ∙ ap (λ it. specs.slope known.args.op (kernel_specs.item known.args.x.now i) it known.element-g.value) (sym y)
+        ∙ ap (λ it. specs.slope known.args.op (kernel_specs.item known.args.x.now i) (kernel_specs.item known.args.y.now i) it) (sym g) in
+    record {
+      inside = let less = at_bound known.args.x.now i known.element-x.is in omega only (less, next);
+      each = subst (λ n. kernel_specs.Each gives n known.borrow-push.new) (sym next)
+        (subst (kernel_specs.Each gives (i + 1)) (sym known.push.ensures.value)
+          (each-next gives i known.loop-i.out known.slope.result known.loop-i.invariant.each cell));
+    }
+
+pub left_loop-loop-i-preserved : goal.left_loop-loop-i-preserved-goal
+left_loop-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let next = known.i.is in
+    let a = read known.args.a.now i known.element-a.value known.element-a.is in
+    let b = read known.args.b.now i known.element-b.value known.element-b.is in
+    let g = read known.args.g.now i known.element-g.value known.element-g.is in
+    let gives = specs.backs_left known.args.op known.args.a.now known.args.b.now known.args.g.now in
+    let cell : kernel_specs.number known.slope_left.result ≡ gives i =
+      known.slope_left.ensures.value
+        ∙ ap (λ it. specs.slope_left known.args.op it known.element-b.value known.element-g.value) (sym a)
+        ∙ ap (λ it. specs.slope_left known.args.op (kernel_specs.item known.args.a.now i) it known.element-g.value) (sym b)
+        ∙ ap (λ it. specs.slope_left known.args.op (kernel_specs.item known.args.a.now i) (kernel_specs.item known.args.b.now i) it) (sym g) in
+    record {
+      inside = let less = at_bound known.args.a.now i known.element-a.is in omega only (less, next);
+      each = subst (λ n. kernel_specs.Each gives n known.borrow-push.new) (sym next)
+        (subst (kernel_specs.Each gives (i + 1)) (sym known.push.ensures.value)
+          (each-next gives i known.loop-i.out known.slope_left.result known.loop-i.invariant.each cell));
+    }
+
+pub right_loop-loop-i-preserved : goal.right_loop-loop-i-preserved-goal
+right_loop-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let next = known.i.is in
+    let a = read known.args.a.now i known.element-a.value known.element-a.is in
+    let b = read known.args.b.now i known.element-b.value known.element-b.is in
+    let y = read known.args.y.now i known.element-y.value known.element-y.is in
+    let g = read known.args.g.now i known.element-g.value known.element-g.is in
+    let gives = specs.backs_right known.args.op known.args.a.now known.args.b.now known.args.y.now known.args.g.now in
+    let cell : kernel_specs.number known.slope_right.result ≡ gives i =
+      known.slope_right.ensures.value
+        ∙ ap (λ it. specs.slope_right known.args.op it known.element-b.value known.element-y.value known.element-g.value) (sym a)
+        ∙ ap (λ it. specs.slope_right known.args.op (kernel_specs.item known.args.a.now i) it known.element-y.value known.element-g.value) (sym b)
+        ∙ ap (λ it. specs.slope_right known.args.op (kernel_specs.item known.args.a.now i) (kernel_specs.item known.args.b.now i) it known.element-g.value) (sym y)
+        ∙ ap (λ it. specs.slope_right known.args.op (kernel_specs.item known.args.a.now i) (kernel_specs.item known.args.b.now i) (kernel_specs.item known.args.y.now i) it) (sym g) in
+    record {
+      inside = let less = at_bound known.args.a.now i known.element-a.is in omega only (less, next);
+      each = subst (λ n. kernel_specs.Each gives n known.borrow-push.new) (sym next)
+        (subst (kernel_specs.Each gives (i + 1)) (sym known.push.ensures.value)
+          (each-next gives i known.loop-i.out known.slope_right.result known.loop-i.invariant.each cell));
+    }

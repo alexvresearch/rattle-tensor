@@ -1,0 +1,56 @@
+use kernels::{map, zip, Binary, Unary};
+use slopes::{back, back_left, back_right};
+
+const UNARY: [Unary; 8] =
+    [Unary::Negate, Unary::Abs, Unary::Sqrt, Unary::Exp, Unary::Ln, Unary::Tanh, Unary::Sigmoid, Unary::Relu];
+const BINARY: [Binary; 9] = [
+    Binary::Add, Binary::Sub, Binary::Mul, Binary::Div, Binary::Max, Binary::Min, Binary::Less, Binary::AtMost, Binary::Equal,
+];
+
+fn main() {
+    let step = 1e-6;
+    let g = 1.75;
+    let near = |a: f64, b: f64| (a - b).abs() <= 1e-6 * (1.0 + a.abs().max(b.abs()));
+    // Each slope against the change over a small step to both sides.
+    for op in UNARY {
+        for x in [-3.0, -0.7, -0.01, 0.01, 0.4, 1.0, 2.5, 6.0] {
+            if x < 0.0 && matches!(op, Unary::Sqrt | Unary::Ln) { continue; }
+            // A step must stay small beside the number.
+            let step = step * f64::min(1.0, f64::abs(x));
+            let up = map(op, &[x + step])[0];
+            let down = map(op, &[x - step])[0];
+            let made = back(op, &[x], &map(op, &[x]), &[g])[0];
+            assert!(near(made, g * (up - down) / (2.0 * step)), "{op:?} at {x}: {made}");
+        }
+    }
+    for op in BINARY {
+        for a in [-3.0, -0.7, 0.4, 1.0, 2.5] {
+            for b in [-2.0, -0.3, 0.6, 1.5, 4.0] {
+                let y = zip(op, &[a], &[b]);
+                let left = back_left(op, &[a], &[b], &[g])[0];
+                let right = back_right(op, &[a], &[b], &y, &[g])[0];
+                let a_change = zip(op, &[a + step], &[b])[0] - zip(op, &[a - step], &[b])[0];
+                let b_change = zip(op, &[a], &[b + step])[0] - zip(op, &[a], &[b - step])[0];
+                assert!(near(left, g * a_change / (2.0 * step)), "{op:?} left at {a}, {b}: {left}");
+                assert!(near(right, g * b_change / (2.0 * step)), "{op:?} right at {a}, {b}: {right}");
+            }
+        }
+    }
+    // Zero has no slope from both sides, so the choice is zero.
+    assert_eq!(back(Unary::Abs, &[0.0], &[0.0], &[g]), [0.0]);
+    assert_eq!(back(Unary::Relu, &[0.0], &[0.0], &[g]), [0.0]);
+    // The change goes to the cell that is kept, and to the right one on a tie.
+    let nan = f64::NAN;
+    for op in [Binary::Max, Binary::Min] {
+        let (a, b) = ([nan, 1.0, 2.0, nan], [1.0, nan, 2.0, nan]);
+        let y = zip(op, &a, &b);
+        assert_eq!(back_left(op, &a, &b, &[g; 4]), [0.0, g, 0.0, g]);
+        assert_eq!(back_right(op, &a, &b, &y, &[g; 4]), [g, 0.0, g, 0.0]);
+    }
+    assert!(back(Unary::Exp, &[], &[], &[]).is_empty());
+    let many: Vec<f64> = (0..1000).map(|i| i as f64 / 100.0).collect();
+    let y = map(Unary::Tanh, &many);
+    let all = back(Unary::Tanh, &many, &y, &many);
+    for i in 0..1000 { assert_eq!(all[i], many[i] * (1.0 - y[i] * y[i])); }
+    println!("slopes ok");
+}

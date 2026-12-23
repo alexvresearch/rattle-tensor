@@ -1,0 +1,177 @@
+//! How a change in a result passes back to the cells that it came from.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use kernels::{Binary, Unary};
+use std::num::MaybeNan;
+
+ghost { use Rattle.kernels.specs as kernel_specs };
+ghost { from native.List use length };
+ghost { from std.Path use ◌≡◌ };
+
+/// A plain float with the same value. Which NaN it gives isn't promised.
+#[inline(always)]
+fn plain(value: MaybeNan<f64>) -> f64
+    ensures { kernel_specs.number result ≡ value }
+{
+    f64::from_bits(value.to_bits())
+}
+
+/// The slope at a cell `x` with the result `y`, times `g`.
+#[inline(always)]
+fn slope(op: Unary, x: f64, y: f64, g: f64) -> f64
+    ensures { kernel_specs.number result ≡ specs.slope op x y g }
+{
+    let (a, b, c) = (MaybeNan::new(x), MaybeNan::new(y), MaybeNan::new(g));
+    let one = MaybeNan::new(1.0);
+    match op {
+        Unary::Negate => -g,
+        Unary::Abs => if 0.0 < x { g } else if x < 0.0 { -g } else { 0.0 },
+        Unary::Sqrt => plain(c / (b + b)),
+        Unary::Exp => plain(c * b),
+        Unary::Ln => plain(c / a),
+        Unary::Tanh => plain(c * (one - b * b)),
+        Unary::Sigmoid => plain(c * (b * (one - b))),
+        Unary::Relu => if 0.0 < x { g } else { 0.0 },
+    }
+}
+
+/// The slope in the left cell, times `g`.
+#[inline(always)]
+fn slope_left(op: Binary, a: f64, b: f64, g: f64) -> f64
+    ensures { kernel_specs.number result ≡ specs.slope_left op a b g }
+{
+    match op {
+        Binary::Add => g,
+        Binary::Sub => g,
+        Binary::Mul => plain(MaybeNan::new(g) * MaybeNan::new(b)),
+        Binary::Div => plain(MaybeNan::new(g) / MaybeNan::new(b)),
+        Binary::Max => if b < a || b.is_nan() { g } else { 0.0 },
+        Binary::Min => if a < b || b.is_nan() { g } else { 0.0 },
+        Binary::Less => 0.0,
+        Binary::AtMost => 0.0,
+        Binary::Equal => 0.0,
+    }
+}
+
+/// The slope in the right cell with the result `y`, times `g`.
+#[inline(always)]
+fn slope_right(op: Binary, a: f64, b: f64, y: f64, g: f64) -> f64
+    ensures { kernel_specs.number result ≡ specs.slope_right op a b y g }
+{
+    match op {
+        Binary::Add => g,
+        Binary::Sub => -g,
+        Binary::Mul => plain(MaybeNan::new(g) * MaybeNan::new(a)),
+        Binary::Div => plain(MaybeNan::new(-g) * MaybeNan::new(y) / MaybeNan::new(b)),
+        Binary::Max => if b < a || b.is_nan() { 0.0 } else { g },
+        Binary::Min => if a < b || b.is_nan() { 0.0 } else { g },
+        Binary::Less => 0.0,
+        Binary::AtMost => 0.0,
+        Binary::Equal => 0.0,
+    }
+}
+
+/// Pass `g` back through a function of each cell of `x` that gave `y`.
+pub fn back(op: Unary, x: &[f64], y: &[f64], g: &[f64]) -> Vec<f64>
+    requires results { length y.now ≡ length x.now }
+    requires changes { length g.now ≡ length x.now }
+    ensures { kernel_specs.Each (specs.backs op x.now y.now g.now) (length x.now) result }
+{
+    match op {
+        Unary::Negate => back_loop(Unary::Negate, x, y, g),
+        Unary::Abs => back_loop(Unary::Abs, x, y, g),
+        Unary::Sqrt => back_loop(Unary::Sqrt, x, y, g),
+        Unary::Exp => back_loop(Unary::Exp, x, y, g),
+        Unary::Ln => back_loop(Unary::Ln, x, y, g),
+        Unary::Tanh => back_loop(Unary::Tanh, x, y, g),
+        Unary::Sigmoid => back_loop(Unary::Sigmoid, x, y, g),
+        Unary::Relu => back_loop(Unary::Relu, x, y, g),
+    }
+}
+
+#[inline(always)]
+fn back_loop(op: Unary, x: &[f64], y: &[f64], g: &[f64]) -> Vec<f64>
+    requires results { length y.now ≡ length x.now }
+    requires changes { length g.now ≡ length x.now }
+    ensures { kernel_specs.Each (specs.backs op x.now y.now g.now) (length x.now) result }
+{
+    let mut out = Vec::with_capacity(x.len());
+    let mut i = 0usize;
+    while i < x.len() {
+        out.push(slope(op, x[i], y[i], g[i]));
+        i += 1;
+    }
+    out
+}
+
+/// Pass `g` back to the left cells of an operation on each pair.
+pub fn back_left(op: Binary, a: &[f64], b: &[f64], g: &[f64]) -> Vec<f64>
+    requires pairs { length b.now ≡ length a.now }
+    requires changes { length g.now ≡ length a.now }
+    ensures { kernel_specs.Each (specs.backs_left op a.now b.now g.now) (length a.now) result }
+{
+    match op {
+        Binary::Add => left_loop(Binary::Add, a, b, g),
+        Binary::Sub => left_loop(Binary::Sub, a, b, g),
+        Binary::Mul => left_loop(Binary::Mul, a, b, g),
+        Binary::Div => left_loop(Binary::Div, a, b, g),
+        Binary::Max => left_loop(Binary::Max, a, b, g),
+        Binary::Min => left_loop(Binary::Min, a, b, g),
+        Binary::Less => left_loop(Binary::Less, a, b, g),
+        Binary::AtMost => left_loop(Binary::AtMost, a, b, g),
+        Binary::Equal => left_loop(Binary::Equal, a, b, g),
+    }
+}
+
+#[inline(always)]
+fn left_loop(op: Binary, a: &[f64], b: &[f64], g: &[f64]) -> Vec<f64>
+    requires pairs { length b.now ≡ length a.now }
+    requires changes { length g.now ≡ length a.now }
+    ensures { kernel_specs.Each (specs.backs_left op a.now b.now g.now) (length a.now) result }
+{
+    let mut out = Vec::with_capacity(a.len());
+    let mut i = 0usize;
+    while i < a.len() {
+        out.push(slope_left(op, a[i], b[i], g[i]));
+        i += 1;
+    }
+    out
+}
+
+/// Pass `g` back to the right cells of an operation on each pair that gave `y`.
+pub fn back_right(op: Binary, a: &[f64], b: &[f64], y: &[f64], g: &[f64]) -> Vec<f64>
+    requires pairs { length b.now ≡ length a.now }
+    requires results { length y.now ≡ length a.now }
+    requires changes { length g.now ≡ length a.now }
+    ensures { kernel_specs.Each (specs.backs_right op a.now b.now y.now g.now) (length a.now) result }
+{
+    match op {
+        Binary::Add => right_loop(Binary::Add, a, b, y, g),
+        Binary::Sub => right_loop(Binary::Sub, a, b, y, g),
+        Binary::Mul => right_loop(Binary::Mul, a, b, y, g),
+        Binary::Div => right_loop(Binary::Div, a, b, y, g),
+        Binary::Max => right_loop(Binary::Max, a, b, y, g),
+        Binary::Min => right_loop(Binary::Min, a, b, y, g),
+        Binary::Less => right_loop(Binary::Less, a, b, y, g),
+        Binary::AtMost => right_loop(Binary::AtMost, a, b, y, g),
+        Binary::Equal => right_loop(Binary::Equal, a, b, y, g),
+    }
+}
+
+#[inline(always)]
+fn right_loop(op: Binary, a: &[f64], b: &[f64], y: &[f64], g: &[f64]) -> Vec<f64>
+    requires pairs { length b.now ≡ length a.now }
+    requires results { length y.now ≡ length a.now }
+    requires changes { length g.now ≡ length a.now }
+    ensures { kernel_specs.Each (specs.backs_right op a.now b.now y.now g.now) (length a.now) result }
+{
+    let mut out = Vec::with_capacity(a.len());
+    let mut i = 0usize;
+    while i < a.len() {
+        out.push(slope_right(op, a[i], b[i], y[i], g[i]));
+        i += 1;
+    }
+    out
+}

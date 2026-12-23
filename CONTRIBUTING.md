@@ -36,6 +36,7 @@ inside its slices, not to overflow an integer and not to panic. `shapes` and
 | `broadcast_to` | The shape is the one asked for, and each cell repeats the source cell at its index. |
 | `scale` | The shape is kept, and each cell is one rounded operation on its input. |
 | `sum` | Eight sums that each take every eighth cell, added in order from zero, and then the cells that are left. |
+| `slopes`, not public yet | Each cell is the change in the result times the slope that `slopes/specs` writes down, with one rounding for each step. That these formulas are the derivatives is only tested, against small numeric steps. |
 | `broadcast` | Each axis agrees with both shapes, where missing axes count as one. |
 
 The contracts name the exact 64-bit floating-point operations and their order.

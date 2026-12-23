@@ -1,0 +1,59 @@
+from Prim.Native.Nat use ℕ
+from Rattle.kernels.specs use item, none, number, one
+from Rattle.kernels.types use
+    Abs, Add, AtMost, Binary, Div, Equal, Exp, Less, Ln, Max, Min, Mul, Negate, Relu, Sigmoid, Sqrt, Sub, Tanh, Unary
+from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, binary64, is_nan, neg
+from std.Bool use Bool, cond, ◌||◌
+from std.List use List
+
+-- The slope of a function at `x`, where it gives `y`, times `g`. Each step is
+-- rounded once. `Abs` and `Relu` have slope zero at zero.
+abbrev pub slope : Unary → (x y g : Float) → Float
+slope Negate x y g = number (neg g)
+slope Abs x y g = cond (lt none x) (number g) (cond (lt x none) (number (neg g)) none)
+slope Sqrt x y g = div binary64 (number g) (add binary64 (number y) (number y))
+slope Exp x y g = mul binary64 (number g) (number y)
+slope Ln x y g = div binary64 (number g) (number x)
+slope Tanh x y g = mul binary64 (number g) (sub binary64 one (mul binary64 (number y) (number y)))
+slope Sigmoid x y g = mul binary64 (number g) (mul binary64 (number y) (sub binary64 one (number y)))
+slope Relu x y g = cond (lt none x) (number g) none
+
+-- Whether `Max` or `Min` gives its left cell, as `greatest` and `least` choose.
+-- They give the right one when the two are equal.
+abbrev pub keeps_left : (before : Bool) (b : Float) → Bool
+keeps_left before b = before || is_nan b
+
+-- The slope of an operation in its left cell, times `g`. A test has slope zero.
+abbrev pub slope_left : Binary → (a b g : Float) → Float
+slope_left Add a b g = number g
+slope_left Sub a b g = number g
+slope_left Mul a b g = mul binary64 (number g) (number b)
+slope_left Div a b g = div binary64 (number g) (number b)
+slope_left Max a b g = cond (keeps_left (lt b a) b) (number g) none
+slope_left Min a b g = cond (keeps_left (lt a b) b) (number g) none
+slope_left Less a b g = none
+slope_left AtMost a b g = none
+slope_left Equal a b g = none
+
+-- The slope of an operation in its right cell, where it gives `y`, times `g`.
+abbrev pub slope_right : Binary → (a b y g : Float) → Float
+slope_right Add a b y g = number g
+slope_right Sub a b y g = number (neg g)
+slope_right Mul a b y g = mul binary64 (number g) (number a)
+slope_right Div a b y g = div binary64 (mul binary64 (number (neg g)) (number y)) (number b)
+slope_right Max a b y g = cond (keeps_left (lt b a) b) none (number g)
+slope_right Min a b y g = cond (keeps_left (lt a b) b) none (number g)
+slope_right Less a b y g = none
+slope_right AtMost a b y g = none
+slope_right Equal a b y g = none
+
+abbrev pub backs : Unary → (x y g : List Float) → ℕ → Float
+backs op x y g i = slope op (item x i) (item y i) (item g i)
+
+abbrev pub backs_left : Binary → (a b g : List Float) → ℕ → Float
+backs_left op a b g i = slope_left op (item a i) (item b i) (item g i)
+
+abbrev pub backs_right : Binary → (a b y g : List Float) → ℕ → Float
+backs_right op a b y g i = slope_right op (item a i) (item b i) (item y i) (item g i)

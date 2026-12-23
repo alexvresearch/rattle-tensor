@@ -2,6 +2,7 @@
 crates='shapes
 kernels
 workers kernels
+slopes kernels
 stretching kernels,shapes
 tensors kernels,shapes,stretching,workers'
 
