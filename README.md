@@ -38,6 +38,7 @@ operation is proved as it is added.
 | Join two arrays along an axis | `join` |
 | Take sums, extremes or means along an axis | `fold`, `mean` |
 | Fold all cells into one | `fold_all`, `sum` |
+| Add an array up into a smaller shape | `sum_to` |
 | Repeat an array to fill a larger shape | `broadcast_to` |
 | Do the same with one number | `scale` |
 | Add up all cells | `sum` |

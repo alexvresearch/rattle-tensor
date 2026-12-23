@@ -31,6 +31,7 @@ inside its slices, not to overflow an integer and not to panic. `shapes` and
 | `slice` | Place `i` is kept exactly when `start + i * step` is before `end`, and holds the cell from there. The other axes don't change. |
 | `join` | The other axes agree and the two lengths add up. Before the first length, each cell is from the first array, and after it, from the second. |
 | `fold`, `mean` | The axis gets length one, and the others are kept. At each index, the cell folds the cells along the axis in the stated order, with one rounding for each step. `mean` divides by the length, rounded once more. |
+| `sum_to` | The shape is the one asked for and can be repeated to fill the array. The cells are `Sum` folds along each axis that has length one there, from the first axis to the last. |
 | `fold_all` | The fold of all cells, in the order that `sum` states. |
 | `map` | The shape is kept. `Exp`, `Ln` and `Tanh` give the float nearest to a number within a part in 2^56 of the real value, except that the smallest results may round twice. `Sigmoid` is one rounded sum and one rounded quotient around `Exp`. The others are exact, or rounded once. |
 | `broadcast_to` | The shape is the one asked for, and each cell repeats the source cell at its index. |

@@ -6,7 +6,7 @@ use Rattle.shapes.specs as shape_specs
 use Rattle.stretching.specs as stretch_specs
 use Rattle.workers.specs as worker_specs
 use Rattle.tensors.specs as specs
-from Rattle.kernels.types use Binary, fold-Fold as Fold
+from Rattle.kernels.types use Binary, fold-Fold as Fold, Sum
 from Rattle.stretching.specs.Covering use covers-left, covers-right, source-whole
 from Rattle.shapes.specs.Places use
     after-inside, before-inside, cells-split, drop-set-same, place-inside, place-split, take-set-same,
@@ -961,3 +961,63 @@ impl-Tensor-matmul_each-returns-clause-products known it is =
       (front, rows, inner, cols, a-is, b-is, to, stacked) in
     let same-it : it ≡ record { shape = known.borrow-push-2.new; values = out; } = grind only is in
     subst (λ x. specs.Products known.args.self.now.shape left known.args.other.now.shape right x.shape x.values) (sym same-it) made
+
+-- ---- Sums into a smaller shape
+
+pub impl-Tensor-sum_to-loop-axis-preserved : goal.impl-Tensor-sum_to-loop-axis-preserved-goal
+impl-Tensor-sum_to-loop-axis-preserved known =
+    let axis = known.loop-axis.axis in
+    let own = known.pad-own.result in
+    let mid = known.loop-axis.so_far.shape in
+    let cells = known.loop-axis.so_far.values in
+    let to = known.if-deref-eq1.so_far-shape in
+    let out = known.if-deref-eq1.so_far-values in
+    let test = known.loop-axis-test.is in
+    let next = known.axis.is in
+    let own-is : get_or own axis 0 ≡ known.element-value.value =
+      ap (λ it. get_or it axis 0) (sym known.deref-4.ensures.value) ∙ nat-read known.deref-4.result.now axis known.element-value.value known.element-value.is in
+    let reduces : specs.Reduces own axis mid cells to out = elim known.if-deref-eq1.branch [
+      | inl way ↦
+        let single : get_or own axis 0 ≡ 1 = own-is ∙ way.if-deref-eq1.is in
+        let mid-is : get_or mid axis 0 ≡ way.element-value-2.value =
+          ap (λ it. get_or it axis 0) (sym way.deref-then-deref-eq1.ensures.value)
+            ∙ nat-read way.deref-then-deref-eq1.result.now axis way.element-value-2.value way.element-value-2.is in
+        elim way.if-deref-ne1.branch [
+          | inl add ↦
+            inl (single,
+              subst (λ x. specs.Folded Sum axis mid cells x out) (sym (way.so_far-shape-is ∙ add.so_far-shape-is))
+                (subst (λ x. specs.Folded Sum axis mid cells add.in-Ok.field-0.shape x) (sym (way.so_far-values-is ∙ add.so_far-values-is))
+                  (add.fold.ensures.folded add.in-Ok.field-0 add.in-Ok.is)))
+          | inr keep ↦ inr (inr (mid-is ∙ keep.if-deref-ne1.is), way.so_far-shape-is ∙ keep.so_far-shape-is, way.so_far-values-is ∙ keep.so_far-values-is)
+          ]
+      | inr way ↦
+        let wide : get_or own axis 0 ≢ 1 = λ is. way.if-deref-eq1.is (sym own-is ∙ is) in
+        inr (inl wide, way.so_far-shape-is, way.so_far-values-is)
+      ] in
+    record {
+      inside = omega only (test, next);
+      reduced = subst (λ n. specs.Reduced own n known.args.self.now.shape known.args.self.now.values to out)
+        (sym (next ∙ (let it : axis + 1 ≡ suc axis = omega in it))) (mid, cells, known.loop-axis.invariant.reduced, reduces);
+    }
+
+pub impl-Tensor-sum_to-returns-clause-summed : goal.impl-Tensor-sum_to-returns-clause-summed-goal
+impl-Tensor-sum_to-returns-clause-summed known it is =
+    let shape = known.args.self.now.shape in
+    let values = known.args.self.now.values in
+    let to = known.args.shape in
+    let kept = known.new.ensures.kept it is in
+    let before = known.loop-axis.invariant in
+    let inside = before.inside in
+    let test = known.loop-axis-test.is in
+    let end : known.loop-axis.axis ≡ length shape = let long = known.len-rank.ensures.value in omega only (inside, test, long) in
+    let own : known.pad-own.result ≡ stretch_specs.padded to (length shape) =
+      known.pad-own.ensures.value ∙ ap₂ stretch_specs.padded known.deref-3.ensures.value known.len-rank.ensures.value in
+    let covers : stretch_specs.Covers to shape =
+      subst (λ x. stretch_specs.Covers x shape) known.deref.ensures.value
+        (subst (stretch_specs.Covers known.deref.result.now) known.deref-2.ensures.value (known.covers.ensures.value known.if-not-covers.is)) in
+    let last = known.loop-axis.so_far.shape in
+    let reduced : specs.Reduced (stretch_specs.padded to (length shape)) (length shape) shape values last it.values =
+      subst (λ x. specs.Reduced x (length shape) shape values last it.values) own
+        (subst (λ n. specs.Reduced known.pad-own.result n shape values last it.values) end
+          (subst (specs.Reduced known.pad-own.result known.loop-axis.axis shape values last) (sym kept.1) before.reduced)) in
+    (kept.0, subst (λ x. specs.Summed shape values x it.values) (sym kept.0) (covers, last, reduced))

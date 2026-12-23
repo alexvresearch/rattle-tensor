@@ -25,6 +25,7 @@ A shape and its cells in row-major order. A shape without axes has one cell.
 | `join(other, axis)` | This array and then the other along one axis. `Error::Mismatch` if there is no such axis or another axis differs |
 | `fold(op, axis)` | The cells along an axis folded into one. The axis stays, with length one, so the result broadcasts against the array. `Error::Mismatch` if there is no such axis |
 | `mean(axis)` | The sum along an axis over its length. The axis stays, with length one |
+| `sum_to(shape)` | The reverse of `broadcast_to`: cells that would repeat one cell of `shape` are added into it. `Error::Mismatch` if `shape` can't be repeated to fill the array |
 | `fold_all(op)` | All cells folded into one |
 | `sum()` | All cells added up. Eight running sums each take every eighth cell, and are then added in order with the cells that are left. An empty array gives zero |
 

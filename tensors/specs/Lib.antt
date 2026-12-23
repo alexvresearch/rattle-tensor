@@ -1,15 +1,16 @@
-from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.kernels.types use Binary, fold-Fold as Fold, Sum
 from Rattle.kernels.specs use along, apply, item, listed, number
 from Rattle.shapes.specs use Broadcast, Inside, cells, place, swap
 from Rattle.workers.specs use Stacked
-from Rattle.stretching.specs use Covers, source
+from Rattle.stretching.specs use Covers, padded, source
 from RattleIeee.Arithmetic use div
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64
 from RattleIntegers.Integer use pos
 from native.List use drop, get_or, length, set
 from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use ◌≢◌, ◌⊎◌
 from std.Path use ◌≡◌
 
 -- The cell of an array at an index of a shape that it's repeated to fill.
@@ -82,3 +83,21 @@ Products a left b right to out =
     (front : List ℕ) × (rows : ℕ) × (inner : ℕ) × (cols : ℕ)
       × (a ≡ front ++ rows ∷ inner ∷ []) × (b ≡ front ++ inner ∷ cols ∷ []) × (to ≡ front ++ rows ∷ cols ∷ [])
       × Stacked (cells front) rows inner cols left right out
+
+-- One axis of a sum into a smaller shape. It's added up if it has length one
+-- there, and else kept. An axis that already has length one is kept too.
+abbrev pub Reduces : (own : List ℕ) (axis : ℕ) (shape : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
+Reduces own axis shape values to out =
+    ((get_or own axis 0 ≡ 1) × Folded Sum axis shape values to out)
+      ⊎ (((get_or own axis 0 ≢ 1) ⊎ (get_or shape axis 0 ≡ 1)) × (to ≡ shape) × (out ≡ values))
+
+-- The first `count` axes, one after the other.
+abbrev pub Reduced : (own : List ℕ) (count : ℕ) (shape : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
+Reduced own zero shape values to out = (to ≡ shape) × (out ≡ values)
+Reduced own (suc count) shape values to out =
+    (mid : List ℕ) × (cells : List Float) × Reduced own count shape values mid cells × Reduces own count mid cells to out
+
+-- `out` adds up the cells of `values` that repeat the same cell of the shape `to`.
+abbrev pub Summed : (shape : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
+Summed shape values to out =
+    Covers to shape × (last : List ℕ) × Reduced (padded to (length shape)) (length shape) shape values last out

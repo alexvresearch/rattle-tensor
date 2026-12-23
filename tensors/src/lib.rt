@@ -257,6 +257,35 @@ impl Tensor {
         Ok(sums.scale(Binary::Div, count_of(self.shape[axis])))
     }
 
+    /// Add the cells up into a smaller shape, the reverse of `broadcast_to`. All
+    /// cells that would repeat one cell of `shape` are added into it, one axis
+    /// after the other.
+    pub fn sum_to(&self, shape: Vec<usize>) -> Result<Self, Error>
+        ensures summed {
+            (it : _) → result ≡ Ok it
+              → (it.shape ≡ «shape») × specs.Summed self.now.shape self.now.values it.shape it.values
+        }
+    {
+        if !stretching::covers(&shape, &self.shape) { return Err(Error::Mismatch); }
+        let rank = self.shape.len();
+        let own = stretching::pad(&shape, rank);
+        let mut so_far = self.clone();
+        let mut axis = 0usize;
+        while axis < rank {
+            if own[axis] == 1 {
+                if axis >= so_far.shape.len() { return Err(Error::Shape); }
+                if so_far.shape[axis] != 1 {
+                    so_far = match so_far.fold(Fold::Sum, axis) {
+                        Ok(next) => next,
+                        Err(error) => return Err(error),
+                    };
+                }
+            }
+            axis += 1;
+        }
+        Tensor::new(shape, so_far.values)
+    }
+
     /// Fold all cells into one. Eight folds each take every eighth cell, and then
     /// they and the cells that are left are folded in order.
     pub fn fold_all(&self, op: Fold) -> f64

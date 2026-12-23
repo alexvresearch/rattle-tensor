@@ -29,6 +29,7 @@ fn main() {
     moves();
     joins();
     stacks();
+    sums_to();
     println!("tensors ok");
 }
 
@@ -252,4 +253,36 @@ fn stacks() {
     assert_eq!(zeros(vec![2, 3, 3]).matmul_each(&zeros(vec![3, 3, 3]), 1), Err(Error::Mismatch));
     assert_eq!(zeros(vec![3, 3]).matmul_each(&zeros(vec![1, 3, 3]), 1), Err(Error::Mismatch));
     assert_eq!(zeros(vec![3]).matmul_each(&zeros(vec![3]), 1), Err(Error::Mismatch));
+}
+
+/// Compare sums into a smaller shape with a slow version that adds each cell.
+fn sums_to() {
+    let pairs: [(&[usize], &[usize]); 13] = [
+        (&[3, 4], &[3, 4]), (&[3, 4], &[4]), (&[3, 4], &[1, 4]), (&[3, 4], &[3, 1]), (&[3, 4], &[]), (&[3, 4], &[1]),
+        (&[2, 3, 4], &[3, 1]), (&[2, 3, 4], &[2, 1, 4]), (&[2, 1, 4], &[1, 1]), (&[0, 3], &[3]), (&[3, 0], &[3, 1]),
+        (&[2, 3, 2, 5], &[1, 3, 1, 5]), (&[], &[]),
+    ];
+    for (from, to) in pairs {
+        let count = from.iter().product::<usize>();
+        // These are whole numbers, so every order gives the same sum.
+        let a = Tensor::new(from.to_vec(), (0..count).map(|i| ((i * 37 + 11) % 101) as f64 - 50.0).collect()).unwrap();
+        let out = a.sum_to(to.to_vec()).unwrap();
+        assert_eq!(out.shape(), to);
+        let mut want = vec![0.0; to.iter().product::<usize>()];
+        for cell in 0..count {
+            let index = index_of(from, cell);
+            let mut at = 0;
+            for (k, size) in to.iter().enumerate() {
+                at = at * size + if *size == 1 { 0 } else { index[from.len() - to.len() + k] };
+            }
+            want[at] += a.data()[cell];
+        }
+        assert_eq!(out.data(), &want[..]);
+        // It undoes the shape of a repeat, and adds up the repeats.
+        let ones = Tensor::new(to.to_vec(), vec![1.0; want.len()]).unwrap();
+        let wide = ones.broadcast_to(from.to_vec()).unwrap().sum_to(to.to_vec()).unwrap();
+        if count > 0 { assert_eq!(wide, ones.scale(Binary::Mul, (count / want.len()) as f64)); }
+    }
+    let a = Tensor::new(vec![3, 4], vec![1.0; 12]).unwrap();
+    for bad in [vec![3], vec![2, 4], vec![1, 3, 4], vec![0]] { assert_eq!(a.sum_to(bad), Err(Error::Mismatch)); }
 }

@@ -12,7 +12,7 @@ ghost { from std.List use ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
 /// The shape with ones put before it, up to `rank` axes.
-fn pad(shape: &[usize], rank: usize) -> Vec<usize>
+pub fn pad(shape: &[usize], rank: usize) -> Vec<usize>
     requires { length shape.now ≤ rank }
     ensures { result ≡ specs.padded shape.now rank }
 {
