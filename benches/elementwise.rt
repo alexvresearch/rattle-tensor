@@ -1,0 +1,34 @@
+//! Times operations on every cell. Prints the operation, the number of cells
+//! and the best time in nanoseconds.
+
+use std::hint::black_box;
+use std::time::Instant;
+use tensor::{Binary, Tensor};
+
+fn list(n: usize, step: usize) -> Tensor {
+    let values = (0..n).map(|i| ((i * step) % 1000 + 1) as f64 / 1000.0).collect();
+    Tensor::new(vec![n], values).unwrap()
+}
+
+fn best<T: Drop>(name: &str, n: usize, mut run: impl FnMut() -> T + Drop) {
+    let start = Instant::now();
+    let mut best = u128::MAX;
+    let mut runs = 0usize;
+    while runs < 3 || (start.elapsed().as_millis() < 300 && runs < 10_000) {
+        let one = Instant::now();
+        black_box(run());
+        best = best.min(one.elapsed().as_nanos());
+        runs += 1;
+    }
+    println!("{name} {n} {best}");
+}
+
+fn main() {
+    for n in [1_000usize, 100_000, 1_000_000] {
+        let (a, b) = (list(n, 7919), list(n, 104729));
+        best("add", n, || black_box(&a).combine(Binary::Add, black_box(&b)).unwrap());
+        best("divide", n, || black_box(&a).combine(Binary::Div, black_box(&b)).unwrap());
+        best("scale", n, || black_box(&a).scale(Binary::Mul, black_box(1.5)));
+        best("sum", n, || black_box(&a).sum());
+    }
+}

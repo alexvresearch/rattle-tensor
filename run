@@ -28,7 +28,7 @@ compile() {
 case "${1-example}" in
     example) compile examples/quickstart.rt ;;
     bench)
-        compile benches/matmul.rt release |
+        compile "benches/${2-matmul}.rt" release |
             docker run --rm -i --network none --cap-drop ALL --platform linux/amd64 "$image" \
                 sh -c 'cat >/tmp/app; chmod +x /tmp/app; exec /tmp/app'
         ;;
@@ -47,5 +47,5 @@ case "${1-example}" in
         ;;
     check) ./run test; ./run example; exec ./run prove ;;
     *.rt) compile "$1" ;;
-    *) echo "usage: ./run [example|test|bench|prove|check|examples/file.rt]" >&2; exit 2 ;;
+    *) echo "usage: ./run [example|test|bench [matmul|elementwise]|prove|check|examples/file.rt]" >&2; exit 2 ;;
 esac
