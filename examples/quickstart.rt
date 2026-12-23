@@ -1,0 +1,15 @@
+use tensor::{Binary, Tensor};
+
+fn main() {
+    // Two orders, each with a count of three products.
+    let orders = Tensor::new(vec![2, 3], vec![1.0, 0.0, 2.0, 3.0, 1.0, 0.0]).unwrap();
+    // The price and weight of each product.
+    let products = Tensor::new(vec![3, 2], vec![4.0, 0.5, 10.0, 2.0, 2.5, 0.25]).unwrap();
+
+    let totals = orders.matmul(&products).unwrap();
+    println!("{:?} {:?}", totals.shape(), totals.data());
+
+    let half = totals.scale(Binary::Mul, 0.5);
+    println!("{:?}", half.get(&[1, 0]));
+    println!("{}", totals.sum());
+}
