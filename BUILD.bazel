@@ -7,6 +7,7 @@ rattle_library(
         "//kernels:kernels",
         "//shapes:shapes",
         "//tensors:tensors",
+        "//workers:workers",
         "@rattle//library/std",
     ],
 )

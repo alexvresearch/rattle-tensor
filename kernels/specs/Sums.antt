@@ -1,0 +1,16 @@
+-- Facts about sums of products.
+use Rattle.kernels.specs as specs
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from RattleIeee.Arithmetic use mul_add
+from RattleIeee.Float use Float, binary64
+from std.Path use ◌≡◌, ◌∙◌, ap, refl
+
+-- Sums of equal terms are equal.
+pub same-chain : (a b x y : ℕ → Float) (n : ℕ)
+    → ((k : ℕ) → k < n → a k ≡ x k) → ((k : ℕ) → k < n → b k ≡ y k) → specs.chain a b n ≡ specs.chain x y n
+same-chain a b x y zero _ _ = refl
+same-chain a b x y (suc n) left right =
+    ap (λ it. mul_add binary64 (specs.number it) (specs.number (b n)) (specs.chain a b n)) (left n omega)
+      ∙ ap (λ it. mul_add binary64 (specs.number (x n)) (specs.number it) (specs.chain a b n)) (right n omega)
+      ∙ ap (mul_add binary64 (specs.number (x n)) (specs.number (y n)))
+          (same-chain a b x y n (λ k less. left k (omega only less)) (λ k less. right k (omega only less)))

@@ -1,0 +1,42 @@
+//! Matrix products on several cores.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use std::thread::join;
+
+ghost { use Rattle.kernels.specs as kernel_specs };
+ghost { from Prim.Native.Nat use ◌*◌, ◌<◌, ◌^◌ };
+ghost { from native.List use length };
+ghost { from std.Path use ◌≡◌ };
+
+/// The matrix product on up to `threads` threads. It is the same on any number.
+pub fn matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usize, threads: usize) -> Vec<f64>
+    requires left { length left.now ≡ rows * inner }
+    requires right { length right.now ≡ inner * cols }
+    requires fits { rows * cols < 2 ^ 64 }
+    ensures { kernel_specs.Product rows inner cols left.now right.now result }
+{
+    if threads < 2 || rows < 8 { return kernels::matmul(left, right, rows, inner, cols); }
+    let half = rows / 8 * 4;
+    let rest = rows - half;
+    let few = threads / 2;
+    let others = threads - few;
+    let (above, below) = left.split_at(half * inner);
+    let (mut top, bottom) = join(
+        ||
+            requires {
+                (length above.now ≡ half.now * inner.now) × (length right.now ≡ inner.now * cols.now) × (half.now * cols.now < 2 ^ 64)
+            }
+            ensures { kernel_specs.Product half.now inner.now cols.now above.now right.now result }
+            { matmul(above, right, half, inner, cols, few) },
+        ||
+            requires {
+                (length below.now ≡ rest.now * inner.now) × (length right.now ≡ inner.now * cols.now) × (rest.now * cols.now < 2 ^ 64)
+            }
+            ensures { kernel_specs.Product rest.now inner.now cols.now below.now right.now result }
+            { matmul(below, right, rest, inner, cols, others) },
+    );
+    top.extend_from_slice(&bottom);
+    top
+}

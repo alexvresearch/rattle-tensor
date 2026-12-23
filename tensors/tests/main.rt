@@ -1,6 +1,10 @@
 use tensors::{Binary, Error, Tensor};
 
 fn main() {
+    let table = |n: usize| Tensor::new(vec![n, n], (0..n * n).map(|i| i as f64 / 7.0).collect()).unwrap();
+    assert_eq!(table(40).matmul_on(&table(40), 6), table(40).matmul(&table(40)));
+    assert_eq!(table(9).matmul_on(&table(8), 2), Err(Error::Mismatch));
+
     let a = Tensor::new(vec![2, 3], vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]).unwrap();
     let b = Tensor::new(vec![3, 2], vec![7.0, 8.0, 9.0, 10.0, 11.0, 12.0]).unwrap();
     let c = a.matmul(&b).unwrap();

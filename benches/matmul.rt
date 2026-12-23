@@ -1,4 +1,5 @@
-//! Times square matrix products. Prints the size and the best time in nanoseconds.
+//! Times square matrix products. Prints the size, the best time on one thread
+//! and the best on eight, in nanoseconds.
 
 use std::hint::black_box;
 use std::time::Instant;
@@ -9,18 +10,22 @@ fn table(n: usize, step: usize) -> Tensor {
     Tensor::new(vec![n, n], values).unwrap()
 }
 
+fn best(a: &Tensor, b: &Tensor, threads: usize) -> u128 {
+    let start = Instant::now();
+    let mut best = u128::MAX;
+    let mut runs = 0usize;
+    while runs < 3 || (start.elapsed().as_millis() < 400 && runs < 10_000) {
+        let one = Instant::now();
+        black_box(black_box(a).matmul_on(black_box(b), threads).unwrap());
+        best = best.min(one.elapsed().as_nanos());
+        runs += 1;
+    }
+    best
+}
+
 fn main() {
     for n in [8usize, 32, 64, 128, 256, 512, 1024] {
         let (a, b) = (table(n, 7919), table(n, 104729));
-        let start = Instant::now();
-        let mut best = u128::MAX;
-        let mut runs = 0usize;
-        while runs < 3 || (start.elapsed().as_millis() < 400 && runs < 10_000) {
-            let one = Instant::now();
-            black_box(black_box(&a).matmul(black_box(&b)).unwrap());
-            best = best.min(one.elapsed().as_nanos());
-            runs += 1;
-        }
-        println!("{n} {best}");
+        println!("{n} {} {}", best(&a, &b, 1), best(&a, &b, 8));
     }
 }

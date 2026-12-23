@@ -28,7 +28,7 @@ operation is proved as it is added.
 | --- | --- |
 | Make an array and read a cell | `Tensor::new`, `get`, `shape`, `data` |
 | Keep the cells and change the shape | `reshape` |
-| Multiply two matrices | `matmul` |
+| Multiply two matrices | `matmul`, `matmul_on` |
 | Add, subtract, multiply or divide two arrays of one shape | `combine` |
 | Do the same with one number | `scale` |
 | Add up all cells | `sum` |
@@ -93,19 +93,23 @@ don't cover speed.
 
 ## Speed
 
-`matmul` works on eight columns and four rows at a time with vector
-instructions. These are the best times for square matrices on one core, in an
-x86-64 container on an Apple M4 Pro. That processor emulates x86-64, so other
-machines will differ. NumPy is version 2.3.5 with OpenBLAS.
+`matmul` works on twelve columns and four rows at a time with vector
+instructions. `matmul_on` also splits the rows over threads. Starting threads
+costs more than it saves on small matrices, such as 64 x 64.
 
-| Size | `matmul` | NumPy |
-| --- | ---: | ---: |
-| 8 x 8 | 0.1 µs | 0.8 µs |
-| 64 x 64 | 28.1 µs | 21.7 µs |
-| 256 x 256 | 1.84 ms | 1.23 ms |
-| 1024 x 1024 | 143 ms | 85.20 ms |
-Run `./run bench` for the first column and
-[`benches/matmul.py`](benches/matmul.py) for the second.
+These are the best times for square matrices in an x86-64 container with eight
+cores on an Apple M4 Pro. That processor emulates x86-64, so other machines
+will differ. NumPy is version 2.3.5 with OpenBLAS.
+
+| Size | One thread | NumPy, one thread | Eight threads | NumPy, eight threads |
+| --- | ---: | ---: | ---: | ---: |
+| 64 x 64 | 28.1 µs | 21.9 µs | 0.24 ms | 21.9 µs |
+| 256 x 256 | 1.59 ms | 1.41 ms | 0.66 ms | 0.19 ms |
+| 512 x 512 | 12 ms | 11 ms | 2.20 ms | 1.47 ms |
+| 1024 x 1024 | 113 ms | 86 ms | 16 ms | 11 ms |
+
+Run `./run bench` for this library's times and
+[`benches/matmul.py`](benches/matmul.py) for NumPy's.
 
 ## Contributing
 

@@ -6,6 +6,7 @@ rattle_library(
     deps = [
         "//shapes:shapes",
         "//kernels:kernels",
+        "//workers:workers",
         "@rattle//library/std",
     ],
 )

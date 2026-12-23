@@ -1,7 +1,8 @@
 # The library's crates in build order, each with the ones that it uses.
 crates='shapes
 kernels
-tensors kernels,shapes'
+workers kernels
+tensors kernels,shapes,workers'
 
 names=$(echo "$crates" | cut -d' ' -f1)
 sources=$(for name in $names; do echo "$name/src"; done)

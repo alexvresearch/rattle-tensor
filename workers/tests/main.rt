@@ -1,0 +1,18 @@
+use workers::matmul;
+
+fn numbers(count: usize, seed: usize) -> Vec<f64> {
+    (0..count).map(|i| ((i * 7919 + seed) % 1009) as f64 / 97.0 - 5.0).collect()
+}
+
+fn main() {
+    for rows in [0usize, 1, 7, 8, 9, 15, 16, 33, 64] {
+        for (inner, cols) in [(0usize, 3usize), (5, 0), (1, 1), (6, 11), (20, 16)] {
+            let (a, b) = (numbers(rows * inner, 3), numbers(inner * cols, 11));
+            let one = kernels::matmul(&a, &b, rows, inner, cols);
+            for threads in [0usize, 1, 2, 3, 5, 8, 100] {
+                assert_eq!(matmul(&a, &b, rows, inner, cols, threads), one);
+            }
+        }
+    }
+    println!("workers ok");
+}

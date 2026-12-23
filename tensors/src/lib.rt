@@ -70,6 +70,16 @@ impl Tensor {
                 × (self.now.shape ≡ rows ∷ inner ∷ []) × (other.now.shape ≡ inner ∷ cols ∷ []) × (it.shape ≡ rows ∷ cols ∷ [])
                 × kernel_specs.Product rows inner cols self.now.values other.now.values it.values
         }
+    { self.matmul_on(other, 1) }
+
+    /// The same product on up to `threads` threads.
+    pub fn matmul_on(&self, other: &Tensor, threads: usize) -> Result<Self, Error>
+        ensures product {
+            (it : _) → result ≡ Ok it
+              → (rows : ℕ) × (inner : ℕ) × (cols : ℕ)
+                × (self.now.shape ≡ rows ∷ inner ∷ []) × (other.now.shape ≡ inner ∷ cols ∷ []) × (it.shape ≡ rows ∷ cols ∷ [])
+                × kernel_specs.Product rows inner cols self.now.values other.now.values it.values
+        }
     {
         if self.shape.len() != 2 || other.shape.len() != 2 { return Err(Error::Mismatch); }
         let rows = self.shape[0];
@@ -77,7 +87,7 @@ impl Tensor {
         let cols = other.shape[1];
         if other.shape[0] != inner { return Err(Error::Mismatch); }
         if rows.checked_mul(cols).is_none() { return Err(Error::Shape); }
-        let values = kernels::matmul(&self.values, &other.values, rows, inner, cols);
+        let values = workers::matmul(&self.values, &other.values, rows, inner, cols, threads);
         let mut shape = Vec::new();
         shape.push(rows);
         shape.push(cols);

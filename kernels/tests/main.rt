@@ -20,7 +20,7 @@ fn numbers(count: usize, seed: usize) -> Vec<f64> {
 fn main() {
     for rows in [0usize, 1, 3, 4, 5, 9] {
         for inner in [0usize, 1, 2, 7, 16] {
-            for cols in [0usize, 1, 7, 8, 9, 17, 24] {
+            for cols in [0usize, 1, 7, 8, 9, 11, 12, 13, 20, 23, 24, 25, 33] {
                 let (a, b) = (numbers(rows * inner, 3), numbers(inner * cols, 11));
                 assert_eq!(matmul(&a, &b, rows, inner, cols), slow(&a, &b, rows, inner, cols));
             }
@@ -30,10 +30,10 @@ fn main() {
     let mut a = numbers(25, 5);
     a[7] = f64::NAN;
     a[13] = f64::INFINITY;
-    let out = matmul(&a, &numbers(50, 2), 5, 5, 10);
+    let out = matmul(&a, &numbers(70, 2), 5, 5, 14);
     for (at, value) in out.iter().enumerate() {
-        assert_eq!(value.is_nan(), at / 10 == 1);
-        assert_eq!(value.is_finite(), at / 10 != 1 && at / 10 != 2);
+        assert_eq!(value.is_nan(), at / 14 == 1);
+        assert_eq!(value.is_finite(), at / 14 != 1 && at / 14 != 2);
     }
 
     let a = [1.5, -2.0, 0.1];

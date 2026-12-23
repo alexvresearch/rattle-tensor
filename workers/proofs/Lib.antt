@@ -1,0 +1,83 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.workers.crate.needs {𝓁} as goal
+use Rattle.kernels.specs as specs
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
+from Rattle.kernels.specs.Sums use same-chain
+from RattleIeee.Float use Float
+from native.List use drop, get_or-append, get_or-append_right, get_or-drop, get_or-take, length, length-append, take
+from native.Nat use mul-le-mul_right
+from std.List use List, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub ruleset default_tactic = (auto)
+
+-- A cell of an earlier row comes before every later row.
+before-row : (width row rows at : ℕ) → row < rows → at < width → row * width + at < rows * width
+before-row width row rows at less inside =
+    let far : (row + 1) * width ≤ rows * width = mul-le-mul_right width (let it : row + 1 ≤ rows = omega only less in it) in
+    omega only (far, inside)
+
+-- The products of the first rows and of the rest, one after the other, are the
+-- product of all rows.
+stacked : (half rest rows inner cols : ℕ) (left right top bottom : List Float)
+    → half + rest ≡ rows
+    → specs.Product half inner cols (take (half * inner) left) right top
+    → specs.Product rest inner cols (drop (half * inner) left) right bottom
+    → specs.Product rows inner cols left right (top ++ bottom)
+stacked half rest rows inner cols left right top bottom whole above below =
+    let long-top = above.0 in
+    let long-bottom = below.0 in
+    let grown = length-append top bottom in
+    let flat = ap (λ it. it * cols) whole in
+    ( omega only (long-top, long-bottom, grown, flat)
+    , λ i j in-rows in-cols.
+        let place = i * cols + j in
+        let cases : (i < half) ⊎ (half ≤ i) = omega in
+        elim cases [
+        | inl less ↦
+            let early = before-row cols i half j less in-cols in
+            ap specs.number (get_or-append top bottom specs.none place (omega only (early, long-top)))
+              ∙ above.1 i j less in-cols
+              ∙ same-chain (λ k. specs.item (take (half * inner) left) (i * inner + k)) (λ k. specs.item right (k * cols + j))
+                  (λ k. specs.item left (i * inner + k)) (λ k. specs.item right (k * cols + j)) inner
+                  (λ k inside. get_or-take (half * inner) left (i * inner + k) specs.none (before-row inner i half k less inside))
+                  (λ _ _. refl)
+        | inr late ↦
+            let row = i - half in
+            let back : half + row ≡ i = omega only late in
+            let cells = ap (λ it. it * cols) back in
+            let terms = ap (λ it. it * inner) back in
+            ap specs.number (get_or-append_right top bottom specs.none place (omega only (cells, long-top)))
+              ∙ ap (λ it. specs.number (specs.item bottom it))
+                  (let it : place - length top ≡ row * cols + j = omega only (cells, long-top) in it)
+              ∙ below.1 row j (omega only (late, in-rows, whole)) in-cols
+              ∙ same-chain (λ k. specs.item (drop (half * inner) left) (row * inner + k)) (λ k. specs.item right (k * cols + j))
+                  (λ k. specs.item left (i * inner + k)) (λ k. specs.item right (k * cols + j)) inner
+                  (λ k _. get_or-drop (half * inner) left (row * inner + k) specs.none
+                    ∙ ap (specs.item left) (let it : half * inner + (row * inner + k) ≡ i * inner + k = omega only terms in it))
+                  (λ _ _. refl)
+        ] )
+
+pub matmul-returns : goal.matmul-returns-goal
+matmul-returns known =
+    let rows = known.args.rows in
+    let inner = known.args.inner in
+    let cols = known.args.cols in
+    let right = known.args.right.now in
+    let half = known.half.result in
+    let half-is = known.half.is in
+    let rest-is = known.rest.is in
+    let top = known.join-top.result.0 in
+    let bottom = known.join-top.result.1 in
+    let both = known.join-top.ensures.value in
+    let grown = known.extend_from_slice.ensures.value in
+    let joined : known.borrow-extend_from_slice.new ≡ top ++ bottom =
+      grown.2 ∙ ap (λ it. top ++ it) (all_equal same-number _ _ grown.1 ∙ known.deref.ensures.value) in
+    subst (specs.Product rows inner cols known.args.left.now right) (sym joined)
+      (stacked half known.rest.result rows inner cols known.args.left.now right top bottom (omega only (half-is, rest-is))
+        (subst (λ it. specs.Product half inner cols it right top) known.split_at-above.ensures.front both.0.lower)
+        (subst (λ it. specs.Product known.rest.result inner cols it right bottom) known.split_at-above.ensures.rest both.1.lower))
