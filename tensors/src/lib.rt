@@ -7,6 +7,7 @@ pub use kernels::Binary;
 
 ghost { use Rattle.shapes.specs as shape_specs };
 ghost { use Rattle.kernels.specs as kernel_specs };
+ghost { use Rattle.tensors.specs as specs };
 ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
 ghost { from RattleGenerated.Prelude use Ok, Some };
 ghost { from native.List use get_elem?, length };
@@ -94,16 +95,31 @@ impl Tensor {
         Ok(Self { shape, values })
     }
 
-    /// One operation on each pair of cells of two arrays with the same shape.
+    /// One operation on each pair of cells. The shapes broadcast as in NumPy:
+    /// axes are matched from the last one, and an axis of length one is repeated.
     pub fn combine(&self, op: Binary, other: &Tensor) -> Result<Self, Error>
         ensures combined {
             (it : _) → result ≡ Ok it
-              → (length other.now.values ≡ length self.now.values) × (other.now.shape ≡ self.now.shape) × (it.shape ≡ self.now.shape)
-                × kernel_specs.Each (kernel_specs.zipped op self.now.values other.now.values) (length self.now.values) it.values
+              → specs.Combined op self.now.shape self.now.values other.now.shape other.now.values it.shape it.values
         }
     {
-        if !same(&self.shape, &other.shape) || self.values.len() != other.values.len() { return Err(Error::Mismatch); }
-        Ok(Self { shape: self.shape.clone(), values: kernels::zip(op, &self.values, &other.values) })
+        let Some(shape) = shapes::broadcast(&self.shape, &other.shape) else { return Err(Error::Mismatch); };
+        if shapes::count(&shape).is_none() { return Err(Error::Shape); }
+        let values = zip_wide(op, self, other, &shape);
+        Ok(Self { shape, values })
+    }
+
+    /// The array repeated to fill a larger shape, as `combine` does.
+    pub fn broadcast_to(&self, shape: Vec<usize>) -> Result<Self, Error>
+        ensures spread {
+            (it : _) → result ≡ Ok it
+              → (it.shape ≡ «shape») × specs.Spread self.now.shape self.now.values it.shape it.values
+        }
+    {
+        if !stretching::covers(&self.shape, &shape) { return Err(Error::Mismatch); }
+        if shapes::count(&shape).is_none() { return Err(Error::Shape); }
+        let values = stretching::widen(&self.values, &self.shape, &shape);
+        Ok(Self { shape, values })
     }
 
     /// One operation on each cell and a number to its right.
@@ -119,6 +135,21 @@ impl Tensor {
     pub fn sum(&self) -> f64
         ensures { kernel_specs.number result ≡ kernel_specs.total self.now.values }
     { kernels::sum(&self.values) }
+}
+
+/// The cells of `combine`. An array that already has the shape isn't copied.
+fn zip_wide(op: Binary, a: &Tensor, b: &Tensor, shape: &[usize]) -> Vec<f64>
+    requires { shape_specs.Broadcast a.now.shape b.now.shape shape.now }
+    ensures full { length result ≡ shape_specs.cells shape.now }
+    ensures combined { specs.Combined op a.now.shape a.now.values b.now.shape b.now.values shape.now result }
+{
+    if same(&a.shape, shape) {
+        if same(&b.shape, shape) { return kernels::zip(op, &a.values, &b.values); }
+        return kernels::zip(op, &a.values, &stretching::widen(&b.values, &b.shape, shape));
+    }
+    let left = stretching::widen(&a.values, &a.shape, shape);
+    if same(&b.shape, shape) { return kernels::zip(op, &left, &b.values); }
+    kernels::zip(op, &left, &stretching::widen(&b.values, &b.shape, shape))
 }
 
 /// Whether two shapes are equal.

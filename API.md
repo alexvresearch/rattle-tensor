@@ -15,7 +15,8 @@ A shape and its cells in row-major order. A shape without axes has one cell.
 | `reshape(shape)` | The same cells in another shape, or `Error::Shape` |
 | `matmul(&other)` | The product of two matrices, or `Error::Mismatch` if the shapes don't fit |
 | `matmul_on(&other, threads)` | The same product, with its rows split over up to `threads` threads |
-| `combine(op, &other)` | `op` on each pair of cells, or `Error::Mismatch` if the shapes differ |
+| `combine(op, &other)` | `op` on each pair of cells. Shapes broadcast as in NumPy, or give `Error::Mismatch` |
+| `broadcast_to(shape)` | The array repeated to fill a larger shape, or `Error::Mismatch` if it doesn't fit |
 | `scale(op, number)` | `op` on each cell and the number to its right |
 | `sum()` | All cells added up. Eight running sums each take every eighth cell, and are then added in order with the cells that are left. An empty array gives zero |
 

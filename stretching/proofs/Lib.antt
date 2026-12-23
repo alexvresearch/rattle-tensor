@@ -1,0 +1,518 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.stretching.crate.needs {𝓁} as goal
+use Rattle.stretching.specs as specs
+use Rattle.kernels.specs as kernel_specs
+use Rattle.shapes.specs as shape_specs
+from Rattle.stretching.specs.Covering use fits-each, padded-long
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, is_nil, take_next
+from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
+from RattleGenerated.Prelude use Some
+from RattleIeee.Float use Float
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.Nat use add-mul, mul-div_right, mul-le-mul_right
+from native.List use
+    drop, drop-drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-drop, length, replicate,
+    length-drop,
+    length-append, take, take-length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+pub ruleset default_tactic = (auto)
+
+append-nil : (list : List Float) → list ++ [] ≡ list
+append-nil [] = refl
+append-nil (x ∷ xs) = ap (λ it. x ∷ it) (append-nil xs)
+
+joined : (a b c : List Float) → a ++ b ++ c ≡ a ++ (b ++ c)
+joined [] b c = refl
+joined (x ∷ xs) b c = ap (λ it. x ∷ it) (joined xs b c)
+
+-- ---- Counting cells
+
+assoc : (a b c : ℕ) → a * b * c ≡ a * (b * c)
+assoc zero b c = omega
+assoc (suc a) b c =
+    let before = assoc a b c in
+    let one : suc a * b ≡ a * b + b = omega in
+    let both = ap (λ it. it * c) one ∙ add-mul (a * b) b c in
+    omega only (before, both)
+
+scaled-by : (total : ℕ) (sizes : List ℕ) → shape_specs.scaled total sizes ≡ total * shape_specs.cells sizes
+scaled-by total [] = omega
+scaled-by total (size ∷ sizes) =
+    scaled-by (total * size) sizes
+      ∙ assoc total size (shape_specs.cells sizes)
+      ∙ ap (λ it. total * it) (sym (scaled-by (1 * size) sizes ∙ ap (λ it. it * shape_specs.cells sizes) (let it : 1 * size ≡ size = omega in it)))
+
+cells-next : (size : ℕ) (sizes : List ℕ) → shape_specs.cells (size ∷ sizes) ≡ size * shape_specs.cells sizes
+cells-next size sizes =
+    scaled-by (1 * size) sizes ∙ ap (λ it. it * shape_specs.cells sizes) (let it : 1 * size ≡ size = omega in it)
+
+step-one : (own : ℕ) (rest : List ℕ) → own ≡ 1 → specs.step own rest ≡ 0
+step-one own rest is = ap (λ it. cond it 0 (shape_specs.cells rest)) ((eqb-eq-true_iff own 1).1 is)
+
+step-more : (own : ℕ) (rest : List ℕ) → ¬ (own ≡ 1) → specs.step own rest ≡ shape_specs.cells rest
+step-more own rest is = ap (λ it. cond it 0 (shape_specs.cells rest)) ((eqb-eq-false_iff own 1).1 is)
+
+-- ---- The stretched list, block by block
+
+repeated-same : (f g : ℕ → List Float) (n : ℕ) → ((k : ℕ) → k < n → f k ≡ g k) → specs.repeated f n ≡ specs.repeated g n
+repeated-same f g zero each = refl
+repeated-same f g (suc n) each =
+    ap₂ (λ a b. a ++ b) (repeated-same f g n (λ k less. each k (omega only less))) (each n omega)
+
+repeated-long : (f : ℕ → List Float) (n size : ℕ) → ((k : ℕ) → length (f k) ≡ size) → length (specs.repeated f n) ≡ n * size
+repeated-long f zero size each = omega
+repeated-long f (suc n) size each =
+    let before = repeated-long f n size each in
+    let last = each n in
+    let both = length-append (specs.repeated f n) (f n) in
+    omega only (before, last, both)
+
+repeated-at : (f : ℕ → List Float) (n size k p : ℕ) → ((k : ℕ) → length (f k) ≡ size) → k < n → p < size
+    → kernel_specs.item (specs.repeated f n) (k * size + p) ≡ kernel_specs.item (f k) p
+repeated-at f zero size k p each less small = absurd (omega only less)
+repeated-at f (suc n) size k p each less small =
+    let old = specs.repeated f n in
+    let long : length old ≡ n * size = repeated-long f n size each in
+    let cases : (k < n) ⊎ (k ≡ n) = omega only less in
+    elim cases [
+      | inl before ↦
+          let far : (k + 1) * size ≤ n * size = mul-le-mul_right size (let it : k + 1 ≤ n = omega only before in it) in
+          get_or-append old (f n) kernel_specs.none (k * size + p) (omega only (far, long, small))
+            ∙ repeated-at f n size k p each before small
+      | inr last ↦
+          let start : k * size ≡ n * size = ap (λ it. it * size) last in
+          get_or-append_right old (f n) kernel_specs.none (k * size + p) (omega only (start, long))
+            ∙ ap (kernel_specs.item (f n)) (let it : k * size + p - length old ≡ p = omega only (start, long) in it)
+            ∙ ap (λ it. kernel_specs.item (f it) p) (sym last)
+      ]
+
+-- A run of cells is that many lists of one cell.
+run : (values : List Float) (base n : ℕ) → base + n ≤ length values
+    → specs.repeated (λ k. kernel_specs.item values (base + k) ∷ []) n ≡ take n (drop base values)
+run values base zero fits = refl
+run values base (suc n) fits =
+    let rest = drop base values in
+    let long : length rest ≡ length values - base = length-drop base values in
+    let inside : n < length rest = omega only (long, fits) in
+    let cell : take (suc n) rest ≡ take n rest ++ kernel_specs.item rest n ∷ [] =
+      ap (λ it. take it rest) (let it : suc n ≡ n + 1 = omega in it) ∙ take_next rest n (get_elem?-eq-get_or rest kernel_specs.none inside) in
+    ap₂ (λ a b. a ++ b ∷ []) (run values base n (omega only fits)) (sym (get_or-drop base values n kernel_specs.none))
+      ∙ sym cell
+
+fits-long : (from to : List ℕ) → specs.Fits from to → length from ≡ length to
+fits-long [] [] fits = refl
+fits-long [] (_ ∷ _) fits = absurd fits
+fits-long (_ ∷ _) [] fits = absurd fits
+fits-long (_ ∷ from) (_ ∷ to) fits = ap suc (fits-long from to fits.1)
+
+stretched-long : (values : List Float) (from to : List ℕ) (base : ℕ) → specs.Fits from to
+    → length (specs.stretched values from to base) ≡ shape_specs.cells to
+stretched-long values [] [] base fits = refl
+stretched-long values [] (_ ∷ _) base fits = absurd fits
+stretched-long values (_ ∷ _) [] base fits = absurd fits
+stretched-long values (own ∷ from) (count ∷ to) base fits =
+    repeated-long (λ k. specs.stretched values from to (base + k * specs.step own from)) count (shape_specs.cells to)
+        (λ k. stretched-long values from to (base + k * specs.step own from) fits.1)
+      ∙ sym (cells-next count to)
+
+-- ---- Places
+
+walked-by : (sizes index : List ℕ) (at : ℕ) → length index ≡ length sizes
+    → shape_specs.walked at sizes index ≡ at * shape_specs.cells sizes + shape_specs.place sizes index
+walked-by [] index at long = omega
+walked-by (size ∷ sizes) [] at long = absurd (let no : ⊥ = omega only long in no)
+walked-by (size ∷ sizes) (i ∷ index) at long =
+    let cells = shape_specs.cells sizes in
+    let rest : length index ≡ length sizes = omega only long in
+    let one : shape_specs.walked (at * size + i) sizes index ≡ (at * size + i) * cells + shape_specs.place sizes index =
+      walked-by sizes index (at * size + i) rest in
+    let two : shape_specs.walked (0 * size + i) sizes index ≡ (0 * size + i) * cells + shape_specs.place sizes index =
+      walked-by sizes index (0 * size + i) rest in
+    let three : (0 * size + i) * cells ≡ i * cells = ap (λ it. it * cells) (let it : 0 * size + i ≡ i = omega in it) in
+    let four = add-mul (at * size) i cells in
+    let five = assoc at size cells in
+    let six : at * shape_specs.cells (size ∷ sizes) ≡ at * (size * cells) = ap (λ it. at * it) (cells-next size sizes) in
+    omega only (one, two, three, four, five, six)
+
+place-next : (size i : ℕ) (sizes index : List ℕ) → length index ≡ length sizes
+    → shape_specs.place (size ∷ sizes) (i ∷ index) ≡ i * shape_specs.cells sizes + shape_specs.place sizes index
+place-next size i sizes index long =
+    walked-by sizes index (0 * size + i) long
+      ∙ ap (λ it. it * shape_specs.cells sizes + shape_specs.place sizes index) (let it : 0 * size + i ≡ i = omega in it)
+
+place-inside : (sizes index : List ℕ) → length index ≡ length sizes
+    → ((k : ℕ) → k < length sizes → get_or index k 0 < get_or sizes k 0)
+    → shape_specs.place sizes index < shape_specs.cells sizes
+place-inside [] index long each = omega
+place-inside (size ∷ sizes) [] long each = absurd (let no : ⊥ = omega only long in no)
+place-inside (size ∷ sizes) (i ∷ index) long each =
+    let cells = shape_specs.cells sizes in
+    let here : i < size = each 0 omega in
+    let far : (i + 1) * cells ≤ size * cells = mul-le-mul_right cells (let it : i + 1 ≤ size = omega only here in it) in
+    let rest = place-inside sizes index (omega only long) (λ k less. each (suc k) (omega only less)) in
+    let one = place-next size i sizes index (omega only long) in
+    let two = cells-next size sizes in
+    omega only (far, rest, one, two)
+
+held-long : (from index : List ℕ) → length index ≡ length from → length (specs.held from index) ≡ length from
+held-long [] [] long = refl
+held-long [] (_ ∷ _) long = absurd (let no : ⊥ = omega only long in no)
+held-long (_ ∷ _) [] long = absurd (let no : ⊥ = omega only long in no)
+held-long (_ ∷ from) (_ ∷ index) long = ap suc (held-long from index (omega only long))
+
+moved : (test : Bool) (i cells : ℕ) → i * cond test 0 cells ≡ cond test 0 i * cells
+moved true i cells = omega
+moved false i cells = refl
+
+-- A stretched cell is the source cell at the held index.
+stretched-at : (values : List Float) (from to index : List ℕ) (base : ℕ) → specs.Fits from to → length index ≡ length to
+    → ((k : ℕ) → k < length to → get_or index k 0 < get_or to k 0)
+    → kernel_specs.item (specs.stretched values from to base) (shape_specs.place to index)
+        ≡ kernel_specs.item values (base + shape_specs.place from (specs.held from index))
+stretched-at values [] [] index base fits long each = ap (kernel_specs.item values) omega
+stretched-at values [] (_ ∷ _) index base fits long each = absurd fits
+stretched-at values (_ ∷ _) [] index base fits long each = absurd fits
+stretched-at values (own ∷ from) (count ∷ to) [] base fits long each = absurd (let no : ⊥ = omega only long in no)
+stretched-at values (own ∷ from) (count ∷ to) (i ∷ index) base fits long each =
+    let part : ℕ → List Float = λ k. specs.stretched values from to (base + k * specs.step own from) in
+    let rest : length index ≡ length to = omega only long in
+    let inner : (k : ℕ) → k < length to → get_or index k 0 < get_or to k 0 = λ k less. each (suc k) (omega only less) in
+    let held = specs.held from index in
+    let same = fits-long from to fits.1 in
+    let source = place-next own (cond (eqb own 1) 0 i) from held (held-long from index (omega only (rest, same))) in
+    let shift = moved (eqb own 1) i (shape_specs.cells from) in
+    ap (kernel_specs.item (specs.repeated part count)) (place-next count i to index rest)
+      ∙ repeated-at part count (shape_specs.cells to) i (shape_specs.place to index)
+          (λ k. stretched-long values from to (base + k * specs.step own from) fits.1)
+          (each 0 omega) (place-inside to index rest inner)
+      ∙ stretched-at values from to index (base + i * specs.step own from) fits.1 rest inner
+      ∙ ap (kernel_specs.item values) (omega only (source, shift))
+
+-- ---- The code
+
+read : (list : List Float) (i : ℕ) (x : Float) → get_elem? list i ≡ Some x → get_or list i kernel_specs.none ≡ x
+read list i x at =
+    let same = get_elem?-eq-get_or list kernel_specs.none (at_bound list i at) in grind only (same, at)
+
+opened : (list : List ℕ) (x : ℕ) → get_elem? list 0 ≡ Some x → list ≡ x ∷ drop 1 list
+opened list x at = drop_next list 0 at
+
+pub stretch-returns-clause-full : goal.stretch-returns-clause-full-goal
+stretch-returns-clause-full known =
+    ap length (known.fill.ensures.value
+        ∙ ap (λ it. it ++ specs.stretched known.args.values.now known.args.from.now known.args.to.now 0) known.new-out.ensures.value)
+      ∙ stretched-long known.args.values.now known.args.from.now known.args.to.now 0 known.requires.fits
+
+pub stretch-returns-clause-cells : goal.stretch-returns-clause-cells-goal
+stretch-returns-clause-cells known index long each =
+    ap (λ it. kernel_specs.item it (shape_specs.place known.args.to.now index)) (known.fill.ensures.value
+        ∙ ap (λ it. it ++ specs.stretched known.args.values.now known.args.from.now known.args.to.now 0) known.new-out.ensures.value)
+      ∙ stretched-at known.args.values.now known.args.from.now known.args.to.now index 0 known.requires.fits long each
+      ∙ ap (kernel_specs.item known.args.values.now) omega
+
+pub fill-returns-then-is_empty : goal.fill-returns-then-is_empty-goal
+fill-returns-then-is_empty known =
+    let values = known.args.values.now in
+    let from = known.args.from.now in
+    let to = known.args.to.now in
+    let base = known.args.base in
+    let none-left : length to ≡ 0 = (eqb-eq-true_iff (length to) 0).0 (sym known.is_empty.ensures.value ∙ known.if-is_empty.is) in
+    let same = fits-long from to known.requires.fits in
+    let no-from : from ≡ [] = is_nil from (omega only (same, none-left)) in
+    let cell : kernel_specs.item values base ≡ known.element-values.value = read values base known.element-values.value known.element-values.is in
+    known.push.ensures.value
+      ∙ ap (λ it. known.args.out.old ++ it ∷ []) (sym cell)
+      ∙ ap (λ it. known.args.out.old ++ specs.stretched values it to base) (sym no-from)
+
+-- One axis off the front, as the loop walks it.
+split-shape : (values : List Float) (from to : List ℕ) (own count base : ℕ) → get_elem? from 0 ≡ Some own → get_elem? to 0 ≡ Some count
+    → specs.stretched values from to base
+        ≡ specs.repeated (λ k. specs.stretched values (drop 1 from) (drop 1 to) (base + k * specs.step own (drop 1 from))) count
+split-shape values from to own count base a b = ap₂ (λ x y. specs.stretched values x y base) (opened from own a) (opened to count b)
+
+split-fits : (from to : List ℕ) (own count : ℕ) → get_elem? from 0 ≡ Some own → get_elem? to 0 ≡ Some count
+    → specs.Fits from to → ((own ≡ count) ⊎ (own ≡ 1)) × specs.Fits (drop 1 from) (drop 1 to)
+split-fits from to own count a b fits =
+    subst (λ it. specs.Fits (own ∷ drop 1 from) it) (opened to count b) (subst (λ it. specs.Fits it to) (opened from own a) fits)
+
+pub fill-returns-then-count-eq0 : goal.fill-returns-then-count-eq0-goal
+fill-returns-then-count-eq0 known =
+    let values = known.args.values.now in
+    let from = known.args.from.now in
+    let to = known.args.to.now in
+    let base = known.args.base in
+    let part : ℕ → List Float = λ k. specs.stretched values (drop 1 from) (drop 1 to) (base + k * specs.step known.element-from.value (drop 1 from)) in
+    let empty : specs.stretched values from to base ≡ [] =
+      split-shape values from to known.element-from.value known.element-to.value base known.element-from.is known.element-to.is
+        ∙ ap (specs.repeated part) known.if-count-eq0.is in
+    known.end-out ∙ sym (ap (λ it. known.args.out.old ++ it) empty ∙ append-nil known.args.out.old)
+
+-- The block size and the step that the code computes.
+block : (from to : List ℕ) (own count size inner : ℕ) → get_elem? from 0 ≡ Some own → get_elem? to 0 ≡ Some count → specs.Fits from to
+    → ¬ (count ≡ 0) → size ≡ shape_specs.cells from → inner ≡ size / own → inner ≡ shape_specs.cells (drop 1 from)
+block from to own count size inner a b fits some-count is divided =
+    let positive : 0 < own = elim (split-fits from to own count a b fits).0 [
+      | inl same ↦ omega only (same, some-count)
+      | inr one ↦ omega only one
+      ] in
+    divided
+      ∙ ap (λ it. it / own) (is ∙ ap shape_specs.cells (opened from own a) ∙ cells-next own (drop 1 from))
+      ∙ mul-div_right (shape_specs.cells (drop 1 from)) positive
+
+pub fill-loop-k-init : goal.fill-loop-k-init-goal
+fill-loop-k-init known = record { inside = omega; filled = sym (append-nil known.args.out.old); }
+
+pub fill-fill-requires-clause-size : goal.fill-fill-requires-clause-size-goal
+fill-fill-requires-clause-size known =
+    block known.args.from.now known.args.to.now known.element-from.value known.element-to.value known.args.size known.inner.result
+        known.element-from.is known.element-to.is known.requires.fits known.if-count-eq0.is known.requires.size known.inner.is
+      ∙ ap shape_specs.cells (sym known.split_at-from_rest.ensures.rest)
+
+pub fill-overflow_add-base : goal.fill-overflow_add-base-goal
+fill-overflow_add-base known =
+    let from = known.args.from.now in
+    let to = known.args.to.now in
+    let own = known.element-from.value in
+    let count = known.element-to.value in
+    let k = known.loop-k.k in
+    let inner = known.inner.result in
+    let cells = shape_specs.cells (drop 1 from) in
+    let is : inner ≡ cells =
+      block from to own count known.args.size inner known.element-from.is known.element-to.is known.requires.fits known.if-count-eq0.is
+        known.requires.size known.inner.is in
+    let size : known.args.size ≡ own * cells =
+      known.requires.size ∙ ap shape_specs.cells (opened from own known.element-from.is) ∙ cells-next own (drop 1 from) in
+    let inside = known.requires.inside in
+    let room = known.ranges.values-length in
+    let test = known.loop-k-test.is in
+    let far : k * known.if-own-eq1.step ≤ known.args.size = elim known.if-own-eq1.branch [
+      | inl way ↦ let none-moved : k * known.if-own-eq1.step ≡ k * 0 = ap (λ it. k * it) way.step-is in omega only none-moved
+      | inr way ↦
+          let moved-by : k * known.if-own-eq1.step ≡ k * cells = ap (λ it. k * it) (way.step-is ∙ is) in
+          let same : own ≡ count = elim (split-fits from to own count known.element-from.is known.element-to.is known.requires.fits).0 [
+            | inl it ↦ it
+            | inr one ↦ absurd (way.if-own-eq1.is one)
+            ] in
+          let most : k * cells ≤ own * cells = mul-le-mul_right cells (let it : k ≤ own = omega only (test, same) in it) in
+          omega only (moved-by, most, size)
+      ] in
+    omega only (far, inside, room)
+
+pub fill-loop-k-preserved : goal.fill-loop-k-preserved-goal
+fill-loop-k-preserved known =
+    let values = known.args.values.now in
+    let part : ℕ → List Float = λ k.
+      specs.stretched values known.split_at-from_rest.result.1.now known.split_at-to_rest.result.1.now (known.args.base + k * known.if-own-eq1.step) in
+    let k = known.loop-k.k in
+    let before = known.loop-k.invariant in
+    let test = known.loop-k-test.is in
+    let next = known.k.is in
+    record {
+      inside = omega only (test, next);
+      filled = known.fill.ensures.value ∙ ap (λ it. it ++ part k) before.filled
+        ∙ joined known.args.out.old (specs.repeated part k) (part k)
+        ∙ ap (λ it. known.args.out.old ++ specs.repeated part it) (sym (next ∙ (let it : k + 1 ≡ suc k = omega in it)));
+    }
+
+pub fill-returns : goal.fill-returns-goal
+fill-returns known =
+    let values = known.args.values.now in
+    let from = known.args.from.now in
+    let to = known.args.to.now in
+    let base = known.args.base in
+    let own = known.element-from.value in
+    let count = known.element-to.value in
+    let before = known.loop-k.invariant in
+    let test = known.loop-k-test.is in
+    let inside = before.inside in
+    let last : known.loop-k.k ≡ count = omega only (test, inside) in
+    let is : known.inner.result ≡ shape_specs.cells (drop 1 from) =
+      block from to own count known.args.size known.inner.result known.element-from.is known.element-to.is known.requires.fits
+        known.if-count-eq0.is known.requires.size known.inner.is in
+    let step : known.if-own-eq1.step ≡ specs.step own (drop 1 from) = elim known.if-own-eq1.branch [
+      | inl way ↦ way.step-is ∙ sym (step-one own (drop 1 from) way.if-own-eq1.is)
+      | inr way ↦ way.step-is ∙ is ∙ sym (step-more own (drop 1 from) way.if-own-eq1.is)
+      ] in
+    let code : ℕ → List Float = λ k.
+      specs.stretched values known.split_at-from_rest.result.1.now known.split_at-to_rest.result.1.now (base + k * known.if-own-eq1.step) in
+    let part : ℕ → List Float = λ k. specs.stretched values (drop 1 from) (drop 1 to) (base + k * specs.step own (drop 1 from)) in
+    let each : (k : ℕ) → k < count → code k ≡ part k = λ k less.
+      ap₂ (λ x y. specs.stretched values x y (base + k * known.if-own-eq1.step)) known.split_at-from_rest.ensures.rest
+          known.split_at-to_rest.ensures.rest
+        ∙ ap (λ it. specs.stretched values (drop 1 from) (drop 1 to) (base + k * it)) step in
+    known.end-out ∙ before.filled
+      ∙ ap (λ it. known.args.out.old ++ it)
+          (ap (specs.repeated code) last ∙ repeated-same code part count each
+            ∙ sym (split-shape values from to own count base known.element-from.is known.element-to.is))
+
+pub fill-returns-then-own-count : goal.fill-returns-then-own-count-goal
+fill-returns-then-own-count known =
+    let values = known.args.values.now in
+    let from = known.args.from.now in
+    let to = known.args.to.now in
+    let base = known.args.base in
+    let own = known.element-from.value in
+    let count = known.element-to.value in
+    let part : ℕ → List Float = λ k. specs.stretched values (drop 1 from) (drop 1 to) (base + k * specs.step own (drop 1 from)) in
+    let one : ℕ → List Float = λ k. kernel_specs.item values (base + k) ∷ [] in
+    let left : length known.split_at-to_rest.result.1.now ≡ 0 =
+      (eqb-eq-true_iff (length known.split_at-to_rest.result.1.now) 0).0 (sym known.is_empty-2.ensures.value ∙ known.if-is_empty-2.is) in
+    let no-to : drop 1 to ≡ [] = sym known.split_at-to_rest.ensures.rest ∙ is_nil known.split_at-to_rest.result.1.now left in
+    let fits = split-fits from to own count known.element-from.is known.element-to.is known.requires.fits in
+    let same-long = fits-long (drop 1 from) (drop 1 to) fits.1 in
+    let none-long : length (drop 1 to) ≡ 0 = ap length no-to in
+    let no-from : drop 1 from ≡ [] = is_nil (drop 1 from) (omega only (same-long, none-long)) in
+    let same = known.if-own-count.is in
+    let size : known.args.size ≡ own * 1 =
+      known.requires.size ∙ ap shape_specs.cells (opened from own known.element-from.is) ∙ cells-next own (drop 1 from)
+        ∙ ap (λ it. own * shape_specs.cells it) no-from in
+    let inside = known.requires.inside in
+    let room : base + count ≤ length values = omega only (inside, size, same) in
+    let each : (k : ℕ) → k < count → part k ≡ one k = λ k less.
+      let cases : (own ≡ 1) ⊎ (¬ (own ≡ 1)) = omega in
+      let place : k * specs.step own [] ≡ k = elim cases [
+        | inl is ↦
+            let still : k * specs.step own [] ≡ k * 0 = ap (λ it. k * it) (step-one own [] is) in
+            omega only (still, less, same, is)
+        | inr is ↦
+            let steps : k * specs.step own [] ≡ k * 1 = ap (λ it. k * it) (step-more own [] is) in
+            omega only steps
+        ] in
+      ap₂ (λ x y. specs.stretched values x y (base + k * specs.step own x)) no-from no-to
+        ∙ ap (λ it. kernel_specs.item values (base + it) ∷ []) place in
+    let grown = known.extend_from_slice.ensures.value in
+    let taken : known.split_at-then-own-count.result.0.now ≡ take count (drop base values) =
+      known.split_at-then-own-count.ensures.front ∙ ap (take count) known.split_at.ensures.rest in
+    grown.2 ∙ ap (λ it. known.args.out.old ++ it)
+      (all_equal same-number _ _ grown.1 ∙ taken ∙ sym (run values base count room) ∙ sym (repeated-same part one count each)
+        ∙ sym (split-shape values from to own count base known.element-from.is known.element-to.is))
+
+-- ---- Ones before a shape
+
+nat-append-nil : (list : List ℕ) → list ++ [] ≡ list
+nat-append-nil [] = refl
+nat-append-nil (x ∷ xs) = ap (λ it. x ∷ it) (nat-append-nil xs)
+
+nat-joined : (a b c : List ℕ) → a ++ b ++ c ≡ a ++ (b ++ c)
+nat-joined [] b c = refl
+nat-joined (x ∷ xs) b c = ap (λ it. x ∷ it) (nat-joined xs b c)
+
+nat-read : (list : List ℕ) (i x : ℕ) → get_elem? list i ≡ Some x → get_or list i 0 ≡ x
+nat-read list i x at =
+    let same = get_elem?-eq-get_or list 0 (at_bound list i at) in grind only (same, at)
+
+-- Ones before a shape change neither its cells nor its places.
+ones-cells : (n : ℕ) (shape : List ℕ) → shape_specs.cells (replicate n 1 ++ shape) ≡ shape_specs.cells shape
+unfolding replicate
+ones-cells zero shape = refl
+ones-cells (suc n) shape = ones-cells n shape
+
+ones-place : (n : ℕ) (shape index : List ℕ) → length index ≡ n + length shape
+    → shape_specs.place (replicate n 1 ++ shape) (specs.held (replicate n 1 ++ shape) index)
+        ≡ shape_specs.place shape (specs.held shape (drop n index))
+unfolding replicate
+ones-place zero shape index long = refl
+ones-place (suc n) shape [] long = absurd (let no : ⊥ = omega only long in no)
+ones-place (suc n) shape (i ∷ index) long = ones-place n shape index (omega only long)
+
+pub pad-loop-k-init : goal.pad-loop-k-init-goal
+pad-loop-k-init known =
+    let gap = known.vec!len.ensures.value in
+    record {
+      inside = omega;
+      out = known.vec!from_zero-out.ensures.elements ∙ ap (λ it. replicate (known.args.rank - it) 1) gap
+        ∙ sym (nat-append-nil (replicate (known.args.rank - length known.args.shape.now) 1));
+    }
+
+pub pad-loop-k-preserved : goal.pad-loop-k-preserved-goal
+pad-loop-k-preserved known =
+    let shape = known.args.shape.now in
+    let ones = replicate (known.args.rank - length shape) 1 in
+    let k = known.loop-k.k in
+    let before = known.loop-k.invariant in
+    let test = known.loop-k-test.is in
+    let long = known.len.ensures.value in
+    let next = known.k.is in
+    record {
+      inside = omega only (test, long, next);
+      out = known.push.ensures.value ∙ ap (λ it. it ++ [ known.element-shape.value ]) before.out
+        ∙ nat-joined ones (take k shape) [ known.element-shape.value ]
+        ∙ ap (λ it. ones ++ it) (sym (ap (λ it. take it shape) next ∙ take_next shape k known.element-shape.is));
+    }
+
+pub pad-returns : goal.pad-returns-goal
+pad-returns known =
+    let shape = known.args.shape.now in
+    let before = known.loop-k.invariant in
+    let test = known.loop-k-test.is in
+    let long = known.len.ensures.value in
+    let inside = before.inside in
+    let all : known.loop-k.k ≡ length shape = omega only (test, long, inside) in
+    before.out ∙ ap (λ it. replicate (known.args.rank - length shape) 1 ++ it) (ap (λ it. take it shape) all ∙ take-length shape)
+
+pub covers-loop-k-preserved : goal.covers-loop-k-preserved-goal
+covers-loop-k-preserved known =
+    let own = known.pad-own.result in
+    let to = known.args.to.now in
+    let k = known.loop-k.k in
+    let before = known.loop-k.invariant in
+    let test = known.loop-k-test.is in
+    let long = known.len-4.ensures.value in
+    let next = known.k.is in
+    let there = nat-read to k known.element-to.value known.element-to.is in
+    let here : (get_or own k 0 ≡ get_or to k 0) ⊎ (get_or own k 0 ≡ 1) = elim known.not-then-deref-to.branch [
+      | inl way ↦ inl (ap (λ it. get_or it k 0) (sym known.deref.ensures.value)
+          ∙ nat-read known.deref.result.now k known.element-value.value known.element-value.is ∙ way.if-deref-to.is ∙ sym there)
+      | inr way ↦ inr (ap (λ it. get_or it k 0) (sym way.deref-then-deref-to.ensures.value)
+          ∙ nat-read way.deref-then-deref-to.result.now k way.element-value-2.value way.element-value-2.is ∙ way.if-deref-ne1.is)
+      ] in
+    record {
+      inside = omega only (test, long, next);
+      fits = λ j less.
+        let cases : (j < k) ⊎ (j ≡ k) = omega only (less, next) in
+        elim cases [
+          | inl old ↦ before.fits j old
+          | inr new ↦ subst (λ it. (get_or own it 0 ≡ get_or to it 0) ⊎ (get_or own it 0 ≡ 1)) (sym new) here
+          ];
+    }
+
+pub covers-returns : goal.covers-returns-goal
+covers-returns known _ =
+    let from = known.args.from.now in
+    let to = known.args.to.now in
+    let one = known.len.ensures.value in
+    let two = known.len-2.ensures.value in
+    let test = known.if-len-len.is in
+    let end = known.loop-k-test.is in
+    let long = known.len-4.ensures.value in
+    let fits : length from ≤ length to = omega only (one, two, test) in
+    let own : known.pad-own.result ≡ specs.padded from (length to) =
+      known.pad-own.ensures.value ∙ ap (specs.padded from) known.len-3.ensures.value in
+    (fits, subst (λ it. specs.Fits it to) own
+      (fits-each known.pad-own.result to (ap length own ∙ padded-long from (length to) fits)
+        (λ k less. known.loop-k.invariant.fits k (omega only (less, end, long)))))
+
+pub widen-stretch-requires-clause-full : goal.widen-stretch-requires-clause-full-goal
+widen-stretch-requires-clause-full known =
+    known.requires.full ∙ sym (ones-cells (known.len.result - length known.args.from.now) known.args.from.now)
+      ∙ ap shape_specs.cells (sym (known.deref.ensures.value ∙ known.pad.ensures.value))
+
+pub widen-returns-clause-cells : goal.widen-returns-clause-cells-goal
+widen-returns-clause-cells known index long each =
+    let from = known.args.from.now in
+    let to = known.args.to.now in
+    let missing = length to - length from in
+    let fits = known.requires.covers.0 in
+    let is : known.deref.result.now ≡ specs.padded from (length to) =
+      known.deref.ensures.value ∙ known.pad.ensures.value ∙ ap (specs.padded from) known.len.ensures.value in
+    known.stretch.ensures.cells index long each
+      ∙ ap (λ it. kernel_specs.item known.args.values.now (shape_specs.place it (specs.held it index))) is
+      ∙ ap (kernel_specs.item known.args.values.now) (ones-place missing from index (omega only (long, fits))
+          ∙ ap (λ it. shape_specs.place from (specs.held from (drop it index))) (ap (λ it. it - length from) (sym long)))

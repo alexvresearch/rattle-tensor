@@ -1,0 +1,100 @@
+//! Repeating the cells of an array to fill a larger shape.
+
+#![targets("x86_64-linux")]
+#![total]
+
+ghost { use Rattle.kernels.specs as kernel_specs };
+ghost { use Rattle.shapes.specs as shape_specs };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
+ghost { from native.List use get_or, length };
+ghost { from std.Bool use true };
+ghost { from std.List use ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// The shape with ones put before it, up to `rank` axes.
+fn pad(shape: &[usize], rank: usize) -> Vec<usize>
+    requires { length shape.now ≤ rank }
+    ensures { result ≡ specs.padded shape.now rank }
+{
+    let mut out = vec![1; rank - shape.len()];
+    let mut k = 0usize;
+    while k < shape.len() {
+        out.push(shape[k]);
+        k += 1;
+    }
+    out
+}
+
+/// Whether an array of shape `from` can be repeated to fill the shape `to`.
+pub fn covers(from: &[usize], to: &[usize]) -> bool
+    ensures { result ≡ true → specs.Covers from.now to.now }
+{
+    if from.len() > to.len() { return false; }
+    let own = pad(from, to.len());
+    let mut k = 0usize;
+    while k < to.len() {
+        if own[k] != to[k] && own[k] != 1 { return false; }
+        k += 1;
+    }
+    true
+}
+
+/// The cells of an array of shape `from`, repeated to fill the shape `to`.
+/// Axes are matched from the last one, as in NumPy.
+pub fn widen(values: &[f64], from: &[usize], to: &[usize]) -> Vec<f64>
+    requires covers { specs.Covers from.now to.now }
+    requires full { length values.now ≡ shape_specs.cells from.now }
+    ensures full { length result ≡ shape_specs.cells to.now }
+    ensures cells {
+        (index : _) → length index ≡ length to.now → ((k : ℕ) → k < length to.now → get_or index k 0 < get_or to.now k 0)
+          → kernel_specs.item result (shape_specs.place to.now index)
+            ≡ kernel_specs.item values.now (shape_specs.place from.now (specs.source from.now index))
+    }
+{
+    stretch(values, &pad(from, to.len()), to)
+}
+
+/// The same for two shapes with as many axes.
+fn stretch(values: &[f64], from: &[usize], to: &[usize]) -> Vec<f64>
+    requires fits { specs.Fits from.now to.now }
+    requires full { length values.now ≡ shape_specs.cells from.now }
+    ensures full { length result ≡ shape_specs.cells to.now }
+    ensures cells {
+        (index : _) → length index ≡ length to.now → ((k : ℕ) → k < length to.now → get_or index k 0 < get_or to.now k 0)
+          → kernel_specs.item result (shape_specs.place to.now index)
+            ≡ kernel_specs.item values.now (shape_specs.place from.now (specs.held from.now index))
+    }
+{
+    let mut out = Vec::new();
+    fill(values, from, to, 0, values.len(), &mut out);
+    out
+}
+
+/// Append the stretched cells of the block of `size` cells at `base`.
+fn fill(values: &[f64], from: &[usize], to: &[usize], base: usize, size: usize, out: &mut Vec<f64>)
+    requires fits { specs.Fits from.now to.now }
+    requires size { size ≡ shape_specs.cells from.now }
+    requires inside { base + size ≤ length values.now }
+    ensures { out.new ≡ out.old ++ specs.stretched values.now from.now to.now base }
+{
+    if to.is_empty() {
+        out.push(values[base]);
+        return;
+    }
+    let count = to[0];
+    let own = from[0];
+    if count == 0 { return; }
+    let inner = size / own;
+    let step = if own == 1 { 0 } else { inner };
+    let from_rest = from.split_at(1).1;
+    let to_rest = to.split_at(1).1;
+    if to_rest.is_empty() && own == count {
+        out.extend_from_slice(values.split_at(base).1.split_at(count).0);
+        return;
+    }
+    let mut k = 0usize;
+    while k < count {
+        fill(values, from_rest, to_rest, base + k * step, inner, out);
+        k += 1;
+    }
+}

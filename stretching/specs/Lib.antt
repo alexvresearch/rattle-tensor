@@ -1,0 +1,55 @@
+pub mod Covering
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌≤◌
+from Rattle.kernels.specs use item
+from Rattle.shapes.specs use cells
+from RattleIeee.Float use Float
+from native.Bool use eqb
+from native.List use drop, length, replicate
+from std.Bool use cond
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- A shape with ones put before it, up to `rank` axes.
+abbrev pub padded : List ℕ → (rank : ℕ) → List ℕ
+padded shape rank = replicate (rank - length shape) 1 ++ shape
+
+-- Both shapes have the same axes, and each axis keeps its length or has length
+-- one.
+abbrev pub Fits : (from to : List ℕ) → Type 0
+Fits [] [] = zero ≡ zero
+Fits [] (_ ∷ _) = ⊥
+Fits (_ ∷ _) [] = ⊥
+Fits (own ∷ from) (count ∷ to) = ((own ≡ count) ⊎ (own ≡ 1)) × Fits from to
+
+-- The index of the source cell. An axis of length one stays at zero.
+abbrev pub held : (from index : List ℕ) → List ℕ
+held [] index = []
+held (_ ∷ _) [] = []
+held (own ∷ from) (i ∷ index) = cond (eqb own 1) 0 i ∷ held from index
+
+-- `count` lists, one after the other.
+abbrev pub repeated : (ℕ → List Float) → (count : ℕ) → List Float
+repeated part zero = []
+repeated part (suc k) = repeated part k ++ part k
+
+-- How far apart neighbors on an axis are. A stretched axis doesn't move.
+abbrev pub step : (own : ℕ) (rest : List ℕ) → ℕ
+step own rest = cond (eqb own 1) 0 (cells rest)
+
+-- The cells that fill the shape `to`, taken from the block at `base`.
+abbrev pub stretched : (values : List Float) (from to : List ℕ) (base : ℕ) → List Float
+stretched values [] to base = item values base ∷ []
+stretched values (_ ∷ _) [] base = []
+stretched values (own ∷ from) (count ∷ to) base =
+    repeated (λ k. stretched values from to (base + k * step own from)) count
+
+-- An array of shape `from` can be repeated to fill the shape `to`.
+abbrev pub Covers : (from to : List ℕ) → Type 0
+Covers from to = (length from ≤ length to) × Fits (padded from (length to)) to
+
+-- The index of the cell that an index of the larger shape repeats: its last
+-- axes, with zero on each axis of length one.
+abbrev pub source : (from index : List ℕ) → List ℕ
+source from index = held from (drop (length index - length from) index)

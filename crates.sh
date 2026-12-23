@@ -2,7 +2,8 @@
 crates='shapes
 kernels
 workers kernels
-tensors kernels,shapes,workers'
+stretching kernels,shapes
+tensors kernels,shapes,stretching,workers'
 
 names=$(echo "$crates" | cut -d' ' -f1)
 sources=$(for name in $names; do echo "$name/src"; done)

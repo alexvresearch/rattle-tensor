@@ -1,12 +1,19 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.tensors.crate.needs {𝓁} as goal
+use Rattle.kernels.specs as kernel_specs
+use Rattle.shapes.specs as shape_specs
+use Rattle.stretching.specs as stretch_specs
+use Rattle.tensors.specs as specs
+from Rattle.kernels.types use Binary
+from Rattle.stretching.specs.Covering use covers-left, covers-right, place-inside, source-whole
+from RattleIeee.Float use Float
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from RattleGenerated.Prelude use Some
 from native.List use get_elem?, length
 from std.List use List, [], ◌∷◌
-from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, sym
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
 
 pub ruleset default_tactic = (auto)
 
@@ -31,3 +38,104 @@ same-returns known _ =
     let long-2 = known.len-2.ensures.value in
     same-lists known.args.a.now known.args.b.now (omega only (equal, long, long-2))
       (λ i less. known.loop-k.invariant.equal i (omega only (less, test, end)))
+
+-- ---- Broadcasting
+
+spread-same : (shape : List ℕ) (values : List Float) (to : List ℕ) → to ≡ shape → shape_specs.cells shape ≡ length values
+    → specs.Spread shape values to values
+spread-same shape values to is full =
+    subst (λ it. specs.Spread shape values it values) (sym is)
+      (sym full, λ index inside.
+        ap (λ it. kernel_specs.item values (shape_specs.place shape it)) (sym (source-whole shape index inside.0 inside.1)))
+
+-- The same facts about the array itself, not a slice of it.
+spread-of : (from own : List ℕ) (values mine : List Float) (to : List ℕ) (out : List Float) → own ≡ from → mine ≡ values
+    → specs.Spread own mine to out → specs.Spread from values to out
+spread-of from own values mine to out shape cells is =
+    subst (λ it. specs.Spread it values to out) shape (subst (λ it. specs.Spread own it to out) cells is)
+
+each-of : (op : Binary) (a b left right out : List Float) → a ≡ left → b ≡ right
+    → kernel_specs.Each (kernel_specs.zipped op a b) (length a) out → kernel_specs.Each (kernel_specs.zipped op left right) (length left) out
+each-of op a b left right out one two is =
+    subst (λ it. kernel_specs.Each (kernel_specs.zipped op it right) (length it) out) one
+      (subst (λ it. kernel_specs.Each (kernel_specs.zipped op a it) (length a) out) two is)
+
+combined : (op : Binary) (a b shape : List ℕ) (left right wide-left wide-right out : List Float)
+    → shape_specs.Broadcast a b shape → specs.Spread a left shape wide-left → specs.Spread b right shape wide-right
+    → kernel_specs.Each (kernel_specs.zipped op wide-left wide-right) (length wide-left) out → specs.Combined op a left b right shape out
+combined op a b shape left right wide-left wide-right out fits one two each =
+    (fits, λ index inside.
+      let small = place-inside shape index inside.0 inside.1 in
+      let long = one.0 in
+      each.1 (shape_specs.place shape index) (omega only (small, long)) ∙ ap₂ (kernel_specs.apply op) (one.1 index inside) (two.1 index inside))
+
+covers-of : (from own to : List ℕ) → own ≡ from → stretch_specs.Covers from to → stretch_specs.Covers own to
+covers-of from own to is covers = subst (λ it. stretch_specs.Covers it to) (sym is) covers
+
+pub zip_wide-widen-requires-clause-covers : goal.zip_wide-widen-requires-clause-covers-goal
+zip_wide-widen-requires-clause-covers known =
+    covers-of known.args.b.now.shape known.deref-then-same-6.result.now known.args.shape.now known.deref-then-same-6.ensures.value
+      (covers-right known.args.a.now.shape known.args.b.now.shape known.args.shape.now known.requires)
+
+pub zip_wide-widen-left-requires-clause-covers : goal.zip_wide-widen-left-requires-clause-covers-goal
+zip_wide-widen-left-requires-clause-covers known =
+    covers-of known.args.a.now.shape known.deref-3.result.now known.args.shape.now known.deref-3.ensures.value
+      (covers-left known.args.a.now.shape known.args.b.now.shape known.args.shape.now known.requires)
+
+pub zip_wide-widen-2-requires-clause-covers : goal.zip_wide-widen-2-requires-clause-covers-goal
+zip_wide-widen-2-requires-clause-covers known =
+    covers-of known.args.b.now.shape known.deref-7.result.now known.args.shape.now known.deref-7.ensures.value
+      (covers-right known.args.a.now.shape known.args.b.now.shape known.args.shape.now known.requires)
+
+pub zip_wide-returns-then-same-clause-combined : goal.zip_wide-returns-then-same-clause-combined-goal
+zip_wide-returns-then-same-clause-combined known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let shape = known.args.shape.now in
+    combined known.args.op a.shape b.shape shape a.values b.values a.values b.values known.zip.result known.requires
+      (spread-same a.shape a.values shape (known.same.ensures.value known.if-same.is ∙ known.deref.ensures.value) known.ranges.a-invariant.full)
+      (spread-same b.shape b.values shape (known.same-then-same.ensures.value known.if-same-then-same.is ∙ known.deref-then-same.ensures.value) known.ranges.b-invariant.full)
+      (each-of known.args.op known.deref-then-same-2.result.now known.deref-then-same-3.result.now a.values b.values known.zip.result
+        known.deref-then-same-2.ensures.value known.deref-then-same-3.ensures.value known.zip.ensures.value)
+
+pub zip_wide-returns-then-same-2-clause-combined : goal.zip_wide-returns-then-same-2-clause-combined-goal
+zip_wide-returns-then-same-2-clause-combined known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let shape = known.args.shape.now in
+    combined known.args.op a.shape b.shape shape a.values b.values a.values known.widen.result known.zip-then-same.result known.requires
+      (spread-same a.shape a.values shape (known.same.ensures.value known.if-same.is ∙ known.deref.ensures.value) known.ranges.a-invariant.full)
+      (spread-of b.shape known.deref-then-same-6.result.now b.values known.deref-then-same-5.result.now shape known.widen.result
+        known.deref-then-same-6.ensures.value known.deref-then-same-5.ensures.value
+        (known.widen.ensures.full, λ index inside. known.widen.ensures.cells index inside.0 inside.1))
+      (each-of known.args.op known.deref-then-same-4.result.now known.deref-then-same-7.result.now a.values known.widen.result
+        known.zip-then-same.result known.deref-then-same-4.ensures.value known.deref-then-same-7.ensures.value known.zip-then-same.ensures.value)
+
+pub zip_wide-returns-then-same-3-clause-combined : goal.zip_wide-returns-then-same-3-clause-combined-goal
+zip_wide-returns-then-same-3-clause-combined known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let shape = known.args.shape.now in
+    combined known.args.op a.shape b.shape shape a.values b.values known.widen-left.result b.values known.zip-then-same-2.result known.requires
+      (spread-of a.shape known.deref-3.result.now a.values known.deref-2.result.now shape known.widen-left.result
+        known.deref-3.ensures.value known.deref-2.ensures.value
+        (known.widen-left.ensures.full, λ index inside. known.widen-left.ensures.cells index inside.0 inside.1))
+      (spread-same b.shape b.values shape (known.same-2.ensures.value known.if-same-2.is ∙ known.deref-4.ensures.value) known.ranges.b-invariant.full)
+      (each-of known.args.op known.deref-then-same-8.result.now known.deref-then-same-9.result.now known.widen-left.result b.values
+        known.zip-then-same-2.result known.deref-then-same-8.ensures.value known.deref-then-same-9.ensures.value
+        known.zip-then-same-2.ensures.value)
+
+pub zip_wide-returns-clause-combined : goal.zip_wide-returns-clause-combined-goal
+zip_wide-returns-clause-combined known =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let shape = known.args.shape.now in
+    combined known.args.op a.shape b.shape shape a.values b.values known.widen-left.result known.widen-2.result known.zip-2.result known.requires
+      (spread-of a.shape known.deref-3.result.now a.values known.deref-2.result.now shape known.widen-left.result
+        known.deref-3.ensures.value known.deref-2.ensures.value
+        (known.widen-left.ensures.full, λ index inside. known.widen-left.ensures.cells index inside.0 inside.1))
+      (spread-of b.shape known.deref-7.result.now b.values known.deref-6.result.now shape known.widen-2.result
+        known.deref-7.ensures.value known.deref-6.ensures.value
+        (known.widen-2.ensures.full, λ index inside. known.widen-2.ensures.cells index inside.0 inside.1))
+      (each-of known.args.op known.deref-5.result.now known.deref-8.result.now known.widen-left.result known.widen-2.result known.zip-2.result
+        known.deref-5.ensures.value known.deref-8.ensures.value known.zip-2.ensures.value)

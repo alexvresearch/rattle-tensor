@@ -1,0 +1,112 @@
+-- A shape that two shapes broadcast to covers both.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.shapes.specs use Broadcast, cells, extent, place, scaled, walked
+from Rattle.stretching.specs use Covers, Fits, held, padded, source
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb-eq-false_iff, ltb-eq-true_iff
+from native.Nat use mul-le-mul_right
+from native.List use
+    drop, get_or, get_or-append, get_or-append_right, get_or-replicate, length, length-append, length-replicate, replicate
+from std.Bool use cond
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+pub fits-each : (from to : List ℕ) → length from ≡ length to
+    → ((k : ℕ) → k < length to → (get_or from k 0 ≡ get_or to k 0) ⊎ (get_or from k 0 ≡ 1)) → Fits from to
+fits-each [] [] long each = refl
+fits-each [] (_ ∷ _) long each = absurd (let no : ⊥ = omega only long in no)
+fits-each (_ ∷ _) [] long each = absurd (let no : ⊥ = omega only long in no)
+fits-each (own ∷ from) (count ∷ to) long each =
+    (each 0 omega, fits-each from to (omega only long) (λ k less. each (suc k) (omega only less)))
+
+ones-long : (n : ℕ) → length {A = ℕ} (replicate n 1) ≡ n
+ones-long n = length-replicate {A = ℕ} n 1
+
+pub padded-long : (shape : List ℕ) (rank : ℕ) → length shape ≤ rank → length (padded shape rank) ≡ rank
+padded-long shape rank less =
+    let both = length-append {A = ℕ} (replicate (rank - length shape) 1) shape in
+    let ones = ones-long (rank - length shape) in
+    omega only (both, ones, less)
+
+-- Past the end, the default doesn't matter.
+default : (list : List ℕ) (k a b : ℕ) → k < length list → get_or list k a ≡ get_or list k b
+default [] k a b less = absurd (let no : ⊥ = omega only less in no)
+default (x ∷ list) zero a b less = refl
+default (x ∷ list) (suc k) a b less = default list k a b (omega only less)
+
+pub padded-at : (shape : List ℕ) (rank k : ℕ) → length shape ≤ rank → k < rank → get_or (padded shape rank) k 0 ≡ extent shape rank k
+padded-at shape rank k fits less =
+    let missing = rank - length shape in
+    let ones : List ℕ = replicate missing 1 in
+    let long : length ones ≡ missing = ones-long missing in
+    let cases : (k < missing) ⊎ (missing ≤ k) = omega in
+    elim cases [
+      | inl before ↦
+          let test : k + length shape < rank = omega only before in
+          get_or-append ones shape 0 k (omega only (before, long)) ∙ get_or-replicate 1 0 missing before
+            ∙ sym (ap (λ it. cond it 1 (get_or shape (k + length shape - rank) 1)) ((ltb-eq-true_iff (k + length shape) rank).1 test))
+      | inr past ↦
+          let test : rank ≤ k + length shape = omega only past in
+          get_or-append_right ones shape 0 k (omega only (past, long))
+            ∙ ap (λ it. get_or shape it 0) (let it : k - length ones ≡ k + length shape - rank = omega only (past, long, fits) in it)
+            ∙ default shape (k + length shape - rank) 0 1 (omega only (past, fits, less))
+            ∙ sym (ap (λ it. cond it 1 (get_or shape (k + length shape - rank) 1)) ((ltb-eq-false_iff (k + length shape) rank).1 test))
+      ]
+
+covered : (shape to : List ℕ) → length shape ≤ length to
+    → ((k : ℕ) → k < length to → (extent shape (length to) k ≡ get_or to k 0) ⊎ (extent shape (length to) k ≡ 1)) → Covers shape to
+covered shape to fits each =
+    (fits, fits-each (padded shape (length to)) to (padded-long shape (length to) fits)
+      (λ k less. subst (λ it. (it ≡ get_or to k 0) ⊎ (it ≡ 1)) (sym (padded-at shape (length to) k fits less)) (each k less)))
+
+pub covers-left : (a b to : List ℕ) → Broadcast a b to → Covers a to
+covers-left a b to is =
+    covered a to is.0 (λ k less. elim (is.3 k less) [
+      | inl both ↦ inl both.0
+      | inr (inl one) ↦ inr one.0
+      | inr (inr other) ↦ inl other.1
+      ])
+
+pub covers-right : (a b to : List ℕ) → Broadcast a b to → Covers b to
+covers-right a b to is =
+    covered b to is.1 (λ k less. elim (is.3 k less) [
+      | inl both ↦ inl both.1
+      | inr (inl one) ↦ inl one.1
+      | inr (inr other) ↦ inr other.0
+      ])
+
+-- ---- Indices inside a shape
+
+walked-inside : (sizes index : List ℕ) (at total : ℕ) → length index ≡ length sizes → at < total
+    → ((k : ℕ) → k < length sizes → get_or index k 0 < get_or sizes k 0) → walked at sizes index < scaled total sizes
+walked-inside [] index at total long less each = less
+walked-inside (size ∷ sizes) [] at total long less each = absurd (let no : ⊥ = omega only long in no)
+walked-inside (size ∷ sizes) (i ∷ index) at total long less each =
+    let here : i < size = each 0 omega in
+    let far : (at + 1) * size ≤ total * size = mul-le-mul_right size (let it : at + 1 ≤ total = omega only less in it) in
+    walked-inside sizes index (at * size + i) (total * size) (omega only long) (omega only (here, far))
+      (λ k inside. each (suc k) (omega only inside))
+
+pub place-inside : (shape index : List ℕ) → length index ≡ length shape
+    → ((k : ℕ) → k < length shape → get_or index k 0 < get_or shape k 0) → place shape index < cells shape
+place-inside shape index long each = walked-inside shape index 0 1 long omega each
+
+held-inside : (shape index : List ℕ) → length index ≡ length shape
+    → ((k : ℕ) → k < length shape → get_or index k 0 < get_or shape k 0) → held shape index ≡ index
+held-inside [] [] long each = refl
+held-inside [] (_ ∷ _) long each = absurd (let no : ⊥ = omega only long in no)
+held-inside (own ∷ shape) [] long each = absurd (let no : ⊥ = omega only long in no)
+held-inside (own ∷ shape) (i ∷ index) long each =
+    let here : i < own = each 0 omega in
+    let cases : (own ≡ 1) ⊎ (¬ (own ≡ 1)) = omega in
+    let head : cond (eqb own 1) 0 i ≡ i = elim cases [
+      | inl is ↦ ap (λ it. cond it 0 i) ((eqb-eq-true_iff own 1).1 is) ∙ (let it : 0 ≡ i = omega only (here, is) in it)
+      | inr is ↦ ap (λ it. cond it 0 i) ((eqb-eq-false_iff own 1).1 is)
+      ] in
+    ap₂ (λ a b. a ∷ b) head (held-inside shape index (omega only long) (λ k less. each (suc k) (omega only less)))
+
+-- An index inside a shape is its own source.
+pub source-whole : (shape index : List ℕ) → length index ≡ length shape
+    → ((k : ℕ) → k < length shape → get_or index k 0 < get_or shape k 0) → source shape index ≡ index
+source-whole shape index long each =
+    ap (λ it. held shape (drop it index)) (let it : length index - length shape ≡ 0 = omega only long in it) ∙ held-inside shape index long each

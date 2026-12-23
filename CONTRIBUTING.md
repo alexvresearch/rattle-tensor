@@ -25,7 +25,9 @@ inside its slices, not to overflow an integer and not to panic. `shapes` and
 | `Tensor::new`, `shape`, `data`, `reshape` | The shape and cells are the ones given. An array always holds as many cells as its shape says. |
 | `get` | The cell at the index's row-major place. |
 | `matmul`, `matmul_on` | Both shapes fit, and each cell is its row times its column, summed from the first term to the last. Each step multiplies and adds with one rounding. The number of threads never changes a result. |
-| `combine`, `scale` | The shape is kept, and each cell is one rounded operation on its inputs. |
+| `combine` | The shape is what both shapes broadcast to. At each index, the cell is one rounded operation on the source cells: the last axes of the index, with zero on each axis of length one. |
+| `broadcast_to` | The shape is the one asked for, and each cell repeats the source cell at its index. |
+| `scale` | The shape is kept, and each cell is one rounded operation on its input. |
 | `sum` | Eight sums that each take every eighth cell, added in order from zero, and then the cells that are left. |
 | `broadcast` | Each axis agrees with both shapes, where missing axes count as one. |
 

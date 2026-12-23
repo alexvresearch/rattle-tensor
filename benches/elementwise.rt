@@ -31,4 +31,11 @@ fn main() {
         best("scale", n, || black_box(&a).scale(Binary::Mul, black_box(1.5)));
         best("sum", n, || black_box(&a).sum());
     }
+    for n in [32usize, 316, 1_000] {
+        let table = list(n * n, 7919).reshape(vec![n, n]).unwrap();
+        let (row, column) = (list(n, 104729), list(n, 104729).reshape(vec![n, 1]).unwrap());
+        best("row", n * n, || black_box(&table).combine(Binary::Add, black_box(&row)).unwrap());
+        best("column", n * n, || black_box(&table).combine(Binary::Add, black_box(&column)).unwrap());
+        best("outer", n * n, || black_box(&column).combine(Binary::Mul, black_box(&row)).unwrap());
+    }
 }

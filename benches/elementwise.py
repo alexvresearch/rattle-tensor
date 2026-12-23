@@ -24,3 +24,10 @@ for n in [1_000, 100_000, 1_000_000]:
     best("divide", n, lambda: a / b)
     best("scale", n, lambda: a * 1.5)
     best("sum", n, lambda: a.sum())
+
+for n in [32, 316, 1_000]:
+    grid = table(n * n, 7919).reshape(n, n)
+    row, column = table(n, 104729), table(n, 104729).reshape(n, 1)
+    best("row", n * n, lambda: grid + row)
+    best("column", n * n, lambda: grid + column)
+    best("outer", n * n, lambda: column * row)

@@ -24,5 +24,47 @@ fn main() {
     let none = Tensor::new(vec![2, 0], vec![]).unwrap();
     let zero = none.matmul(&Tensor::new(vec![0, 2], vec![]).unwrap()).unwrap();
     assert_eq!(zero.data(), &[0.0, 0.0, 0.0, 0.0]);
+    broadcasts();
     println!("tensors ok");
+}
+
+/// Compare broadcasting with a slow version that looks up each cell.
+fn broadcasts() {
+    let shapes: [&[usize]; 14] = [
+        &[], &[1], &[3], &[4], &[0], &[4, 1], &[1, 3], &[4, 3], &[2, 1, 3], &[2, 4, 1], &[2, 4, 3], &[1, 1, 1], &[0, 3], &[2, 1, 1, 3],
+    ];
+    let make = |shape: &[usize], by: f64| {
+        let count = shape.iter().product::<usize>();
+        Tensor::new(shape.to_vec(), (0..count).map(|i| (i + 1) as f64 / by).collect()).unwrap()
+    };
+    let mut fitted = 0;
+    for a in shapes {
+        for b in shapes {
+            let (left, right) = (make(a, 3.0), make(b, 7.0));
+            let rank = a.len().max(b.len());
+            let axis = |shape: &[usize], k: usize| if k + shape.len() < rank { 1 } else { shape[k + shape.len() - rank] };
+            let fits = (0..rank).all(|k| axis(a, k) == axis(b, k) || axis(a, k) == 1 || axis(b, k) == 1);
+            let Ok(out) = left.combine(Binary::Sub, &right) else { assert!(!fits); continue; };
+            assert!(fits);
+            fitted += 1;
+            let shape: Vec<usize> = (0..rank).map(|k| if axis(a, k) == 1 { axis(b, k) } else { axis(a, k) }).collect();
+            assert_eq!(out.shape(), &shape[..]);
+            let count = shape.iter().product::<usize>();
+            assert_eq!(out.data().len(), count);
+            for cell in 0..count {
+                let mut index = vec![0usize; rank];
+                let mut rest = cell;
+                for k in (0..rank).rev() { index[k] = rest % shape[k]; rest /= shape[k]; }
+                let source = |own: &[usize]| -> Vec<usize> {
+                    (rank - own.len()..rank).map(|k| if axis(own, k) == 1 { 0 } else { index[k] }).collect()
+                };
+                let expected = left.get(&source(a)).unwrap() - right.get(&source(b)).unwrap();
+                assert_eq!(out.data()[cell], expected);
+            }
+            assert_eq!(left.broadcast_to(shape.clone()).unwrap().combine(Binary::Sub, &right.broadcast_to(shape).unwrap()).unwrap(), out);
+        }
+    }
+    assert!(fitted > 60);
+    assert_eq!(make(&[3], 1.0).broadcast_to(vec![4]), Err(Error::Mismatch));
+    assert_eq!(make(&[2, 3], 1.0).broadcast_to(vec![3]), Err(Error::Mismatch));
 }

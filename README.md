@@ -29,12 +29,13 @@ operation is proved as it is added.
 | Make an array and read a cell | `Tensor::new`, `get`, `shape`, `data` |
 | Keep the cells and change the shape | `reshape` |
 | Multiply two matrices | `matmul`, `matmul_on` |
-| Add, subtract, multiply or divide two arrays of one shape | `combine` |
+| Add, subtract, multiply or divide two arrays, with broadcasting | `combine` |
+| Repeat an array to fill a larger shape | `broadcast_to` |
 | Do the same with one number | `scale` |
 | Add up all cells | `sum` |
 | Find the shape that two shapes broadcast to | `broadcast` |
 
-`combine` doesn't broadcast yet. Both arrays need the same shape.
+`combine` matches axes from the last one, and repeats an axis of length one.
 
 ## Installation
 

@@ -1,0 +1,30 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.kernels.types use Binary
+from Rattle.kernels.specs use apply, item, number
+from Rattle.shapes.specs use Broadcast, cells, place
+from Rattle.stretching.specs use Covers, source
+from RattleIeee.Float use Float
+from native.List use get_or, length
+from std.List use List
+from std.Path use ◌≡◌
+
+-- An index with one place on each axis of a shape.
+abbrev pub Inside : (shape index : List ℕ) → Type 0
+Inside shape index = (length index ≡ length shape) × ((k : ℕ) → k < length shape → get_or index k 0 < get_or shape k 0)
+
+-- The cell of an array at an index of a shape that it's repeated to fill.
+abbrev pub cell : (shape : List ℕ) (values : List Float) (index : List ℕ) → Float
+cell shape values index = item values (place shape (source shape index))
+
+-- `out` has shape `to`, and each cell repeats one of `values`.
+abbrev pub Spread : (from : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
+Spread from values to out =
+    (length out ≡ cells to) × ((index : List ℕ) → Inside to index → item out (place to index) ≡ cell from values index)
+
+-- Each cell of `out` is one operation on a cell of `a` and a cell of `b`.
+abbrev pub Combined : (op : Binary) (a : List ℕ) (left : List Float) (b : List ℕ) (right : List Float)
+    (shape : List ℕ) (out : List Float) → Type 0
+Combined op a left b right shape out =
+    Broadcast a b shape
+      × ((index : List ℕ) → Inside shape index
+          → number (item out (place shape index)) ≡ apply op (cell a left index) (cell b right index))

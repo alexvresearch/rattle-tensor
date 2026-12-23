@@ -1,0 +1,40 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.stretching.crate.given {𝓁} as goal
+use Rattle.stretching.specs as specs
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from native.List use get_or, length, replicate, take
+from std.List use ◌++◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub fill-size : goal.fill-size-type
+fill-size _ _ to _ _ _ = length to.now
+
+abbrev pub fill : goal.fill-given {0}
+fill = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ now.count;
+    filled : now.out.old ≡ now.args.out.old
+      ++ specs.repeated (λ k. specs.stretched now.values.now now.from_rest.now now.to_rest.now (now.base + k * now.step)) now.k;
+  };
+  loop-k-measure = λ now. now.count - now.k;
+}
+
+abbrev pub pad : goal.pad-given {0}
+pad = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ length now.shape.now;
+    out : now.out ≡ replicate (now.rank - length now.shape.now) 1 ++ take now.k now.shape.now;
+  };
+  loop-k-measure = λ now. length now.shape - now.k;
+}
+
+abbrev pub covers : goal.covers-given {0}
+covers = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ length now.to.now;
+    fits : (k : ℕ) → k < now.k → (get_or now.own k 0 ≡ get_or now.to.now k 0) ⊎ (get_or now.own k 0 ≡ 1);
+  };
+  loop-k-measure = λ now. length now.to - now.k;
+}
