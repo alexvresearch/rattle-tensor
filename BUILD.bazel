@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "tensor",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//kernels:kernels",
+        "//shapes:shapes",
+        "//tensors:tensors",
+        "@rattle//library/std",
+    ],
+)

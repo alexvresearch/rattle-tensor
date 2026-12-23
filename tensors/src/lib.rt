@@ -1,0 +1,124 @@
+//! Arrays of 64-bit floats with any number of axes, stored in row-major order.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+pub use kernels::Binary;
+
+ghost { use Rattle.shapes.specs as shape_specs };
+ghost { use Rattle.kernels.specs as kernel_specs };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
+ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { from native.List use get_elem?, length };
+ghost { from std.Bool use true };
+ghost { from std.List use [], ◌∷◌ };
+ghost { from std.Path use ◌≡◌ };
+
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub enum Error {
+    /// The values don't fill the shape, or it has too many cells.
+    Shape,
+    /// Two arrays don't fit together.
+    Mismatch,
+}
+
+#[derive(Clone, Debug, Drop, PartialEq)]
+pub struct Tensor {
+    shape: Vec<usize>,
+    values: Vec<f64>,
+    ghost full: { shape_specs.cells shape ≡ length values },
+}
+
+impl Tensor {
+    pub fn new(shape: Vec<usize>, values: Vec<f64>) -> Result<Self, Error>
+        ensures kept { (it : _) → result ≡ Ok it → (it.shape ≡ «shape») × (it.values ≡ «values») }
+    {
+        let Some(cells) = shapes::count(&shape) else { return Err(Error::Shape); };
+        if cells != values.len() { return Err(Error::Shape); }
+        Ok(Self { shape, values })
+    }
+
+    pub fn shape(&self) -> &[usize]
+        ensures { result.now ≡ self.now.shape }
+    { &self.shape }
+
+    /// The cells in row-major order.
+    pub fn data(&self) -> &[f64]
+        ensures { result.now ≡ self.now.values }
+    { &self.values }
+
+    /// The cell at an index, or none outside the shape.
+    pub fn get(&self, index: &[usize]) -> Option<f64>
+        ensures { (it : _) → result ≡ Some it → get_elem? self.now.values (shape_specs.place self.now.shape index.now) ≡ Some it }
+    {
+        let Some(at) = shapes::place(&self.shape, index) else { return None; };
+        Some(self.values[at])
+    }
+
+    /// The same cells in another shape.
+    pub fn reshape(self, shape: Vec<usize>) -> Result<Self, Error>
+        ensures kept { (it : _) → result ≡ Ok it → (it.shape ≡ «shape») × (it.values ≡ self.values) }
+    {
+        Tensor::new(shape, self.values)
+    }
+
+    /// The product of two matrices.
+    pub fn matmul(&self, other: &Tensor) -> Result<Self, Error>
+        ensures product {
+            (it : _) → result ≡ Ok it
+              → (rows : ℕ) × (inner : ℕ) × (cols : ℕ)
+                × (self.now.shape ≡ rows ∷ inner ∷ []) × (other.now.shape ≡ inner ∷ cols ∷ []) × (it.shape ≡ rows ∷ cols ∷ [])
+                × kernel_specs.Product rows inner cols self.now.values other.now.values it.values
+        }
+    {
+        if self.shape.len() != 2 || other.shape.len() != 2 { return Err(Error::Mismatch); }
+        let rows = self.shape[0];
+        let inner = self.shape[1];
+        let cols = other.shape[1];
+        if other.shape[0] != inner { return Err(Error::Mismatch); }
+        if rows.checked_mul(cols).is_none() { return Err(Error::Shape); }
+        let values = kernels::matmul(&self.values, &other.values, rows, inner, cols);
+        let mut shape = Vec::new();
+        shape.push(rows);
+        shape.push(cols);
+        Ok(Self { shape, values })
+    }
+
+    /// One operation on each pair of cells of two arrays with the same shape.
+    pub fn combine(&self, op: Binary, other: &Tensor) -> Result<Self, Error>
+        ensures combined {
+            (it : _) → result ≡ Ok it
+              → (length other.now.values ≡ length self.now.values) × (other.now.shape ≡ self.now.shape) × (it.shape ≡ self.now.shape)
+                × kernel_specs.Each (kernel_specs.zipped op self.now.values other.now.values) (length self.now.values) it.values
+        }
+    {
+        if !same(&self.shape, &other.shape) || self.values.len() != other.values.len() { return Err(Error::Mismatch); }
+        Ok(Self { shape: self.shape.clone(), values: kernels::zip(op, &self.values, &other.values) })
+    }
+
+    /// One operation on each cell and a number to its right.
+    pub fn scale(&self, op: Binary, by: f64) -> Self
+        ensures shape { result.shape ≡ self.now.shape }
+        ensures cells { kernel_specs.Each (kernel_specs.scaled op self.now.values by) (length self.now.values) result.values }
+    {
+        Self { shape: self.shape.clone(), values: kernels::scale(op, &self.values, by) }
+    }
+
+    /// The sum of all cells, added in row-major order.
+    pub fn sum(&self) -> f64
+        ensures { kernel_specs.number result ≡ kernel_specs.summed kernel_specs.none self.now.values }
+    { kernels::sum(&self.values) }
+}
+
+/// Whether two shapes are equal.
+fn same(a: &[usize], b: &[usize]) -> bool
+    ensures { result ≡ true → b.now ≡ a.now }
+{
+    if a.len() != b.len() { return false; }
+    let mut k = 0usize;
+    while k < a.len() {
+        if a[k] != b[k] { return false; }
+        k += 1;
+    }
+    true
+}

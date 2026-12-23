@@ -1,0 +1,7 @@
+//! Arrays with any number of axes.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+pub use shapes::broadcast;
+pub use tensors::{Binary, Error, Tensor};

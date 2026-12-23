@@ -1,0 +1,24 @@
+use tensors::{Binary, Error, Tensor};
+
+fn main() {
+    let a = Tensor::new(vec![2, 3], vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]).unwrap();
+    let b = Tensor::new(vec![3, 2], vec![7.0, 8.0, 9.0, 10.0, 11.0, 12.0]).unwrap();
+    let c = a.matmul(&b).unwrap();
+    assert_eq!(c.shape(), &[2, 2]);
+    assert_eq!(c.data(), &[58.0, 64.0, 139.0, 154.0]);
+    assert_eq!(a.get(&[1, 2]), Some(6.0));
+    assert_eq!(a.get(&[2, 0]), None);
+    assert_eq!(a.matmul(&a), Err(Error::Mismatch));
+    assert_eq!(Tensor::new(vec![2, 2], vec![1.0]), Err(Error::Shape));
+    let twice = a.combine(Binary::Add, &a).unwrap();
+    assert_eq!(twice, a.scale(Binary::Mul, 2.0));
+    assert_eq!(a.combine(Binary::Div, &a).unwrap().sum(), 6.0);
+    assert_eq!(a.combine(Binary::Add, &b), Err(Error::Mismatch));
+    assert_eq!(a.sum(), 21.0);
+    let line = a.reshape(vec![6]).unwrap();
+    assert_eq!(line.get(&[4]), Some(5.0));
+    let none = Tensor::new(vec![2, 0], vec![]).unwrap();
+    let zero = none.matmul(&Tensor::new(vec![0, 2], vec![]).unwrap()).unwrap();
+    assert_eq!(zero.data(), &[0.0, 0.0, 0.0, 0.0]);
+    println!("tensors ok");
+}

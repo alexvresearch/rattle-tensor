@@ -1,0 +1,33 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.tensors.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, length
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, sym
+
+pub ruleset default_tactic = (auto)
+
+-- Lists of one length that agree at every place are equal.
+same-lists : (a b : List ℕ) → length a ≡ length b
+    → ((i : ℕ) → i < length a → get_elem? b i ≡ get_elem? a i) → b ≡ a
+same-lists [] [] long each = refl
+same-lists [] (y ∷ b) long each = absurd (let no : ⊥ = omega only long in no)
+same-lists (x ∷ a) [] long each = absurd (let no : ⊥ = omega only long in no)
+same-lists (x ∷ a) (y ∷ b) long each =
+    let first : Some y ≡ Some x = each 0 omega in
+    let head : y ≡ x = grind only first in
+    ap₂ (λ it rest. it ∷ rest) head
+      (same-lists a b (omega only long) (λ i less. each (suc i) (omega only less)))
+
+pub same-returns : goal.same-returns-goal
+same-returns known _ =
+    let test = known.loop-k-test.is in
+    let end = known.len-3.ensures.value in
+    let equal = known.if-len-len.is in
+    let long = known.len.ensures.value in
+    let long-2 = known.len-2.ensures.value in
+    same-lists known.args.a.now known.args.b.now (omega only (equal, long, long-2))
+      (λ i less. known.loop-k.invariant.equal i (omega only (less, test, end)))
