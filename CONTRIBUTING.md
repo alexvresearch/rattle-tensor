@@ -1,0 +1,39 @@
+# Contributing
+
+Build with a Docker engine that supports Linux x86-64 with AVX2. The
+[runner](run) streams sources to a pinned compiler container.
+
+| Command | Check |
+| --- | --- |
+| `./run` | Run the quick start example |
+| `./run test` | Run every test program |
+| `./run prove` | Build the library and check the AnTT proofs |
+| `./run check` | Run all of these |
+
+Write new code in plain Rattle and add its contract in the same change. Put
+an explicit expected result in the crate's `tests/main.rt`.
+
+## Proof coverage
+
+`./run prove` checks every crate and the public [tensor target](BUILD.bazel).
+When a call meets a function's requirements, the library is proved to stay
+inside its slices, not to overflow an integer and not to panic. `shapes` and
+`kernels` use `#![total]`, so they are also proved to finish.
+
+| Function | What its contract covers |
+| --- | --- |
+| `Tensor::new`, `shape`, `data`, `reshape` | The shape and cells are the ones given. An array always holds as many cells as its shape says. |
+| `get` | The cell at the index's row-major place. |
+| `matmul` | Both shapes fit, and each cell is its row times its column, summed from the first term to the last. |
+| `combine`, `scale` | The shape is kept, and each cell is one rounded operation on its inputs. |
+| `sum` | The cells added one by one from zero. |
+| `broadcast` | Each axis agrees with both shapes, where missing axes count as one. |
+
+The contracts name the exact 64-bit floating-point operations and their order.
+A NaN result is only promised to be a NaN.
+
+These have runtime tests only:
+
+- That valid calls are accepted. A contract says what a successful call
+  returns, not when a call succeeds.
+- That `get` returns `None` only outside the shape.

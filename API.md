@@ -1,0 +1,27 @@
+# API reference
+
+Import from the `tensor` crate.
+
+## `Tensor`
+
+A shape and its cells in row-major order. A shape without axes has one cell.
+
+| Method | Result |
+| --- | --- |
+| `Tensor::new(shape, values)` | An array, or `Error::Shape` if the values don't fill the shape or its size overflows |
+| `shape()` | The length of each axis |
+| `data()` | All cells in row-major order |
+| `get(index)` | The cell at an index, or `None` outside the shape |
+| `reshape(shape)` | The same cells in another shape, or `Error::Shape` |
+| `matmul(&other)` | The product of two matrices, or `Error::Mismatch` if the shapes don't fit |
+| `combine(op, &other)` | `op` on each pair of cells, or `Error::Mismatch` if the shapes differ |
+| `scale(op, number)` | `op` on each cell and the number to its right |
+| `sum()` | All cells added in row-major order. An empty array gives zero |
+
+`Binary` is `Add`, `Sub`, `Mul` or `Div`. Dividing by zero gives an infinity or
+a NaN, as for any 64-bit float.
+
+## `broadcast(a, b)`
+
+The shape that two shapes broadcast to, as in NumPy, or `None`. Axes are matched
+from the last one. An axis of length one stretches to the other length.
