@@ -53,6 +53,8 @@ operation is proved as it is added.
 [Add the library to a Rattle project](docs/install.md#import-the-bazel-library)
 with Bazel or try the example with Docker. The pinned toolchain runs on Linux
 x86-64 with AVX2, under translation on Apple silicon.
+You can also [use a compiler that you built](docs/install.md#use-a-compiler-that-you-built)
+from Anthropic's source, without Docker.
 
 ```sh
 git clone https://github.com/alexvresearch/rattle-tensor.git
