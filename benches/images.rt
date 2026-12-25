@@ -1,0 +1,63 @@
+//! Times a convolution and poolings over images, first alone and then with the
+//! gradient of every input. Prints the name, the cells in the images and the best
+//! time in nanoseconds.
+
+use std::hint::black_box;
+use std::time::Instant;
+use tensor::{conv2d, max_pool2d, mean_pool2d, Binary, Tape, Tensor};
+
+fn numbers(shape: Vec<usize>) -> Tensor {
+    let count = shape.iter().product::<usize>();
+    Tensor::new(shape, (0..count).map(|i| ((i * 7919) % 1000) as f64 / 500.0 - 1.0).collect()).unwrap()
+}
+
+fn time(name: &str, cells: usize, work: &mut dyn FnMut()) {
+    let start = Instant::now();
+    let mut best = u128::MAX;
+    let mut runs = 0usize;
+    while runs < 3 || (start.elapsed().as_millis() < 1_000 && runs < 10_000) {
+        let one = Instant::now();
+        work();
+        best = best.min(one.elapsed().as_nanos());
+        runs += 1;
+    }
+    println!("{name} {cells} {best}");
+}
+
+fn back(tape: &mut Tape, x: usize) -> Vec<Option<Tensor>> {
+    let mut total = tape.combine(Binary::Mul, x, x).unwrap();
+    for axis in 0..4 { total = tape.sum(total, axis).unwrap(); }
+    tape.backward(total, 1).unwrap()
+}
+
+fn main() {
+    for (images, channels, side, filters) in [(1usize, 1usize, 28usize, 8usize), (8, 3, 32, 16), (16, 16, 32, 32)] {
+        let x = numbers(vec![images, channels, side, side]);
+        let w = numbers(vec![filters, channels, 3, 3]);
+        let b = numbers(vec![filters, 1, 1]);
+        let cells = x.data().len();
+        for all in [false, true] {
+            time(if all { "conv+grad" } else { "conv" }, cells, &mut || {
+                let mut tape = Tape::new();
+                let at = [&x, &w, &b].map(|it| tape.input(it.clone()));
+                let out = conv2d(&mut tape, at[0], at[1], at[2], 1, 1, 1).unwrap();
+                if all { black_box(back(&mut tape, out)); }
+                black_box(&tape);
+            });
+            time(if all { "max+grad" } else { "max" }, cells, &mut || {
+                let mut tape = Tape::new();
+                let at = tape.input(x.clone());
+                let out = max_pool2d(&mut tape, at, 2, 2).unwrap();
+                if all { black_box(back(&mut tape, out)); }
+                black_box(&tape);
+            });
+            time(if all { "mean+grad" } else { "mean" }, cells, &mut || {
+                let mut tape = Tape::new();
+                let at = tape.input(x.clone());
+                let out = mean_pool2d(&mut tape, at, 2, 2).unwrap();
+                if all { black_box(back(&mut tape, out)); }
+                black_box(&tape);
+            });
+        }
+    }
+}
