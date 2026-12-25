@@ -5,6 +5,67 @@ use Rattle.gradients.specs as specs
 use Rattle.kernels.specs as kernel_specs
 use Rattle.slopes.specs as slope_specs
 use Rattle.tensors.specs as tensor_specs
+from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.tensors.specs.Faults use told-map
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length
+from std.List use List
+from std.Logic use inr
+from std.Path use subst, ◌≡◌
 
 pub ruleset default_tactic = (auto)
+
+-- The length that a shape has at an axis.
+found : (own shape : List ℕ) (axis size : ℕ) → own ≡ shape → get_elem? own axis ≡ Some size → axis < length shape
+    → size ≡ get_or shape axis 0
+found own shape axis size same is inside =
+    let here : get_elem? shape axis ≡ Some (get_or shape axis 0) = get_elem?-eq-get_or shape 0 inside in
+    let there : get_elem? shape axis ≡ Some size = subst (λ x. get_elem? x axis ≡ Some size) same is in
+    grind only (here, there)
+
+pub through_front-returns-clause-passed : goal.through_front-returns-clause-passed-goal
+through_front-returns-clause-passed known it is =
+    let a = known.args.a.now.shape in
+    let axis = known.args.axis in
+    let g = known.args.g.now in
+    let inside : axis < length a = grind (known.if-axis-len.is, known.len.ensures.value, known.shape.ensures.value) in
+    let size = found known.shape-2.result.now a axis known.element-value.value known.shape-2.ensures.value known.element-value.is inside in
+    (inside, subst (λ end. tensor_specs.Sliced axis 0 end 1 g.shape g.values it.shape it.values) size (known.slice.ensures.sliced it is))
+
+pub through_front-returns-clause-told : goal.through_front-returns-clause-told-goal
+through_front-returns-clause-told known =
+    let a = known.args.a.now.shape in
+    let axis = known.args.axis in
+    let g = known.args.g.now.shape in
+    let inside : axis < length a = grind (known.if-axis-len.is, known.len.ensures.value, known.shape.ensures.value) in
+    let size = found known.shape-2.result.now a axis known.element-value.value known.shape-2.ensures.value known.element-value.is inside in
+    told-map (tensor_specs.Unsliced axis 0 known.element-value.value 1 g) (specs.UnpassedFront axis a g) known.slice.result
+      (λ fault bad. inr (inside, subst (λ end. tensor_specs.Unsliced axis 0 end 1 g fault) size bad)) known.slice.ensures.told
+
+pub through_back-returns-clause-passed : goal.through_back-returns-clause-passed-goal
+through_back-returns-clause-passed known it is =
+    let a = known.args.a.now.shape in
+    let axis = known.args.axis in
+    let g = known.args.g.now in
+    let inside : axis < length a = grind (known.if-axis-len.is, known.len.ensures.value, known.shape.ensures.value) in
+    let within : axis < length g.shape =
+      grind (known.if-axis-len-else-axis-len.is, known.len-else-axis-len.ensures.value, known.shape-else-axis-len.ensures.value) in
+    let start = found known.shape-2.result.now a axis known.element-value.value known.shape-2.ensures.value known.element-value.is inside in
+    let end = found known.shape-3.result.now g.shape axis known.element-value-2.value known.shape-3.ensures.value known.element-value-2.is within in
+    (inside, subst (λ x. tensor_specs.Sliced axis x (get_or g.shape axis 0) 1 g.shape g.values it.shape it.values) start
+      (subst (λ x. tensor_specs.Sliced axis known.element-value.value x 1 g.shape g.values it.shape it.values) end (known.slice.ensures.sliced it is)))
+
+pub through_back-returns-clause-told : goal.through_back-returns-clause-told-goal
+through_back-returns-clause-told known =
+    let a = known.args.a.now.shape in
+    let axis = known.args.axis in
+    let g = known.args.g.now.shape in
+    let inside : axis < length a = grind (known.if-axis-len.is, known.len.ensures.value, known.shape.ensures.value) in
+    let within : axis < length g =
+      grind (known.if-axis-len-else-axis-len.is, known.len-else-axis-len.ensures.value, known.shape-else-axis-len.ensures.value) in
+    let start = found known.shape-2.result.now a axis known.element-value.value known.shape-2.ensures.value known.element-value.is inside in
+    let end = found known.shape-3.result.now g axis known.element-value-2.value known.shape-3.ensures.value known.element-value-2.is within in
+    told-map (tensor_specs.Unsliced axis known.element-value.value known.element-value-2.value 1 g) (specs.UnpassedBack axis a g) known.slice.result
+      (λ fault bad. inr ((inside, within), subst (λ x. tensor_specs.Unsliced axis x (get_or g axis 0) 1 g fault) start
+        (subst (λ x. tensor_specs.Unsliced axis known.element-value.value x 1 g fault) end bad))) known.slice.ensures.told

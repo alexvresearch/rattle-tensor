@@ -99,3 +99,58 @@ pub fn through_sum(x: &Tensor, g: &Tensor) -> Result<Tensor, Error>
     }
     ensures told { tensor_specs.Told (tensor_specs.Unspread g.now.shape x.now.shape) result }
 { g.broadcast_to(x.shape().to_vec()) }
+
+/// Pass `g` back to the first array of `join`: the part of `g` that it filled.
+pub fn through_front(axis: usize, a: &Tensor, g: &Tensor) -> Result<Tensor, Error>
+    ensures passed {
+        (it : _) → result ≡ Ok it → specs.Front axis a.now.shape g.now.shape g.now.values it.shape it.values
+    }
+    ensures told { tensor_specs.Told (specs.UnpassedFront axis a.now.shape g.now.shape) result }
+{
+    if axis >= a.shape().len() { return Err(Error::Mismatch); }
+    g.slice(axis, 0, a.shape()[axis], 1)
+}
+
+/// Pass `g` back to the second array of `join`: what follows the first one's
+/// part of `g`.
+pub fn through_back(axis: usize, a: &Tensor, g: &Tensor) -> Result<Tensor, Error>
+    ensures passed {
+        (it : _) → result ≡ Ok it → specs.Back axis a.now.shape g.now.shape g.now.values it.shape it.values
+    }
+    ensures told { tensor_specs.Told (specs.UnpassedBack axis a.now.shape g.now.shape) result }
+{
+    if axis >= a.shape().len() || axis >= g.shape().len() { return Err(Error::Mismatch); }
+    g.slice(axis, a.shape()[axis], g.shape()[axis], 1)
+}
+
+/// Pass `g` back to the left matrices of `matmul_each`: `g` times `b` with the
+/// axes of each matrix exchanged.
+pub fn through_rows_each(b: &Tensor, g: &Tensor, threads: usize) -> Result<Tensor, Error>
+    ensures passed {
+        (it : _) → result ≡ Ok it → specs.RowsEach b.now.shape b.now.values g.now.shape g.now.values it.shape it.values
+    }
+    ensures told { tensor_specs.Told (specs.UnpassedRowsEach b.now.shape g.now.shape) result }
+{
+    let rank = b.shape().len();
+    if rank < 2 { return Err(Error::Mismatch); }
+    match b.swap_axes(rank - 2, rank - 1) {
+        Ok(turned) => g.matmul_each(&turned, threads),
+        Err(error) => Err(error),
+    }
+}
+
+/// Pass `g` back to the right matrices of `matmul_each`: `a` with the axes of
+/// each matrix exchanged, times `g`.
+pub fn through_columns_each(a: &Tensor, g: &Tensor, threads: usize) -> Result<Tensor, Error>
+    ensures passed {
+        (it : _) → result ≡ Ok it → specs.ColumnsEach a.now.shape a.now.values g.now.shape g.now.values it.shape it.values
+    }
+    ensures told { tensor_specs.Told (specs.UnpassedColumnsEach a.now.shape g.now.shape) result }
+{
+    let rank = a.shape().len();
+    if rank < 2 { return Err(Error::Mismatch); }
+    match a.swap_axes(rank - 2, rank - 1) {
+        Ok(turned) => turned.matmul_each(g, threads),
+        Err(error) => Err(error),
+    }
+}
