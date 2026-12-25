@@ -241,6 +241,20 @@ written by hand for this network, without a tape:
 | 512, 256, 128, 10 | 1.83 ms | 1.82 ms |
 | 1024, 784, 256, 10 | 17 ms | 16 ms |
 
+Convolution with 3 x 3 filters and pooling over 2 x 2 windows, on one thread, for
+8 images of 3 x 32 x 32 with 16 filters and 16 images of 16 x 32 x 32 with 32
+filters. NumPy's side is written by hand for each case, without a tape. NumPy is
+still faster at most of these, above all at the gradient of mean pooling:
+
+| Operation | 8 images | NumPy | 16 images | NumPy |
+| --- | ---: | ---: | ---: | ---: |
+| `conv2d` | 1.07 ms | 0.78 ms | 13.0 ms | 10.0 ms |
+| `conv2d` and its gradients | 4.03 ms | 1.92 ms | 50.2 ms | 28.9 ms |
+| `max_pool2d` | 0.27 ms | 0.32 ms | 2.57 ms | 3.40 ms |
+| `max_pool2d` and its gradient | 0.91 ms | 0.57 ms | 9.23 ms | 6.04 ms |
+| `mean_pool2d` | 0.37 ms | 0.17 ms | 3.71 ms | 1.72 ms |
+| `mean_pool2d` and its gradient | 1.09 ms | 0.21 ms | 11.2 ms | 2.03 ms |
+
 One step of each optimizer, on one thread:
 
 | Step | 1,000 cells | NumPy | 100,000 cells | NumPy | 1,000,000 cells | NumPy |
@@ -262,7 +276,7 @@ last part of `Adam`:
 | `Adam` | 100,000 | 0.12 ms | 69.8 µs | 89.0 µs | 0.27 ms |
 | `Adam` | 1,000,000 | 1.70 ms | 0.43 ms | 0.38 ms | 4.92 ms |
 
-Run `./run bench` with `matmul`, `elementwise`, `functions`, `axes`, `moves`, `in_place`, `stacks`, `gradients` or `optimizers` for this library's
+Run `./run bench` with `matmul`, `elementwise`, `functions`, `axes`, `moves`, `in_place`, `stacks`, `gradients`, `images` or `optimizers` for this library's
 times, and the Python files in [`benches`](benches) for NumPy's.
 
 ## Contributing
