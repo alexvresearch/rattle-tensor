@@ -911,6 +911,97 @@ bound-loop-i-preserved known =
           (each-next gives i known.loop-i.out known.nearer.result known.loop-i.invariant.each cell));
     }
 
+-- ---- Writing over the cells
+
+over-start : (gives : ℕ → Float) (start : List Float) → specs.Over gives start 0 start
+over-start gives start = (refl, (λ k less. absurd (let no : ⊥ = omega only less in no)), λ k _. refl)
+
+over-next : (gives : ℕ → Float) (start old : List Float) (i next : ℕ) (x : Float)
+    → specs.Over gives start i old → i < length old → next ≡ i + 1 → specs.number x ≡ gives i
+    → specs.Over gives start next (set old i x)
+over-next gives start old i next x (long, done, left) inside is here =
+    ( length-set old i x ∙ long
+    , (λ k less.
+        let cases : (k < i) ⊎ (k ≡ i) = omega only (less, is) in
+        elim cases [
+          | inl was ↦
+              let other : ¬ (i ≡ k) = omega only was in
+              ap specs.number (get_or-set-ne old i k x specs.none other) ∙ done k was
+          | inr same ↦
+              subst (λ it. specs.number (specs.item (set old i x) it) ≡ gives it) (sym same)
+                (ap specs.number (get_or-set_same old i x specs.none inside) ∙ here)
+          ])
+    , λ k past.
+        let other : ¬ (i ≡ k) = omega only (past, is) in
+        get_or-set-ne old i k x specs.none other ∙ left k (omega only (past, is)) )
+
+over-end : (gives : ℕ → Float) (start now : List Float) (i : ℕ) → specs.Over gives start i now → length now ≤ i → specs.Each gives (length start) now
+over-end gives start now i (long, done, _) all = (long, λ k less. done k (omega only (less, long, all)))
+
+pub zip_in_loop-loop-i-init : goal.zip_in_loop-loop-i-init-goal
+zip_in_loop-loop-i-init known = record { inside = omega; over = over-start (specs.zipped known.args.op known.args.a.old known.args.b.now) known.args.a.old; }
+
+pub zip_in_loop-loop-i-preserved : goal.zip_in_loop-loop-i-preserved-goal
+zip_in_loop-loop-i-preserved known =
+    let old = known.loop-i.a in
+    let i = known.loop-i.i in
+    let x = known.apply-a.result in
+    let before = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let next = known.i.is in
+    let inside : i < length old = omega only (test, long) in
+    let cell : specs.number x ≡ (specs.zipped known.args.op known.args.a.old known.args.b.now) i =
+      known.apply-a.ensures.value ∙ ap₂ (specs.apply known.args.op)
+        (sym (read old i known.element-a.value known.element-a.is) ∙ before.over.2 i omega)
+        (sym (read known.args.b.now i known.element-b.value known.element-b.is)) in
+    record {
+      inside = omega only (inside, next, length-set old i x);
+      over = over-next (specs.zipped known.args.op known.args.a.old known.args.b.now) known.args.a.old old i known.i.result x before.over inside next cell;
+    }
+
+pub scale_in_loop-loop-i-init : goal.scale_in_loop-loop-i-init-goal
+scale_in_loop-loop-i-init known = record { inside = omega; over = over-start (specs.scaled known.args.op known.args.a.old known.args.b) known.args.a.old; }
+
+pub scale_in_loop-loop-i-preserved : goal.scale_in_loop-loop-i-preserved-goal
+scale_in_loop-loop-i-preserved known =
+    let old = known.loop-i.a in
+    let i = known.loop-i.i in
+    let x = known.apply-a.result in
+    let before = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let next = known.i.is in
+    let inside : i < length old = omega only (test, long) in
+    let cell : specs.number x ≡ (specs.scaled known.args.op known.args.a.old known.args.b) i =
+      known.apply-a.ensures.value ∙ ap (λ it. specs.apply known.args.op it known.args.b)
+        (sym (read old i known.element-a.value known.element-a.is) ∙ before.over.2 i omega) in
+    record {
+      inside = omega only (inside, next, length-set old i x);
+      over = over-next (specs.scaled known.args.op known.args.a.old known.args.b) known.args.a.old old i known.i.result x before.over inside next cell;
+    }
+
+pub bound_in-loop-i-init : goal.bound_in-loop-i-init-goal
+bound_in-loop-i-init known = record { inside = omega; over = over-start (specs.scaled known.args.op known.args.a.old known.args.b) known.args.a.old; }
+
+pub bound_in-loop-i-preserved : goal.bound_in-loop-i-preserved-goal
+bound_in-loop-i-preserved known =
+    let old = known.loop-i.a in
+    let i = known.loop-i.i in
+    let x = known.nearer-a.result in
+    let before = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let next = known.i.is in
+    let inside : i < length old = omega only (test, long) in
+    let cell : specs.number x ≡ (specs.scaled known.args.op known.args.a.old known.args.b) i =
+      known.nearer-a.ensures.value ∙ ap (λ it. specs.apply known.args.op it known.args.b)
+        (sym (read old i known.element-a.value known.element-a.is) ∙ before.over.2 i omega) in
+    record {
+      inside = omega only (inside, next, length-set old i x);
+      over = over-next (specs.scaled known.args.op known.args.a.old known.args.b) known.args.a.old old i known.i.result x before.over inside next cell;
+    }
+
 pub map_loop-loop-i-preserved : goal.map_loop-loop-i-preserved-goal
 map_loop-loop-i-preserved known =
     let i = known.loop-i.i in

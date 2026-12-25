@@ -1,5 +1,6 @@
 from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
-from Rattle.kernels.specs use Product
+from Rattle.kernels.specs use Each, Product, apply, item
+from Rattle.kernels.types use Binary
 from RattleIeee.Float use Float
 from native.List use drop, length, take
 from std.List use List
@@ -26,3 +27,10 @@ abbrev pub Part : (rows height inner cols : ℕ) (left right : List Float) (inde
 Part rows height inner cols left right index before after =
     (few : ℕ) → length before ≡ few * cols → index * height + few ≤ rows
       → Product few inner cols (some inner (index * height) few left) right after
+
+-- Part `index` of a list, which has the cells from `index * width` on. If `b` is
+-- as long, each cell ends as one operation on it and the cell of `b` there.
+abbrev pub Zips : (op : Binary) (width : ℕ) (b : List Float) (index : ℕ) (before after : List Float) → Type 0
+Zips op width b index before after =
+    index * width + length before ≤ length b
+      → Each (λ r. apply op (item before r) (item b (index * width + r))) (length before) after

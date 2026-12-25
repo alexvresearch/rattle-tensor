@@ -39,6 +39,7 @@ operation is proved as it is added.
 | Add an array up into a smaller shape | `sum_to` |
 | Repeat an array to fill a larger shape | `broadcast_to` |
 | Do the same with one number | `scale` |
+| Do either without new memory, on several threads | `combine_in_place`, `scale_in_place` |
 | Add up all cells | `sum` |
 | Find the shape that two shapes broadcast to | `broadcast` |
 | Record operations and find the gradient of each input | `Tape` |
@@ -171,6 +172,17 @@ Operations on every cell, on one thread:
 | `scale` | 0.1 µs | 0.8 µs | 12.7 µs | 13.9 µs | 0.15 ms | 0.14 ms |
 | `sum` | 0.1 µs | 1.1 µs | 7.6 µs | 14.7 µs | 76.9 µs | 0.14 ms |
 
+The same written over the left array, which needs no new memory. NumPy, with
+`out=`, always uses one thread. Fewer than 300,000 cells stay on one thread here
+too. With 4,000,000 cells, threads gain little, because memory is the limit:
+
+| Operation | Cells | One thread | Four threads | Eight threads | NumPy |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `combine_in_place`, add | 100,000 | 12.8 µs | 12.5 µs | 12.4 µs | 13.0 µs |
+| `combine_in_place`, add | 1,000,000 | 0.16 ms | 47.8 µs | 39.3 µs | 0.14 ms |
+| `scale_in_place` | 100,000 | 7.7 µs | 7.6 µs | 7.7 µs | 9.5 µs |
+| `scale_in_place` | 1,000,000 | 94.2 µs | 25.8 µs | 28.7 µs | 80.6 µs |
+
 Broadcasting, for a square result, on one thread:
 
 | `combine` | 32 x 32 | NumPy | 316 x 316 | NumPy | 1,000 x 1,000 | NumPy |
@@ -231,7 +243,7 @@ One step of each optimizer, on one thread:
 | `Momentum` | 0.3 µs | 2.4 µs | 36.7 µs | 55.2 µs | 0.82 ms | 1.02 ms |
 | `Adam` | 1.2 µs | 9.3 µs | 0.13 ms | 0.27 ms | 2.05 ms | 4.29 ms |
 
-Run `./run bench` with `matmul`, `elementwise`, `functions`, `axes`, `moves`, `stacks`, `gradients` or `optimizers` for this library's
+Run `./run bench` with `matmul`, `elementwise`, `functions`, `axes`, `moves`, `in_place`, `stacks`, `gradients` or `optimizers` for this library's
 times, and the Python files in [`benches`](benches) for NumPy's.
 
 ## Contributing

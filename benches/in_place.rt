@@ -1,0 +1,31 @@
+//! Times operations that are written over an array. Prints the name, the number of
+//! cells, the number of threads and the best time in nanoseconds.
+
+use std::hint::black_box;
+use std::time::Instant;
+use tensor::{Binary, Tensor};
+
+fn main() {
+    for n in [1_000usize, 100_000, 1_000_000] {
+        let make = |by: usize| Tensor::new(vec![n], (0..n).map(|i| ((i * by) % 1000 + 1) as f64 / 200.0).collect()).unwrap();
+        let (mut a, b) = (make(7919), make(104729));
+        for name in ["add", "scale"] {
+            for threads in [1usize, 4, 8] {
+                let start = Instant::now();
+                let mut best = u128::MAX;
+                let mut runs = 0usize;
+                while runs < 3 || (start.elapsed().as_millis() < 300 && runs < 10_000) {
+                    let one = Instant::now();
+                    if name == "add" {
+                        black_box(&mut a).combine_in_place(Binary::Add, black_box(&b), threads).unwrap();
+                    } else {
+                        black_box(&mut a).scale_in_place(Binary::Mul, black_box(1.0), threads);
+                    }
+                    best = best.min(one.elapsed().as_nanos());
+                    runs += 1;
+                }
+                println!("{name} {n} {threads} {best}");
+            }
+        }
+    }
+}

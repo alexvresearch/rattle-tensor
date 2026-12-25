@@ -197,6 +197,80 @@ fn nearer(op: Binary, a: f64, b: f64) -> f64
     }
 }
 
+/// `zip`, written over the left cells.
+pub fn zip_in(op: Binary, a: &mut [f64], b: &[f64])
+    requires paired { length a.old ≡ length b.now }
+    ensures { specs.Each (specs.zipped op a.old b.now) (length a.old) a.new }
+{
+    // With the operation known, each loop only does that one.
+    match op {
+        Binary::Add => zip_in_loop(Binary::Add, a, b),
+        Binary::Sub => zip_in_loop(Binary::Sub, a, b),
+        Binary::Mul => zip_in_loop(Binary::Mul, a, b),
+        Binary::Div => zip_in_loop(Binary::Div, a, b),
+        Binary::Max => zip_in_loop(Binary::Max, a, b),
+        Binary::Min => zip_in_loop(Binary::Min, a, b),
+        Binary::Less => zip_in_loop(Binary::Less, a, b),
+        Binary::AtMost => zip_in_loop(Binary::AtMost, a, b),
+        Binary::Equal => zip_in_loop(Binary::Equal, a, b),
+    }
+}
+
+#[inline(always)]
+fn zip_in_loop(op: Binary, a: &mut [f64], b: &[f64])
+    requires paired { length a.old ≡ length b.now }
+    ensures { specs.Each (specs.zipped op a.old b.now) (length a.old) a.new }
+{
+    let mut i = 0usize;
+    while i < a.len() {
+        a[i] = apply(op, a[i], b[i]);
+        i += 1;
+    }
+}
+
+/// `scale`, written over the cells.
+pub fn scale_in(op: Binary, a: &mut [f64], b: f64)
+    ensures { specs.Each (specs.scaled op a.old b) (length a.old) a.new }
+{
+    // With the operation known, each loop only does that one.
+    match op {
+        Binary::Add => scale_in_loop(Binary::Add, a, b),
+        Binary::Sub => scale_in_loop(Binary::Sub, a, b),
+        Binary::Mul => scale_in_loop(Binary::Mul, a, b),
+        Binary::Div => scale_in_loop(Binary::Div, a, b),
+        Binary::Max => bound_in(Binary::Max, a, b),
+        Binary::Min => bound_in(Binary::Min, a, b),
+        Binary::Less => scale_in_loop(Binary::Less, a, b),
+        Binary::AtMost => scale_in_loop(Binary::AtMost, a, b),
+        Binary::Equal => scale_in_loop(Binary::Equal, a, b),
+    }
+}
+
+#[inline(always)]
+fn scale_in_loop(op: Binary, a: &mut [f64], b: f64)
+    ensures { specs.Each (specs.scaled op a.old b) (length a.old) a.new }
+{
+    let mut i = 0usize;
+    while i < a.len() {
+        a[i] = apply(op, a[i], b);
+        i += 1;
+    }
+}
+
+/// `bound`, written over the cells.
+#[inline(always)]
+fn bound_in(op: Binary, a: &mut [f64], b: f64)
+    requires op { (op ≡ Max) ⊎ (op ≡ Min) }
+    ensures { specs.Each (specs.scaled op a.old b) (length a.old) a.new }
+{
+    if b.is_nan() { return; }
+    let mut i = 0usize;
+    while i < a.len() {
+        a[i] = nearer(op, a[i], b);
+        i += 1;
+    }
+}
+
 /// A function of each cell.
 pub fn map(op: Unary, a: &[f64]) -> Vec<f64>
     ensures { specs.Mapped op a.now result }

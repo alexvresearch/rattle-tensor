@@ -18,9 +18,11 @@ A shape and its cells in row-major order. A shape without axes has one cell.
 | `matmul_on(&other, threads)` | The same product, with its rows split over up to `threads` threads |
 | `matmul_each(&other, threads)` | The product of each two matrices at the same place. The last two axes are the matrices, and the axes before them must be the same in both arrays. `Error::Mismatch` if they aren't, or if the matrices don't fit |
 | `combine(op, &other)` | `op` on each pair of cells. Shapes broadcast as in NumPy, or give `Error::Mismatch` |
+| `combine_in_place(op, &other, threads)` | `combine`, written over this array on up to `threads` threads. It needs no new memory. `Error::Mismatch` if the shapes differ, and then the array stays as it was |
 | `map(op)` | A function of each cell |
 | `broadcast_to(shape)` | The array repeated to fill a larger shape, or `Error::Mismatch` if it doesn't fit |
 | `scale(op, number)` | `op` on each cell and the number to its right |
+| `scale_in_place(op, number, threads)` | `scale`, written over this array on up to `threads` threads |
 | `swap_axes(a, b)` | A copy with two axes exchanged. For a matrix, `swap_axes(0, 1)` is its transpose. `Error::Mismatch` if there is no such axis |
 | `slice(axis, start, end, step)` | A copy of the cells at `start`, `start + step` and so on before `end` on one axis. `Error::Mismatch` if there is no such axis, the range doesn't fit it, or the step is zero |
 | `join(other, axis)` | This array and then the other along one axis. `Error::Mismatch` if there is no such axis or another axis differs |

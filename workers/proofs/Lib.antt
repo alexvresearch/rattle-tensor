@@ -202,6 +202,105 @@ matmul-returns known =
         (omega only (enough, low, many)) (omega only some)
         (ap length known.deref_mut.ensures.before ∙ made) each.0 (λ index it. (each.1 index it).lower))
 
+-- ---- Changing each cell
+
+chunk-cell : (width q r : ℕ) (list : List Float) → r < width → specs.item (chunk width q list) r ≡ specs.item list (q * width + r)
+chunk-cell width q r list less = get_or-take width (drop (q * width) list) r specs.none less ∙ get_or-drop (q * width) list r specs.none
+
+in-chunk : (width q r : ℕ) (list : List Float) → r < width → q * width + r < length list → r < length (chunk width q list)
+in-chunk width q r list less inside =
+    let rest = length-drop (q * width) list in
+    let cases : (width ≤ length (drop (q * width) list)) ⊎ (length (drop (q * width) list) ≤ width) = omega in
+    elim cases [
+    | inl full ↦ let long = length-take_of_le width (drop (q * width) list) full in omega only (long, less)
+    | inr short ↦ let long = ap length (take_of_length-le (drop (q * width) list) {i = width} short) in omega only (long, rest, inside)
+    ]
+
+chunk-long : (width q : ℕ) (list : List Float) → q * width < length list → q * width + length (chunk width q list) ≤ length list
+chunk-long width q list inside =
+    let rest = length-drop (q * width) list in
+    let cases : (width ≤ length (drop (q * width) list)) ⊎ (length (drop (q * width) list) ≤ width) = omega in
+    elim cases [
+    | inl full ↦ let long = length-take_of_le width (drop (q * width) list) full in omega only (long, rest, full, inside)
+    | inr short ↦ let long = ap length (take_of_length-le (drop (q * width) list) {i = width} short) in omega only (long, rest, inside)
+    ]
+
+-- If the cells of each part are right, all cells are.
+each-of-parts : (gives : ℕ → Float) (width : ℕ) (before after : List Float) → 0 < width → length after ≡ length before
+    → ((q r : ℕ) → q * width < length before → r < width → r < length (chunk width q before)
+        → specs.number (specs.item (chunk width q after) r) ≡ gives (q * width + r))
+    → specs.Each gives (length before) after
+each-of-parts gives width before after some same parts =
+    ( same
+    , λ i inside.
+        let (q, r, is, less) = part-of width i some in
+        subst (λ it. specs.number (specs.item after it) ≡ gives it) is
+          (ap specs.number (sym (chunk-cell width q r after less))
+            ∙ parts q r (omega only (is, inside)) less (in-chunk width q r before less (omega only (is, inside)))) )
+
+pub zip_part-returns : goal.zip_part-returns-goal
+zip_part-returns known inside =
+    let op = known.args.op in
+    let b = known.args.b.now in
+    let width = known.args.width in
+    let start = known.args.index * width in
+    let before = known.args.part.old in
+    let few-is = known.len-few.ensures.value in
+    let first-is : known.saturating_mul-first.result ≡ start =
+      (let top = known.saturating_mul-first.ensures.value in
+       let bits = known.target-width in
+       let small = known.ranges.b-length in
+       grind) in
+    elim known.after-if-first-len.branch [
+    | inl way ↦
+        let some = way.split_at-some.result.0.now in
+        let cells : some ≡ take known.len-few.result (drop start b) =
+          way.split_at-some.ensures.front
+            ∙ ap (take known.len-few.result) (way.split_at.ensures.rest ∙ ap (λ n. drop n b) first-is) in
+        let made = way.zip_in.ensures.value in
+        subst (specs.Each (λ r. specs.apply op (specs.item before r) (specs.item b (start + r))) (length before))
+          (sym (known.end-part ∙ way.part-is))
+          ( made.0
+          , λ r less.
+              made.1 r less ∙ ap (specs.apply op (specs.item before r))
+                (ap (λ it. specs.item it r) cells
+                  ∙ get_or-take known.len-few.result (drop start b) r specs.none (omega only (less, few-is))
+                  ∙ get_or-drop start b r specs.none) )
+    | inr way ↦ absurd (elim way.not-then-first-len.branch [
+        | inl gap ↦ let late = gap.if-first-len.is in let all = known.len.ensures.value in omega only (late, first-is, inside, all)
+        | inr gap ↦ let late = gap.if-few-len.is in let all = gap.len-then-first-len.ensures.value in omega only (late, first-is, few-is, inside, all)
+        ])
+    ]
+
+pub scale_in-returns : goal.scale_in-returns-goal
+scale_in-returns known =
+    let op = known.args.op in
+    let by = known.args.b in
+    let start = known.args.a.old in
+    let width = known.saturating_add-width.result in
+    let enough = known.saturating_add-width.ensures.bounds.1 in
+    let each = known.for_each_chunk_mut.ensures.value in
+    subst (specs.Each (specs.scaled op start by) (length start)) (sym known.end-a)
+      (each-of-parts (specs.scaled op start by) width start known.borrow-for_each_chunk_mut.new (omega only enough) each.0
+          (λ q r inside less small.
+            (each.1 q inside).lower.1 r small ∙ ap (λ it. specs.apply op it by) (chunk-cell width q r start less)))
+
+pub zip_in-returns : goal.zip_in-returns-goal
+zip_in-returns known =
+    let op = known.args.op in
+    let b = known.args.b.now in
+    let start = known.args.a.old in
+    let width = known.saturating_add-width.result in
+    let enough = known.saturating_add-width.ensures.bounds.1 in
+    let each = known.for_each_chunk_mut.ensures.value in
+    let paired = known.requires in
+    subst (specs.Each (specs.zipped op start b) (length start)) (sym known.end-a)
+      (each-of-parts (specs.zipped op start b) width start known.borrow-for_each_chunk_mut.new (omega only enough) each.0
+          (λ q r inside less small.
+            let room = chunk-long width q start inside in
+            ((each.1 q inside).lower (omega only (room, paired))).1 r small
+              ∙ ap (λ it. specs.apply op it (specs.item b (q * width + r))) (chunk-cell width q r start less)))
+
 -- ---- Stacks of matrices
 
 -- Block `s` ends inside the list.

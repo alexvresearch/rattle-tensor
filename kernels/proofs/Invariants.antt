@@ -175,6 +175,33 @@ bound = record {
   loop-i-measure = λ now. length now.a - now.i;
 }
 
+abbrev pub zip_in_loop : goal.zip_in_loop-given {0}
+zip_in_loop = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.a.old;
+    over : specs.Over (specs.zipped now.op now.args.a.old now.b.now) now.args.a.old now.i now.a.old;
+  };
+  loop-i-measure = λ now. length now.args.a - now.i;
+}
+
+abbrev pub scale_in_loop : goal.scale_in_loop-given {0}
+scale_in_loop = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.a.old;
+    over : specs.Over (specs.scaled now.op now.args.a.old now.b) now.args.a.old now.i now.a.old;
+  };
+  loop-i-measure = λ now. length now.args.a - now.i;
+}
+
+abbrev pub bound_in : goal.bound_in-given {0}
+bound_in = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.a.old;
+    over : specs.Over (specs.scaled now.op now.args.a.old now.b) now.args.a.old now.i now.a.old;
+  };
+  loop-i-measure = λ now. length now.args.a - now.i;
+}
+
 abbrev pub map_loop : goal.map_loop-given {0}
 map_loop = record {
   loop-i = λ now. record {

@@ -16,7 +16,7 @@ ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
 ghost { from RattleIeee.Convert use of_int };
 ghost { from RattleIeee.Float use binary64 };
 ghost { from RattleIntegers.Integer use pos };
-ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { from RattleGenerated.Prelude use Err, Ok, Some };
 ghost { from native.List use get_elem?, length, set };
 ghost { from std.Bool use true };
 ghost { from std.List use [], ◌∷◌ };
@@ -221,6 +221,32 @@ impl Tensor {
         ensures cells { kernel_specs.Each (kernel_specs.scaled op self.now.values by) (length self.now.values) result.values }
     {
         Self { shape: self.shape.clone(), values: kernels::scale(op, &self.values, by) }
+    }
+
+    /// `combine`, written over this array, on up to `threads` threads. It needs no
+    /// new memory. Both arrays must have the same shape, or this one stays as it was.
+    pub fn combine_in_place(&mut self, op: Binary, other: &Tensor, threads: usize) -> Result<(), Error>
+        ensures shape { self.new.shape ≡ self.old.shape }
+        ensures cells {
+            (it : _) → result ≡ Ok it
+              → (other.now.shape ≡ self.old.shape)
+                × kernel_specs.Each (kernel_specs.zipped op self.old.values other.now.values) (length self.old.values) self.new.values
+        }
+        ensures kept { (error : _) → result ≡ Err error → self.new.values ≡ self.old.values }
+    {
+        if !self.same_shape(other) { return Err(Error::Mismatch); }
+        // The same shape has as many cells.
+        if self.values.len() != other.values.len() { return Err(Error::Mismatch); }
+        workers::zip_in(op, &mut self.values, &other.values, threads);
+        Ok(())
+    }
+
+    /// `scale`, written over this array, on up to `threads` threads.
+    pub fn scale_in_place(&mut self, op: Binary, by: f64, threads: usize)
+        ensures shape { self.new.shape ≡ self.old.shape }
+        ensures cells { kernel_specs.Each (kernel_specs.scaled op self.old.values by) (length self.old.values) self.new.values }
+    {
+        workers::scale_in(op, &mut self.values, by, threads);
     }
 
     /// A function of each cell.

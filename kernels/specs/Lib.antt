@@ -126,6 +126,14 @@ Mapped op values out = (length out ≡ length values) × ((i : ℕ) → i < leng
 abbrev pub Each : (ℕ → Float) → ℕ → List Float → Type 0
 Each gives count out = (length out ≡ count) × ((i : ℕ) → i < count → number (item out i) ≡ gives i)
 
+-- A list that is written over from the front. The first `count` cells are what
+-- `gives` says, and the others are still those of `start`.
+abbrev pub Over : (ℕ → Float) → (start : List Float) → ℕ → List Float → Type 0
+Over gives start count now =
+    (length now ≡ length start)
+      × ((k : ℕ) → k < count → number (item now k) ≡ gives k)
+      × ((k : ℕ) → count ≤ k → item now k ≡ item start k)
+
 abbrev pub zipped : Binary → (a b : List Float) → ℕ → Float
 zipped op a b i = apply op (item a i) (item b i)
 

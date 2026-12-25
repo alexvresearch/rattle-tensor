@@ -1,9 +1,9 @@
-//! Matrix products on several cores.
+//! Matrix products and changes to each cell on several cores.
 
 #![targets("x86_64-linux")]
 #![never_panics]
 
-use kernels::Panel;
+use kernels::{Binary, Panel};
 use std::sync::OnceLock;
 
 ghost { use Rattle.kernels.specs as kernel_specs };
@@ -19,6 +19,9 @@ const LEAST: usize = 2_000_000;
 /// The fewest cells that are worth packing on several threads.
 const LEAST_PACKED: usize = 150_000;
 
+/// The fewest cells that are worth waking threads for.
+const LEAST_CELLS: usize = 300_000;
+
 /// Threads that sleep between products, so that a product needn't start any.
 struct Crew {
     pool: crew::Pool,
@@ -26,6 +29,16 @@ struct Crew {
 }
 
 static CREW: OnceLock<Crew> = OnceLock::new();
+
+/// The crew, with at least `threads` threads if the system allows that many.
+fn crew_of(threads: usize) -> &'static Crew {
+    let crew = CREW.get_or_init(|| {
+        let started = crew::Started::new();
+        Crew { pool: crew::Pool::noting(threads, &started), started }
+    });
+    if crew.pool.threads() < threads { crew.pool.grow(threads, &crew.started); }
+    crew
+}
 
 /// The matrix product on up to `threads` threads. It is the same on any number.
 /// The threads stay for later products. Packing `right` may use all of them.
@@ -39,11 +52,7 @@ pub fn matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usiz
         return kernels::matmul(left, right, rows, inner, cols);
     }
     let threads = threads.min(256);
-    let crew = CREW.get_or_init(|| {
-        let started = crew::Started::new();
-        Crew { pool: crew::Pool::noting(threads, &started), started }
-    });
-    if crew.pool.threads() < threads { crew.pool.grow(threads, &crew.started); }
+    let crew = crew_of(threads);
 
     let alone = crew.pool.alone();
     let packers = if right.len() < LEAST_PACKED { &alone } else { &crew.pool };
@@ -91,6 +100,62 @@ fn some_rows(left: &[f64], right: &[f64], panels: &[Panel], rows: usize, inner: 
         let some = left.split_at(first * inner).1.split_at(few * inner).0;
         kernels::fill(some, right, panels, few, inner, cols, part);
     }
+}
+
+/// One operation on each pair of cells, written over the left ones, on up to
+/// `threads` threads. It is the same on any number.
+pub fn zip_in(op: Binary, a: &mut [f64], b: &[f64], threads: usize)
+    requires paired { length a.old ≡ length b.now }
+    ensures { kernel_specs.Each (kernel_specs.zipped op a.old b.now) (length a.old) a.new }
+{
+    if threads < 2 || a.len() < LEAST_CELLS { return kernels::zip_in(op, a, b); }
+    let threads = threads.min(256);
+    let crew = crew_of(threads);
+    // Each thread takes the same number of cells, and whole eights of them.
+    let width = ((a.len() - 1) / threads / 8 * 8).saturating_add(8);
+    pieces::for_each_chunk_mut(
+        &crew.pool,
+        false,
+        a,
+        width,
+        |index, part|
+            ensures { specs.Zips op.now width.now b.now index part.old part.new }
+        { zip_part(op, b, width, index, part) },
+    );
+}
+
+/// Change part `index`, where each part has `width` cells. It does nothing to a
+/// part that isn't inside `b`.
+fn zip_part(op: Binary, b: &[f64], width: usize, index: usize, part: &mut [f64])
+    ensures { specs.Zips op width b.now index part.old part.new }
+{
+    let few = part.len();
+    let first = index.saturating_mul(width);
+    if first <= b.len() && few <= b.len() - first {
+        let some = b.split_at(first).1.split_at(few).0;
+        kernels::zip_in(op, part, some);
+    }
+}
+
+/// One operation on each cell and a number to its right, written over the cells,
+/// on up to `threads` threads.
+pub fn scale_in(op: Binary, a: &mut [f64], b: f64, threads: usize)
+    ensures { kernel_specs.Each (kernel_specs.scaled op a.old b) (length a.old) a.new }
+{
+    if threads < 2 || a.len() < LEAST_CELLS { return kernels::scale_in(op, a, b); }
+    let threads = threads.min(256);
+    let crew = crew_of(threads);
+    // Each thread takes the same number of cells, and whole eights of them.
+    let width = ((a.len() - 1) / threads / 8 * 8).saturating_add(8);
+    pieces::for_each_chunk_mut(
+        &crew.pool,
+        false,
+        a,
+        width,
+        |_index, part|
+            ensures { kernel_specs.Each (kernel_specs.scaled op.now part.old b.now) (length part.old) part.new }
+        { kernels::scale_in(op, part, b) },
+    );
 }
 
 /// The products of two stacks of `count` matrices, one after the other. Each

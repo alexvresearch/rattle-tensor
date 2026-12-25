@@ -59,7 +59,8 @@ These have runtime tests only:
   returns, not when a call succeeds.
 - That `get` returns `None` only outside the shape.
 
-`matmul_on` runs on the threads in [`crew`](crew). That is the worker pool of the
+`matmul_on`, `combine_in_place` and `scale_in_place` run on the threads in
+[`crew`](crew). That is the worker pool of the
 Rattle compiler, changed so that idle threads look for work before they sleep.
 Its contract says what a parallel map returns, and `./run prove` checks it. That
 a map ends, doesn't panic and calls its function once for each input is only

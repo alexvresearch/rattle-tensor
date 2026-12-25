@@ -1,6 +1,43 @@
 use tensors::{Binary, Error, Fold, Tensor};
 
+/// Writing over an array gives the same bits as making a new one.
+fn in_place() {
+    let bits = |it: &Tensor| -> Vec<u64> { it.data().iter().map(|x| if x.is_nan() { 0 } else { x.to_bits() }).collect() };
+    let hard = [f64::NAN, -0.0, 0.0, 1.0, -2.5, f64::INFINITY, f64::NEG_INFINITY, 3.0, 1e300, 0.1, 7.0];
+    let ops = [Binary::Add, Binary::Sub, Binary::Mul, Binary::Div, Binary::Max, Binary::Min, Binary::Less, Binary::AtMost, Binary::Equal];
+    // The last two are large enough to use several threads.
+    for shape in [vec![], vec![0, 3], vec![3, 5], vec![400_000], vec![633, 701]] {
+        let count = shape.iter().product();
+        let left = Tensor::new(shape.clone(), (0..count).map(|i: usize| hard[i % 11]).collect()).unwrap();
+        let right = Tensor::new(shape.clone(), (0..count).map(|i: usize| hard[i / 11 % 11]).collect()).unwrap();
+        for op in ops {
+            let (both, one) = (bits(&left.combine(op, &right).unwrap()), bits(&left.scale(op, 1.0)));
+            let none = bits(&left.scale(op, f64::NAN));
+            for threads in [0, 1, 2, 7, 300] {
+                let mut it = left.clone();
+                assert_eq!(it.combine_in_place(op, &right, threads), Ok(()));
+                assert!(bits(&it) == both && it.shape() == left.shape());
+                let mut it = left.clone();
+                it.scale_in_place(op, 1.0, threads);
+                assert!(bits(&it) == one && it.shape() == left.shape());
+                let mut it = left.clone();
+                it.scale_in_place(op, f64::NAN, threads);
+                assert!(bits(&it) == none);
+            }
+        }
+    }
+    // Shapes don't broadcast here, even with as many cells, and nothing changes.
+    let mut a = Tensor::new(vec![2, 3], vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]).unwrap();
+    for shape in [vec![3, 2], vec![6], vec![1, 3]] {
+        let count = shape.iter().product();
+        let other = Tensor::new(shape, vec![9.0; count]).unwrap();
+        assert_eq!(a.combine_in_place(Binary::Add, &other, 4), Err(Error::Mismatch));
+        assert_eq!(a.data(), [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    }
+}
+
 fn main() {
+    in_place();
     let table = |n: usize| Tensor::new(vec![n, n], (0..n * n).map(|i| i as f64 / 7.0).collect()).unwrap();
     assert_eq!(table(40).matmul_on(&table(40), 6), table(40).matmul(&table(40)));
     assert_eq!(table(9).matmul_on(&table(8), 2), Err(Error::Mismatch));
