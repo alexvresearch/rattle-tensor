@@ -178,10 +178,10 @@ fn patches(tape: &mut Tape, x: usize, rows: usize, columns: usize, step: usize) 
     ensures told { tensor_specs.Told (specs.Unpatched x rows columns step tape.old) result }
     ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
 {
-    let tall = match tape.windows(x, 2, rows, step) { Ok(it) => it, Err(error) => return Err(error) };
-    let wide = match tape.windows(tall, 3, columns, step) { Ok(it) => it, Err(error) => return Err(error) };
-    let turned = match tape.swap_axes(wide, 1, 2) { Ok(it) => it, Err(error) => return Err(error) };
-    tape.swap_axes(turned, 2, 3)
+    let turned = match tape.swap_axes(x, 1, 2) { Ok(it) => it, Err(error) => return Err(error) };
+    let last = match tape.swap_axes(turned, 2, 3) { Ok(it) => it, Err(error) => return Err(error) };
+    let tall = match tape.windows(last, 1, rows, step) { Ok(it) => it, Err(error) => return Err(error) };
+    tape.windows(tall, 2, columns, step)
 }
 
 /// Give an array the shape `to` of four axes, and move the last one to place 1.

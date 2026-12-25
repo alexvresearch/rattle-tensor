@@ -699,49 +699,49 @@ flatten-longer : (x split : ℕ) (old new : Tape) (at : ℕ) → specs.Flat x sp
 flatten-longer x split old new at (table, _, _, is) = (_ ∷ [], is.0 ∷ [], is.3, is.4)
 
 patches-longer : (x : ℕ) (rows : ℕ) (columns : ℕ) (step : ℕ) (old new : Tape) (at : ℕ) → specs.Patches x rows columns step old new at → specs.Longer old new
-patches-longer x rows columns step old new at (t1, t2, t3, tall, wide, turned, s1, s2, s3, s4) =
+patches-longer x rows columns step old new at (t1, t2, t3, turned, last, tall, s1, s2, s3, s4) =
     longer old t3 new
       (longer old t2 t3
       (longer old t1 t2
-      (grown (Views 2 step x) (tape_specs.Windows 2 rows step x old.values) old t1 tall s1)
-      (grown (Views 3 step tall) (tape_specs.Windows 3 columns step tall t1.values) t1 t2 wide s2))
-      (grown (Turned 1 2 wide) (tape_specs.Turns 1 2 wide t2.values) t2 t3 turned s3))
-      (grown (Turned 2 3 turned) (tape_specs.Turns 2 3 turned t3.values) t3 new at s4)
+      (grown (Turned 1 2 x) (tape_specs.Turns 1 2 x old.values) old t1 turned s1)
+      (grown (Turned 2 3 turned) (tape_specs.Turns 2 3 turned t1.values) t1 t2 last s2))
+      (grown (Views 1 step last) (tape_specs.Windows 1 rows step last t2.values) t2 t3 tall s3))
+      (grown (Views 2 step tall) (tape_specs.Windows 2 columns step tall t3.values) t3 new at s4)
 
 pub patches-returns-in-Err-clause-kept : goal.patches-returns-in-Err-clause-kept-goal
 patches-returns-in-Err-clause-kept known _ _ =
-    ends known.args.tape.old known.borrow-windows.new known.args.tape.new known.end-tape (unchanged known.args.tape.old known.borrow-windows.new (known.windows.ensures.kept known.in-Err.field-0 known.in-Err.is))
+    ends known.args.tape.old known.borrow-swap_axes.new known.args.tape.new known.end-tape (unchanged known.args.tape.old known.borrow-swap_axes.new (known.swap_axes.ensures.kept known.in-Err.field-0 known.in-Err.is))
 
 pub patches-returns-in-Err-2-clause-told : goal.patches-returns-in-Err-2-clause-told-goal
 patches-returns-in-Err-2-clause-told known =
-    inr (told-ok (tape_specs.Unwindows 2 known.args.rows known.args.step known.args.x known.args.tape.old.values) known.windows.result known.in-Ok.field-0 known.windows.ensures.told known.in-Ok.is, known.borrow-windows.new, known.in-Ok.field-0, known.windows.ensures.windowed known.in-Ok.field-0 known.in-Ok.is,
-      inl (known.in-Err-windows.field-0, told-err (tape_specs.Unwindows 3 known.args.columns known.args.step known.in-Ok.field-0 known.borrow-windows.new.values) known.windows-2.result known.in-Err-windows.field-0 known.windows-2.ensures.told known.in-Err-windows.is, refl))
+    inr (told-ok (tape_specs.Unturns 1 2 known.args.x known.args.tape.old.values) known.swap_axes.result known.in-Ok.field-0 known.swap_axes.ensures.told known.in-Ok.is, known.borrow-swap_axes.new, known.in-Ok.field-0, known.swap_axes.ensures.turned known.in-Ok.field-0 known.in-Ok.is,
+      inl (known.in-Err-swap_axes.field-0, told-err (tape_specs.Unturns 2 3 known.in-Ok.field-0 known.borrow-swap_axes.new.values) known.swap_axes-2.result known.in-Err-swap_axes.field-0 known.swap_axes-2.ensures.told known.in-Err-swap_axes.is, refl))
 
 pub patches-returns-in-Err-3-clause-told : goal.patches-returns-in-Err-3-clause-told-goal
 patches-returns-in-Err-3-clause-told known =
-    inr (told-ok (tape_specs.Unwindows 2 known.args.rows known.args.step known.args.x known.args.tape.old.values) known.windows.result known.in-Ok.field-0 known.windows.ensures.told known.in-Ok.is, known.borrow-windows.new, known.in-Ok.field-0, known.windows.ensures.windowed known.in-Ok.field-0 known.in-Ok.is,
-      inr (told-ok (tape_specs.Unwindows 3 known.args.columns known.args.step known.in-Ok.field-0 known.borrow-windows.new.values) known.windows-2.result known.in-Ok-windows.field-0 known.windows-2.ensures.told known.in-Ok-windows.is, known.borrow-windows-2.new, known.in-Ok-windows.field-0, known.windows-2.ensures.windowed known.in-Ok-windows.field-0 known.in-Ok-windows.is,
-      inl (known.in-Err-swap_axes.field-0, told-err (tape_specs.Unturns 1 2 known.in-Ok-windows.field-0 known.borrow-windows-2.new.values) known.swap_axes.result known.in-Err-swap_axes.field-0 known.swap_axes.ensures.told known.in-Err-swap_axes.is, refl)))
+    inr (told-ok (tape_specs.Unturns 1 2 known.args.x known.args.tape.old.values) known.swap_axes.result known.in-Ok.field-0 known.swap_axes.ensures.told known.in-Ok.is, known.borrow-swap_axes.new, known.in-Ok.field-0, known.swap_axes.ensures.turned known.in-Ok.field-0 known.in-Ok.is,
+      inr (told-ok (tape_specs.Unturns 2 3 known.in-Ok.field-0 known.borrow-swap_axes.new.values) known.swap_axes-2.result known.in-Ok-swap_axes.field-0 known.swap_axes-2.ensures.told known.in-Ok-swap_axes.is, known.borrow-swap_axes-2.new, known.in-Ok-swap_axes.field-0, known.swap_axes-2.ensures.turned known.in-Ok-swap_axes.field-0 known.in-Ok-swap_axes.is,
+      inl (known.in-Err-windows.field-0, told-err (tape_specs.Unwindows 1 known.args.rows known.args.step known.in-Ok-swap_axes.field-0 known.borrow-swap_axes-2.new.values) known.windows.result known.in-Err-windows.field-0 known.windows.ensures.told known.in-Err-windows.is, refl)))
 
 pub patches-returns-in-Err-3-clause-kept : goal.patches-returns-in-Err-3-clause-kept-goal
 patches-returns-in-Err-3-clause-kept known _ _ =
-    ends known.args.tape.old known.borrow-swap_axes.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-windows-2.new known.borrow-swap_axes.new (longer known.args.tape.old known.borrow-windows.new known.borrow-windows-2.new (grown (Views 2 known.args.step known.args.x) (tape_specs.Windows 2 known.args.rows known.args.step known.args.x known.args.tape.old.values) known.args.tape.old known.borrow-windows.new known.in-Ok.field-0 (known.windows.ensures.windowed known.in-Ok.field-0 known.in-Ok.is))
-      (grown (Views 3 known.args.step known.in-Ok.field-0) (tape_specs.Windows 3 known.args.columns known.args.step known.in-Ok.field-0 known.borrow-windows.new.values) known.borrow-windows.new known.borrow-windows-2.new known.in-Ok-windows.field-0 (known.windows-2.ensures.windowed known.in-Ok-windows.field-0 known.in-Ok-windows.is))) (unchanged known.borrow-windows-2.new known.borrow-swap_axes.new (known.swap_axes.ensures.kept known.in-Err-swap_axes.field-0 known.in-Err-swap_axes.is)))
+    ends known.args.tape.old known.borrow-windows.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-swap_axes-2.new known.borrow-windows.new (longer known.args.tape.old known.borrow-swap_axes.new known.borrow-swap_axes-2.new (grown (Turned 1 2 known.args.x) (tape_specs.Turns 1 2 known.args.x known.args.tape.old.values) known.args.tape.old known.borrow-swap_axes.new known.in-Ok.field-0 (known.swap_axes.ensures.turned known.in-Ok.field-0 known.in-Ok.is))
+      (grown (Turned 2 3 known.in-Ok.field-0) (tape_specs.Turns 2 3 known.in-Ok.field-0 known.borrow-swap_axes.new.values) known.borrow-swap_axes.new known.borrow-swap_axes-2.new known.in-Ok-swap_axes.field-0 (known.swap_axes-2.ensures.turned known.in-Ok-swap_axes.field-0 known.in-Ok-swap_axes.is))) (unchanged known.borrow-swap_axes-2.new known.borrow-windows.new (known.windows.ensures.kept known.in-Err-windows.field-0 known.in-Err-windows.is)))
 
 pub patches-returns-clause-told : goal.patches-returns-clause-told-goal
 patches-returns-clause-told known =
-    told-map (tape_specs.Unturns 2 3 known.in-Ok-swap_axes.field-0 known.borrow-swap_axes.new.values) (specs.Unpatched known.args.x known.args.rows known.args.columns known.args.step known.args.tape.old) known.swap_axes-2.result
-      (λ fault bad. inr (told-ok (tape_specs.Unwindows 2 known.args.rows known.args.step known.args.x known.args.tape.old.values) known.windows.result known.in-Ok.field-0 known.windows.ensures.told known.in-Ok.is, known.borrow-windows.new, known.in-Ok.field-0, known.windows.ensures.windowed known.in-Ok.field-0 known.in-Ok.is,
-      inr (told-ok (tape_specs.Unwindows 3 known.args.columns known.args.step known.in-Ok.field-0 known.borrow-windows.new.values) known.windows-2.result known.in-Ok-windows.field-0 known.windows-2.ensures.told known.in-Ok-windows.is, known.borrow-windows-2.new, known.in-Ok-windows.field-0, known.windows-2.ensures.windowed known.in-Ok-windows.field-0 known.in-Ok-windows.is,
-      inr (told-ok (tape_specs.Unturns 1 2 known.in-Ok-windows.field-0 known.borrow-windows-2.new.values) known.swap_axes.result known.in-Ok-swap_axes.field-0 known.swap_axes.ensures.told known.in-Ok-swap_axes.is, known.borrow-swap_axes.new, known.in-Ok-swap_axes.field-0, known.swap_axes.ensures.turned known.in-Ok-swap_axes.field-0 known.in-Ok-swap_axes.is,
+    told-map (tape_specs.Unwindows 2 known.args.columns known.args.step known.in-Ok-windows.field-0 known.borrow-windows.new.values) (specs.Unpatched known.args.x known.args.rows known.args.columns known.args.step known.args.tape.old) known.windows-2.result
+      (λ fault bad. inr (told-ok (tape_specs.Unturns 1 2 known.args.x known.args.tape.old.values) known.swap_axes.result known.in-Ok.field-0 known.swap_axes.ensures.told known.in-Ok.is, known.borrow-swap_axes.new, known.in-Ok.field-0, known.swap_axes.ensures.turned known.in-Ok.field-0 known.in-Ok.is,
+      inr (told-ok (tape_specs.Unturns 2 3 known.in-Ok.field-0 known.borrow-swap_axes.new.values) known.swap_axes-2.result known.in-Ok-swap_axes.field-0 known.swap_axes-2.ensures.told known.in-Ok-swap_axes.is, known.borrow-swap_axes-2.new, known.in-Ok-swap_axes.field-0, known.swap_axes-2.ensures.turned known.in-Ok-swap_axes.field-0 known.in-Ok-swap_axes.is,
+      inr (told-ok (tape_specs.Unwindows 1 known.args.rows known.args.step known.in-Ok-swap_axes.field-0 known.borrow-swap_axes-2.new.values) known.windows.result known.in-Ok-windows.field-0 known.windows.ensures.told known.in-Ok-windows.is, known.borrow-windows.new, known.in-Ok-windows.field-0, known.windows.ensures.windowed known.in-Ok-windows.field-0 known.in-Ok-windows.is,
       bad))))
-      known.swap_axes-2.ensures.told
+      known.windows-2.ensures.told
 
 pub patches-returns-clause-kept : goal.patches-returns-clause-kept-goal
 patches-returns-clause-kept known error is =
-    longer known.args.tape.old known.borrow-swap_axes.new known.args.tape.new (longer known.args.tape.old known.borrow-windows-2.new known.borrow-swap_axes.new (longer known.args.tape.old known.borrow-windows.new known.borrow-windows-2.new (grown (Views 2 known.args.step known.args.x) (tape_specs.Windows 2 known.args.rows known.args.step known.args.x known.args.tape.old.values) known.args.tape.old known.borrow-windows.new known.in-Ok.field-0 (known.windows.ensures.windowed known.in-Ok.field-0 known.in-Ok.is))
-      (grown (Views 3 known.args.step known.in-Ok.field-0) (tape_specs.Windows 3 known.args.columns known.args.step known.in-Ok.field-0 known.borrow-windows.new.values) known.borrow-windows.new known.borrow-windows-2.new known.in-Ok-windows.field-0 (known.windows-2.ensures.windowed known.in-Ok-windows.field-0 known.in-Ok-windows.is)))
-      (grown (Turned 1 2 known.in-Ok-windows.field-0) (tape_specs.Turns 1 2 known.in-Ok-windows.field-0 known.borrow-windows-2.new.values) known.borrow-windows-2.new known.borrow-swap_axes.new known.in-Ok-swap_axes.field-0 (known.swap_axes.ensures.turned known.in-Ok-swap_axes.field-0 known.in-Ok-swap_axes.is))) (unchanged known.borrow-swap_axes.new known.args.tape.new (known.swap_axes-2.ensures.kept error is))
+    longer known.args.tape.old known.borrow-windows.new known.args.tape.new (longer known.args.tape.old known.borrow-swap_axes-2.new known.borrow-windows.new (longer known.args.tape.old known.borrow-swap_axes.new known.borrow-swap_axes-2.new (grown (Turned 1 2 known.args.x) (tape_specs.Turns 1 2 known.args.x known.args.tape.old.values) known.args.tape.old known.borrow-swap_axes.new known.in-Ok.field-0 (known.swap_axes.ensures.turned known.in-Ok.field-0 known.in-Ok.is))
+      (grown (Turned 2 3 known.in-Ok.field-0) (tape_specs.Turns 2 3 known.in-Ok.field-0 known.borrow-swap_axes.new.values) known.borrow-swap_axes.new known.borrow-swap_axes-2.new known.in-Ok-swap_axes.field-0 (known.swap_axes-2.ensures.turned known.in-Ok-swap_axes.field-0 known.in-Ok-swap_axes.is)))
+      (grown (Views 1 known.args.step known.in-Ok-swap_axes.field-0) (tape_specs.Windows 1 known.args.rows known.args.step known.in-Ok-swap_axes.field-0 known.borrow-swap_axes-2.new.values) known.borrow-swap_axes-2.new known.borrow-windows.new known.in-Ok-windows.field-0 (known.windows.ensures.windowed known.in-Ok-windows.field-0 known.in-Ok-windows.is))) (unchanged known.borrow-windows.new known.args.tape.new (known.windows-2.ensures.kept error is))
 
 channels-back-longer : (x : ℕ) (to : List ℕ) (old new : Tape) (at : ℕ) → specs.ChannelsBack x to old new at → specs.Longer old new
 channels-back-longer x to old new at (t1, t2, table, turned, s1, s2, s3) =
@@ -1411,33 +1411,33 @@ patches-give : (x rows columns step : ℕ) (old new : Tape) (at : ℕ) (table : 
     → get_elem? old.values x ≡ Some table → table.shape ≡ b ∷ c ∷ h ∷ w ∷ []
     → (made : Tensor) × (get_elem? new.values at ≡ Some made) × Patched b c h w rows columns step table.values made
 patches-give x rows columns step old new at table b c h w (t1, t2, t3, p1, p2, p3, s1, s2, s3, s4) there shape-is =
-    let one = view-gives 2 rows step x old t1 p1 table s1 there in
-    let two = view-gives 3 columns step p1 t1 t2 p2 one.0 s2 one.1 in
-    let three = exchange-gives 1 2 p2 t2 t3 p3 two.0 s3 two.1 in
-    let out = exchange-gives 2 3 p3 t3 new at three.0 s4 three.1 in
-    let down = one.2.3 in
-    let along = two.2.3 in
-    let one-is : one.0.shape ≡ b ∷ c ∷ down ∷ w ∷ rows ∷ [] = one.2.5 ∙ ap (λ s. set s 2 down ++ rows ∷ []) shape-is in
-    let two-is : two.0.shape ≡ b ∷ c ∷ down ∷ along ∷ rows ∷ columns ∷ [] = two.2.5 ∙ ap (λ s. set s 3 along ++ columns ∷ []) one-is in
-    let three-is : three.0.shape ≡ b ∷ down ∷ c ∷ along ∷ rows ∷ columns ∷ [] = three.2.2 ∙ ap (λ s. shape_specs.swap s 1 2) two-is in
-    let out-is : out.0.shape ≡ b ∷ down ∷ along ∷ c ∷ rows ∷ columns ∷ [] = out.2.2 ∙ ap (λ s. shape_specs.swap s 2 3) three-is in
-    let first : Windowed 2 rows step (b ∷ c ∷ h ∷ w ∷ []) table.values (b ∷ c ∷ down ∷ w ∷ rows ∷ []) one.0.values =
-      fit (λ s t. Windowed 2 rows step s table.values t one.0.values) table.shape (b ∷ c ∷ h ∷ w ∷ []) one.0.shape (b ∷ c ∷ down ∷ w ∷ rows ∷ []) shape-is one-is one.2 in
-    let second : Windowed 3 columns step (b ∷ c ∷ down ∷ w ∷ rows ∷ []) one.0.values (b ∷ c ∷ down ∷ along ∷ rows ∷ columns ∷ []) two.0.values =
-      fit (λ s t. Windowed 3 columns step s one.0.values t two.0.values) one.0.shape (b ∷ c ∷ down ∷ w ∷ rows ∷ []) two.0.shape (b ∷ c ∷ down ∷ along ∷ rows ∷ columns ∷ []) one-is two-is two.2 in
-    let third : Swapped 1 2 (b ∷ c ∷ down ∷ along ∷ rows ∷ columns ∷ []) two.0.values (b ∷ down ∷ c ∷ along ∷ rows ∷ columns ∷ []) three.0.values =
-      fit (λ s t. Swapped 1 2 s two.0.values t three.0.values) two.0.shape (b ∷ c ∷ down ∷ along ∷ rows ∷ columns ∷ []) three.0.shape (b ∷ down ∷ c ∷ along ∷ rows ∷ columns ∷ []) two-is three-is three.2 in
-    let fourth : Swapped 2 3 (b ∷ down ∷ c ∷ along ∷ rows ∷ columns ∷ []) three.0.values (b ∷ down ∷ along ∷ c ∷ rows ∷ columns ∷ []) out.0.values =
-      fit (λ s t. Swapped 2 3 s three.0.values t out.0.values) three.0.shape (b ∷ down ∷ c ∷ along ∷ rows ∷ columns ∷ []) out.0.shape (b ∷ down ∷ along ∷ c ∷ rows ∷ columns ∷ []) three-is out-is out.2 in
-    let down-is : Steps 0 (h - rows + 1) step down = subst (λ s. Steps 0 (get_or s 2 0 - rows + 1) step down) shape-is one.2.4 in
-    let along-is : Steps 0 (w - columns + 1) step along = subst (λ s. Steps 0 (get_or s 3 0 - columns + 1) step along) one-is two.2.4 in
-    let high : rows ≤ h = subst (λ s. rows ≤ get_or s 2 0) shape-is one.2.2 in
-    let wide : columns ≤ w = subst (λ s. columns ≤ get_or s 3 0) one-is two.2.2 in
-    (out.0, out.1, (down, along, one.2.1, two.2.1, down-is, along-is, out-is, λ n r z ch i j nb rd za cc ir jc.
+    let one = exchange-gives 1 2 x old t1 p1 table s1 there in
+    let two = exchange-gives 2 3 p1 t1 t2 p2 one.0 s2 one.1 in
+    let three = view-gives 1 rows step p2 t2 t3 p3 two.0 s3 two.1 in
+    let out = view-gives 2 columns step p3 t3 new at three.0 s4 three.1 in
+    let down = three.2.3 in
+    let along = out.2.3 in
+    let one-is : one.0.shape ≡ b ∷ h ∷ c ∷ w ∷ [] = one.2.2 ∙ ap (λ s. shape_specs.swap s 1 2) shape-is in
+    let two-is : two.0.shape ≡ b ∷ h ∷ w ∷ c ∷ [] = two.2.2 ∙ ap (λ s. shape_specs.swap s 2 3) one-is in
+    let three-is : three.0.shape ≡ b ∷ down ∷ w ∷ c ∷ rows ∷ [] = three.2.5 ∙ ap (λ s. set s 1 down ++ rows ∷ []) two-is in
+    let out-is : out.0.shape ≡ b ∷ down ∷ along ∷ c ∷ rows ∷ columns ∷ [] = out.2.5 ∙ ap (λ s. set s 2 along ++ columns ∷ []) three-is in
+    let first : Swapped 1 2 (b ∷ c ∷ h ∷ w ∷ []) table.values (b ∷ h ∷ c ∷ w ∷ []) one.0.values =
+      fit (λ s t. Swapped 1 2 s table.values t one.0.values) table.shape (b ∷ c ∷ h ∷ w ∷ []) one.0.shape (b ∷ h ∷ c ∷ w ∷ []) shape-is one-is one.2 in
+    let second : Swapped 2 3 (b ∷ h ∷ c ∷ w ∷ []) one.0.values (b ∷ h ∷ w ∷ c ∷ []) two.0.values =
+      fit (λ s t. Swapped 2 3 s one.0.values t two.0.values) one.0.shape (b ∷ h ∷ c ∷ w ∷ []) two.0.shape (b ∷ h ∷ w ∷ c ∷ []) one-is two-is two.2 in
+    let third : Windowed 1 rows step (b ∷ h ∷ w ∷ c ∷ []) two.0.values (b ∷ down ∷ w ∷ c ∷ rows ∷ []) three.0.values =
+      fit (λ s t. Windowed 1 rows step s two.0.values t three.0.values) two.0.shape (b ∷ h ∷ w ∷ c ∷ []) three.0.shape (b ∷ down ∷ w ∷ c ∷ rows ∷ []) two-is three-is three.2 in
+    let fourth : Windowed 2 columns step (b ∷ down ∷ w ∷ c ∷ rows ∷ []) three.0.values (b ∷ down ∷ along ∷ c ∷ rows ∷ columns ∷ []) out.0.values =
+      fit (λ s t. Windowed 2 columns step s three.0.values t out.0.values) three.0.shape (b ∷ down ∷ w ∷ c ∷ rows ∷ []) out.0.shape (b ∷ down ∷ along ∷ c ∷ rows ∷ columns ∷ []) three-is out-is out.2 in
+    let down-is : Steps 0 (h - rows + 1) step down = subst (λ s. Steps 0 (get_or s 1 0 - rows + 1) step down) two-is three.2.4 in
+    let along-is : Steps 0 (w - columns + 1) step along = subst (λ s. Steps 0 (get_or s 2 0 - columns + 1) step along) three-is out.2.4 in
+    let high : rows ≤ h = subst (λ s. rows ≤ get_or s 1 0) two-is three.2.2 in
+    let wide : columns ≤ w = subst (λ s. columns ≤ get_or s 2 0) three-is out.2.2 in
+    (out.0, out.1, (down, along, three.2.1, out.2.1, down-is, along-is, out-is, λ n r z ch i j nb rd za cc ir jc.
       let tall : i + r * step < h = let it = (down-is r).0 rd in omega only (it, ir, high) in
       let room : j + z * step < w = let it = (along-is z).0 za in omega only (it, jc, wide) in
       (tall, room, patch-cell b c h w down along rows columns step table.values one.0.values two.0.values three.0.values out.0.values
-        first second third fourth n r z ch i j nb rd za cc ir jc room)))
+        first second third fourth n r z ch i j nb rd za cc ir jc tall room)))
 
 -- The channels go from the last place to place 1.
 abbrev Backed : (b down along o : ℕ) (values : List Float) (made : Tensor) → Type 0

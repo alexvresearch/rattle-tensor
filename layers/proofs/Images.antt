@@ -95,20 +95,20 @@ columns-framed b c h w edge last values out (_, _, count, steps, _, kept, zeros)
 
 -- The four steps of `patches`, for each cell of each window.
 pub patch-cell : (b c h w down along kr kc step : ℕ) (values one two three out : List Float)
-    → Windowed 2 kr step (b ∷ c ∷ h ∷ w ∷ []) values (b ∷ c ∷ down ∷ w ∷ kr ∷ []) one
-    → Windowed 3 kc step (b ∷ c ∷ down ∷ w ∷ kr ∷ []) one (b ∷ c ∷ down ∷ along ∷ kr ∷ kc ∷ []) two
-    → Swapped 1 2 (b ∷ c ∷ down ∷ along ∷ kr ∷ kc ∷ []) two (b ∷ down ∷ c ∷ along ∷ kr ∷ kc ∷ []) three
-    → Swapped 2 3 (b ∷ down ∷ c ∷ along ∷ kr ∷ kc ∷ []) three (b ∷ down ∷ along ∷ c ∷ kr ∷ kc ∷ []) out
-    → (n r z ch i j : ℕ) → n < b → r < down → z < along → ch < c → i < kr → j < kc → j + z * step < w
+    → Swapped 1 2 (b ∷ c ∷ h ∷ w ∷ []) values (b ∷ h ∷ c ∷ w ∷ []) one
+    → Swapped 2 3 (b ∷ h ∷ c ∷ w ∷ []) one (b ∷ h ∷ w ∷ c ∷ []) two
+    → Windowed 1 kr step (b ∷ h ∷ w ∷ c ∷ []) two (b ∷ down ∷ w ∷ c ∷ kr ∷ []) three
+    → Windowed 2 kc step (b ∷ down ∷ w ∷ c ∷ kr ∷ []) three (b ∷ down ∷ along ∷ c ∷ kr ∷ kc ∷ []) out
+    → (n r z ch i j : ℕ) → n < b → r < down → z < along → ch < c → i < kr → j < kc → i + r * step < h → j + z * step < w
     → item out (place (b ∷ down ∷ along ∷ c ∷ kr ∷ kc ∷ []) (n ∷ r ∷ z ∷ ch ∷ i ∷ j ∷ []))
         ≡ item values (place (b ∷ c ∷ h ∷ w ∷ []) (n ∷ ch ∷ (i + r * step) ∷ (j + z * step) ∷ []))
-patch-cell b c h w down along kr kc step values one two three out first second third fourth n r z ch i j nb rd za cc ik jk room =
-    fourth.3 (n ∷ r ∷ z ∷ ch ∷ i ∷ j ∷ []) (inside-6 b down along c kr kc n r z ch i j nb rd za cc ik jk)
-      ∙ third.3 (n ∷ r ∷ ch ∷ z ∷ i ∷ j ∷ []) (inside-6 b down c along kr kc n r ch z i j nb rd cc za ik jk)
-      ∙ second.6 (n ∷ ch ∷ r ∷ z ∷ i ∷ j ∷ []) (inside-6 b c down along kr kc n ch r z i j nb cc rd za ik jk)
-      ∙ first.6 (n ∷ ch ∷ r ∷ (j + z * step) ∷ i ∷ [])
-          (inside-more b n (c ∷ down ∷ w ∷ kr ∷ []) (ch ∷ r ∷ (j + z * step) ∷ i ∷ []) nb
-            (inside-4 c down w kr ch r (j + z * step) i cc rd room ik))
+patch-cell b c h w down along kr kc step values one two three out first second third fourth n r z ch i j nb rd za cc ik jk tall room =
+    let y = i + r * step in
+    let q = j + z * step in
+    fourth.6 (n ∷ r ∷ z ∷ ch ∷ i ∷ j ∷ []) (inside-6 b down along c kr kc n r z ch i j nb rd za cc ik jk)
+      ∙ third.6 (n ∷ r ∷ q ∷ ch ∷ i ∷ []) (inside-more b n (down ∷ w ∷ c ∷ kr ∷ []) (r ∷ q ∷ ch ∷ i ∷ []) nb (inside-4 down w c kr r q ch i rd room cc ik))
+      ∙ second.3 (n ∷ y ∷ q ∷ ch ∷ []) (inside-4 b h w c n y q ch nb tall room cc)
+      ∙ first.3 (n ∷ y ∷ ch ∷ q ∷ []) (inside-4 b h c w n y ch q nb tall cc room)
 
 pub chain-same : (a b c d : ℕ → Float) (n : ℕ) → ((k : ℕ) → k < n → (number (a k) ≡ number (c k)) × (number (b k) ≡ number (d k)))
     → chain a b n ≡ chain c d n

@@ -240,21 +240,21 @@ Unflat x split old =
         (Unless (Counts (take split table.shape) × Counts (drop split table.shape)) Shape
           (Unreshapes x (cells (take split table.shape) ∷ cells (drop split table.shape) ∷ []) old.values)))
 
--- Windows along two axes, and then the channels after the places of the windows.
+-- The channels go to the last place. Then come windows along the two axes before it.
 abbrev pub Patches : (x : ℕ) (rows : ℕ) (columns : ℕ) (step : ℕ) (old new : Tape) (at : ℕ) → Type 0
 Patches x rows columns step old new at =
-    (t1 : Tape) × (t2 : Tape) × (t3 : Tape) × (tall : ℕ) × (wide : ℕ) × (turned : ℕ)
-      × Viewed 2 rows step x old t1 tall
-      × Viewed 3 columns step tall t1 t2 wide
-      × Exchanged 1 2 wide t2 t3 turned
-      × Exchanged 2 3 turned t3 new at
+    (t1 : Tape) × (t2 : Tape) × (t3 : Tape) × (turned : ℕ) × (last : ℕ) × (tall : ℕ)
+      × Exchanged 1 2 x old t1 turned
+      × Exchanged 2 3 turned t1 t2 last
+      × Viewed 1 rows step last t2 t3 tall
+      × Viewed 2 columns step tall t3 new at
 
 abbrev pub Unpatched : (x : ℕ) (rows : ℕ) (columns : ℕ) (step : ℕ) (old : Tape) → Option Error → Type 0
 Unpatched x rows columns step old =
-    Then (Unwindows 2 rows step x old.values) (Viewed 2 rows step x old) (λ t1 tall.
-      Then (Unwindows 3 columns step tall t1.values) (Viewed 3 columns step tall t1) (λ t2 wide.
-        Then (Unturns 1 2 wide t2.values) (Exchanged 1 2 wide t2) (λ t3 turned.
-          Unturns 2 3 turned t3.values)))
+    Then (Unturns 1 2 x old.values) (Exchanged 1 2 x old) (λ t1 turned.
+      Then (Unturns 2 3 turned t1.values) (Exchanged 2 3 turned t1) (λ t2 last.
+        Then (Unwindows 1 rows step last t2.values) (Viewed 1 rows step last t2) (λ t3 tall.
+          Unwindows 2 columns step tall t3.values)))
 
 -- The array in the shape `to`, with its last of four axes moved to place 1.
 abbrev pub ChannelsBack : (x : ℕ) (to : List ℕ) (old new : Tape) (at : ℕ) → Type 0
