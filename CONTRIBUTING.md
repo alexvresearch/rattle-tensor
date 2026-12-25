@@ -83,6 +83,14 @@ give something back: `Started::new`, `Queue::new`, `Queue::open`, `Queue::close`
 a lock or a counter, run a helper, or drop a value. What a map returns doesn't
 rest on them: if no output has arrived for a task, the caller runs it itself. That
 a map ends, doesn't panic and calls its function once for each input is only
-tested. [`pieces`](pieces) is a copy of the `inplace` crate in
+tested.
+
+The only `unsafe` in the library is four `unsafe impl` lines in
+[`crew/src/snapshot.rt`](crew/src/snapshot.rt), for two empty types that only
+the proofs use. They come from the compiler's pool too, and `./run prove` checks
+what they claim. `crew` also imports `std::io` to name the error of a thread that
+can't start. The library does no IO.
+
+[`pieces`](pieces) is a copy of the `inplace` crate in
 [Rattle Parallel](https://github.com/alexvresearch/rattle-parallel). Both have
 names of their own here, so that a program can use the originals too.
