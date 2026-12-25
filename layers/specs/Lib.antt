@@ -4,12 +4,12 @@ from Rattle.tapes.specs use
     Adds, Combines, Maps, Multiplies, Picks, Reads, Recorded, Reshapes, Turns, Unadds, Uncombines, Unmapped, Unmultiplies, Unreshapes, Unslices,
     Unturns, Ununslices, Unwindows, Windows
 from Rattle.tapes.types use Along, Cells, Fixed, Pads, Pairs, Peaks, Product, Shaped, Step, Tape, Turned, Views
-from Rattle.tensors.specs use After, Combined, Counts, Folded, Folds, Passes, Unfolded, Unless
-from Rattle.shapes.specs use cells
+from Rattle.tensors.specs use After, Combined, Counts, Folded, Folds, Passes, Steps, Unfolded, Unless
+from Rattle.shapes.specs use cells, place
 from Rattle.tensors.types use Error, Mismatch, Shape, Tensor
 from RattleIeee.Arithmetic use mul, sub
 from RattleIeee.Bits use of_bits
-from Rattle.kernels.specs use Mapped, number
+from Rattle.kernels.specs use Mapped, chain, item, number
 from RattleGenerated.Prelude use None, Option, Some
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64, neg
@@ -314,6 +314,35 @@ Conv2d x weights start step edge old new at =
     (images : Tensor) × (filters : Tensor) × (get_elem? old.values x ≡ Some images) × (get_elem? old.values weights ≡ Some filters)
       × (length images.shape ≡ 4) × (length filters.shape ≡ 4)
       × Filtered x weights start (get_or filters.shape 0 0) (get_or filters.shape 2 0) (get_or filters.shape 3 0) step edge old new at
+
+-- Cell `r`, `z` of filter `f` over image `n`. The products over all cells `k` of
+-- the filter are added in order: channel by channel, then row by row. A cell of
+-- the image that lies on an edge is zero.
+abbrev pub convolved : (images : List ℕ) (values : List Float) (filters : List ℕ) (weights : List Float) (step edge n f r z : ℕ) → Float
+convolved images values filters weights step edge n f r z =
+    let rows = get_or filters 2 0 in
+    let columns = get_or filters 3 0 in
+    chain
+      (λ k. framed edge (get_or images 3 0) (λ q. framed edge (get_or images 2 0) (λ p.
+          item values (place images (n ∷ k / columns / rows ∷ p ∷ q ∷ []))) (k / columns % rows + r * step)) (k % columns + z * step))
+      (λ k. item weights (place filters (f ∷ k / columns / rows ∷ k / columns % rows ∷ k % columns ∷ [])))
+      (get_or filters 1 0 * rows * columns)
+
+-- `sums` holds what `convolved` gives, for every place where a filter fits, and
+-- the result is that plus the array at `start`.
+abbrev pub Convolved : (x weights start step edge : ℕ) (old new : Tape) (at : ℕ) → Type 0
+Convolved x weights start step edge old new at =
+    (images : Tensor) × (filters : Tensor) × (starts : Tensor) × (sums : Tensor) × (out : Tensor) × (down : ℕ) × (along : ℕ)
+      × (get_elem? old.values x ≡ Some images) × (get_elem? old.values weights ≡ Some filters)
+      × (get_elem? new.values start ≡ Some starts) × (get_elem? new.values at ≡ Some out)
+      × (get_or images.shape 1 0 ≡ get_or filters.shape 1 0)
+      × Steps 0 (edge + get_or images.shape 2 0 + edge - get_or filters.shape 2 0 + 1) step down
+      × Steps 0 (edge + get_or images.shape 3 0 + edge - get_or filters.shape 3 0 + 1) step along
+      × (sums.shape ≡ get_or images.shape 0 0 ∷ get_or filters.shape 0 0 ∷ down ∷ along ∷ [])
+      × ((n f r z : ℕ) → n < get_or images.shape 0 0 → f < get_or filters.shape 0 0 → r < down → z < along
+          → number (item sums.values (place sums.shape (n ∷ f ∷ r ∷ z ∷ [])))
+              ≡ convolved images.shape images.values filters.shape filters.values step edge n f r z)
+      × Combined Add sums.shape sums.values starts.shape starts.values out.shape out.values
 
 abbrev pub Unconvolved : (x weights start step edge : ℕ) (old : Tape) → Option Error → Type 0
 Unconvolved x weights start step edge old =

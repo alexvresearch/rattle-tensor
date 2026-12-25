@@ -3,12 +3,13 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌
 from Rattle.kernels.specs use chain, item, number
 from Rattle.layers.specs use blank, framed
 from Rattle.shapes.specs use Inside, cells, place
+from Rattle.shapes.specs.Places use assoc
 from Rattle.tensors.specs use Restored, Sliced, Swapped, Windowed
 from RattleIeee.Arithmetic use mul_add
 from RattleIeee.Float use Float, binary64
 from native.Bool use ltb, ltb-eq-false_iff, ltb-eq-true_iff
 from native.List use get_or, length, set
-from native.Nat use div-add-mod, div-lt_iff_lt-mul, mod-lt
+from native.Nat use add-mul, div-add-mod, div-lt_iff_lt-mul, mod-lt, mul-le-mul_right
 from std.Bool use cond
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -129,3 +130,47 @@ parted c kr kc k some-rows some-columns less =
     let whole : k / kc / kr * kr + k / kc % kr ≡ k / kc = omega only inner in
     ( two, mod-lt (k / kc) some-rows, mod-lt k some-columns
     , ap (λ it. it * kc + k % kc) whole ∙ (let it : k / kc * kc + k % kc ≡ k = omega only outer in it) )
+
+pub inside-2 : (a b i j : ℕ) → i < a → j < b → Inside (a ∷ b ∷ []) (i ∷ j ∷ [])
+inside-2 a b i j p q = inside-more a i (b ∷ []) (j ∷ []) p (inside-more b j [] [] q inside-none)
+
+pub inside-3 : (a b c i j k : ℕ) → i < a → j < b → k < c → Inside (a ∷ b ∷ c ∷ []) (i ∷ j ∷ k ∷ [])
+inside-3 a b c i j k p q r = inside-more a i (b ∷ c ∷ []) (j ∷ k ∷ []) p (inside-2 b c j k q r)
+
+pub framed-same : (edge len : ℕ) (f g : ℕ → Float) (y : ℕ) → ((k : ℕ) → k < len → f k ≡ g k) → framed edge len f y ≡ framed edge len g y
+framed-same edge len f g y each =
+    let cases : ((edge ≤ y) × (y < edge + len)) ⊎ ((y < edge) ⊎ (edge + len ≤ y)) = omega in
+    elim cases [
+      | inl (from, less) ↦ framed-in edge len f y from less ∙ each (y - edge) (omega only (from, less)) ∙ sym (framed-in edge len g y from less)
+      | inr (inl less) ↦ framed-before edge len f y less ∙ sym (framed-before edge len g y less)
+      | inr (inr far) ↦ framed-after edge len f y far ∙ sym (framed-after edge len g y far)
+      ]
+
+-- A row of a table, and what its cells were before the table was made.
+pub unpacked : (a c kr kc ch i j : ℕ) → ((a * c + ch) * kr + i) * kc + j ≡ a * (c * kr * kc) + ((ch * kr + i) * kc + j)
+unpacked a c kr kc ch i j =
+    let one = add-mul (a * c) ch kr in
+    let two : ((a * c + ch) * kr + i) * kc ≡ (a * c * kr + (ch * kr + i)) * kc = ap (λ it. it * kc) (let it : (a * c + ch) * kr + i ≡ a * c * kr + (ch * kr + i) = omega only one in it) in
+    let three = add-mul (a * c * kr) (ch * kr + i) kc in
+    let four : a * c * kr * kc ≡ a * (c * kr * kc) =
+      ap (λ it. it * kc) (assoc a c kr) ∙ assoc a (c * kr) kc in
+    omega only (two, three, four)
+
+pub one-less : (a b k : ℕ) → 0 < k → a * k ≡ b * k → a ≡ b
+one-less a b k some same =
+    let cases : (a ≡ b) ⊎ ((suc a ≤ b) ⊎ (suc b ≤ a)) = omega in
+    elim cases [
+      | inl is ↦ is
+      | inr (inl less) ↦
+          let far = mul-le-mul_right k less in let next : suc a * k ≡ a * k + k = omega in absurd (let no : ⊥ = omega only (far, next, same, some) in no)
+      | inr (inr less) ↦
+          let far = mul-le-mul_right k less in let next : suc b * k ≡ b * k + k = omega in absurd (let no : ⊥ = omega only (far, next, same, some) in no)
+      ]
+
+pub four : (list : List ℕ) → length list ≡ 4 → list ≡ get_or list 0 0 ∷ get_or list 1 0 ∷ get_or list 2 0 ∷ get_or list 3 0 ∷ []
+four (a ∷ b ∷ c ∷ d ∷ []) _ = refl
+four [] is = absurd (let no : ⊥ = omega only is in no)
+four (a ∷ []) is = absurd (let no : ⊥ = omega only is in no)
+four (a ∷ b ∷ []) is = absurd (let no : ⊥ = omega only is in no)
+four (a ∷ b ∷ c ∷ []) is = absurd (let no : ⊥ = omega only is in no)
+four (a ∷ b ∷ c ∷ d ∷ e ∷ rest) is = absurd (let no : ⊥ = omega only is in no)

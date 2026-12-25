@@ -234,6 +234,7 @@ fn filtered(tape: &mut Tape, x: usize, weights: usize, start: usize, count: usiz
 #[allow(clippy::too_many_arguments)]
 pub fn conv2d(tape: &mut Tape, x: usize, weights: usize, start: usize, step: usize, edge: usize, threads: usize) -> Result<usize, Error>
     ensures recorded { (at : _) → result ≡ Ok at → specs.Conv2d x weights start step edge tape.old tape.new at }
+    ensures summed { (at : _) → result ≡ Ok at → specs.Convolved x weights start step edge tape.old tape.new at }
     ensures told { tensor_specs.Told (specs.Unconvolved x weights start step edge tape.old) result }
     ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
 {

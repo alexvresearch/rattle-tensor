@@ -1,15 +1,21 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 pub mod Images
+from Rattle.layers.specs use framed
+from Rattle.layers.crate.proofs.Images use
+    chain-same, columns-framed, four, framed-same, inside-2, inside-3, inside-4, one-less, parted, patch-cell, rows-framed, unpacked
 use Rattle.layers.crate.needs {𝓁} as goal
 use Rattle.layers.specs as specs
 use Rattle.kernels.specs as kernel_specs
 use Rattle.shapes.specs as shape_specs
 use Rattle.tapes.specs as tape_specs
 use Rattle.tensors.specs as tensor_specs
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.kernels.types use Add, Div, Exp, Largest, Ln, Mul, Sqrt, Sub
 from Rattle.tapes.types use Along, Cells, Fixed, Pads, Pairs, Peaks, Product, Shaped, Step, Tape, Turned, Views
+from Rattle.shapes.specs use cells, place
+from Rattle.shapes.specs.Places use place-inside
+from Rattle.tensors.specs use Restored, Steps, Swapped, Windowed
 from Rattle.tensors.specs.Faults use equal-at, folds, passed, told-err, told-map, told-ok, uncounted
 from Rattle.tensors.types use Error, Shape, Tensor
 from Rattle.core.specs.Lemmas.Auto use auto
@@ -1328,3 +1334,290 @@ mean_pool2d-returns-clause-told known =
     told-map (specs.Unmean_of known.args.x known.element-shape.value known.args.size known.args.step known.args.tape.old) (specs.Unmean_pooled known.args.x known.args.size known.args.step known.args.tape.old) known.mean_of.result
       (λ fault bad. inr (at_bound known.args.tape.old.values known.args.x images-is, (images, images-is, inr (four, subst (λ c. specs.Unmean_of known.args.x c known.args.size known.args.step known.args.tape.old fault) count-is bad))))
       known.mean_of.ensures.told
+
+-- ---- Each cell of a convolution
+
+here-last : (list : List Tensor) (x : Tensor) → get_elem? (list ++ x ∷ []) (length list) ≡ Some x
+here-last [] x = refl
+here-last (_ ∷ list) x = here-last list x
+
+still : (list more : List Tensor) (a : ℕ) (x : Tensor) → get_elem? list a ≡ Some x → get_elem? (list ++ more) a ≡ Some x
+still [] more a x is = absurd (let no : ⊥ = grind only is in no)
+still (_ ∷ list) more zero x is = is
+still (_ ∷ list) more (suc a) x is = still list more a x is
+
+keeps : (old new : Tape) (a : ℕ) (x : Tensor) → specs.Longer old new → get_elem? old.values a ≡ Some x → get_elem? new.values a ≡ Some x
+keeps old new a x more is = ap (λ it. get_elem? it a) more.3 ∙ still old.values more.1 a x is
+
+one-only : (values : List Tensor) (a : ℕ) (x y : Tensor) → get_elem? values a ≡ Some x → get_elem? values a ≡ Some y → x ≡ y
+one-only values a x y one two = grind only (one, two)
+
+ended : (old new : Tape) (at : ℕ) (made : Tensor) → at ≡ length old.values → new.values ≡ old.values ++ made ∷ [] → get_elem? new.values at ≡ Some made
+ended old new at made at-is is = ap₂ (λ x y. get_elem? x y) is at-is ∙ here-last old.values made
+
+-- What a step made from the array `x`.
+made-from : (P : Tensor → Tensor → Type 0) (step : Step) (a : ℕ) (old new : Tape) (at : ℕ) (x : Tensor)
+    → tape_specs.Recorded step (λ made. (x : Tensor) × (get_elem? old.values a ≡ Some x) × P x made) old.steps old.values new.steps new.values at
+    → get_elem? old.values a ≡ Some x → (made : Tensor) × (get_elem? new.values at ≡ Some made) × P x made
+made-from P step a old new at x is there =
+    let from = is.1 in
+    (is.0, ended old new at is.0 is.2 is.4, subst (λ it. P it is.0) (one-only old.values a from.0 x from.1 there) from.2)
+
+pad-gives : (x axis edge : ℕ) (old new : Tape) (at : ℕ) (table : Tensor) → specs.Padded x axis edge edge old new at → get_elem? old.values x ≡ Some table
+    → (made : Tensor) × (get_elem? new.values at ≡ Some made) × (made.shape ≡ set table.shape axis (edge + get_or table.shape axis 0 + edge))
+        × Restored axis edge (edge + get_or table.shape axis 0) 1 table.shape table.values made.shape made.values
+pad-gives x axis edge old new at table (own, own-is, less, is) there =
+    let P : Tensor → Tensor → Type 0 = λ x made. (made.shape ≡ set own.shape axis (edge + get_or own.shape axis 0 + edge))
+      × Restored axis edge (edge + get_or own.shape axis 0) 1 x.shape x.values made.shape made.values in
+    let made = made-from P (Pads axis edge (edge + get_or own.shape axis 0) 1 x) x old new at table (is.0, (is.1.0, is.1.1, (is.1.2, is.1.3)), is.2, is.3, is.4) there in
+    subst (λ own. (made : Tensor) × (get_elem? new.values at ≡ Some made) × (made.shape ≡ set own.shape axis (edge + get_or own.shape axis 0 + edge))
+        × Restored axis edge (edge + get_or own.shape axis 0) 1 table.shape table.values made.shape made.values)
+      (one-only old.values x own table own-is there) (made.0, made.1, made.2.0, made.2.1)
+
+flat-gives : (x split : ℕ) (old new : Tape) (at : ℕ) (table : Tensor) → specs.Flat x split old new at → get_elem? old.values x ≡ Some table
+    → (made : Tensor) × (get_elem? new.values at ≡ Some made) × (made.shape ≡ cells (take split table.shape) ∷ cells (drop split table.shape) ∷ [])
+        × (made.values ≡ table.values)
+flat-gives x split old new at table (own, own-is, less, is) there =
+    let P : Tensor → Tensor → Type 0 = λ x made. (made.shape ≡ cells (take split own.shape) ∷ cells (drop split own.shape) ∷ []) × (made.values ≡ x.values) in
+    let made = made-from P (Shaped x) x old new at table (is.0, (is.1.0, is.1.1, (is.1.2, is.1.3)), is.2, is.3, is.4) there in
+    ( made.0, made.1
+    , made.2.0 ∙ ap (λ it. cells (take split it.shape) ∷ cells (drop split it.shape) ∷ []) (one-only old.values x own table own-is there), made.2.1 )
+
+exchange-gives : (first second a : ℕ) (old new : Tape) (at : ℕ) (x : Tensor) → specs.Exchanged first second a old new at → get_elem? old.values a ≡ Some x
+    → (made : Tensor) × (get_elem? new.values at ≡ Some made) × Swapped first second x.shape x.values made.shape made.values
+exchange-gives first second a old new at x is there =
+    made-from (λ x made. Swapped first second x.shape x.values made.shape made.values) (Turned first second a) a old new at x is there
+
+view-gives : (axis size step a : ℕ) (old new : Tape) (at : ℕ) (x : Tensor) → specs.Viewed axis size step a old new at → get_elem? old.values a ≡ Some x
+    → (made : Tensor) × (get_elem? new.values at ≡ Some made) × Windowed axis size step x.shape x.values made.shape made.values
+view-gives axis size step a old new at x is there =
+    made-from (λ x made. Windowed axis size step x.shape x.values made.shape made.values) (Views axis step a) a old new at x is there
+
+fit : (P : List ℕ → List ℕ → Type 0) (a b c d : List ℕ) → a ≡ b → c ≡ d → P a c → P b d
+fit P a b c d one two is = subst (λ x. P x d) one (subst (P a) two is)
+
+-- The windows of an array of four axes, cell by cell.
+abbrev Patched : (b c h w rows columns step : ℕ) (values : List Float) (made : Tensor) → Type 0
+Patched b c h w rows columns step values made =
+    (down : ℕ) × (along : ℕ) × (0 < rows) × (0 < columns) × Steps 0 (h - rows + 1) step down × Steps 0 (w - columns + 1) step along
+      × (made.shape ≡ b ∷ down ∷ along ∷ c ∷ rows ∷ columns ∷ [])
+      × ((n r z ch i j : ℕ) → n < b → r < down → z < along → ch < c → i < rows → j < columns
+          → (i + r * step < h) × (j + z * step < w)
+            × (kernel_specs.item made.values (place (b ∷ down ∷ along ∷ c ∷ rows ∷ columns ∷ []) (n ∷ r ∷ z ∷ ch ∷ i ∷ j ∷ []))
+                ≡ kernel_specs.item values (place (b ∷ c ∷ h ∷ w ∷ []) (n ∷ ch ∷ (i + r * step) ∷ (j + z * step) ∷ []))))
+
+patches-give : (x rows columns step : ℕ) (old new : Tape) (at : ℕ) (table : Tensor) (b c h w : ℕ) → specs.Patches x rows columns step old new at
+    → get_elem? old.values x ≡ Some table → table.shape ≡ b ∷ c ∷ h ∷ w ∷ []
+    → (made : Tensor) × (get_elem? new.values at ≡ Some made) × Patched b c h w rows columns step table.values made
+patches-give x rows columns step old new at table b c h w (t1, t2, t3, p1, p2, p3, s1, s2, s3, s4) there shape-is =
+    let one = view-gives 2 rows step x old t1 p1 table s1 there in
+    let two = view-gives 3 columns step p1 t1 t2 p2 one.0 s2 one.1 in
+    let three = exchange-gives 1 2 p2 t2 t3 p3 two.0 s3 two.1 in
+    let out = exchange-gives 2 3 p3 t3 new at three.0 s4 three.1 in
+    let down = one.2.3 in
+    let along = two.2.3 in
+    let one-is : one.0.shape ≡ b ∷ c ∷ down ∷ w ∷ rows ∷ [] = one.2.5 ∙ ap (λ s. set s 2 down ++ rows ∷ []) shape-is in
+    let two-is : two.0.shape ≡ b ∷ c ∷ down ∷ along ∷ rows ∷ columns ∷ [] = two.2.5 ∙ ap (λ s. set s 3 along ++ columns ∷ []) one-is in
+    let three-is : three.0.shape ≡ b ∷ down ∷ c ∷ along ∷ rows ∷ columns ∷ [] = three.2.2 ∙ ap (λ s. shape_specs.swap s 1 2) two-is in
+    let out-is : out.0.shape ≡ b ∷ down ∷ along ∷ c ∷ rows ∷ columns ∷ [] = out.2.2 ∙ ap (λ s. shape_specs.swap s 2 3) three-is in
+    let first : Windowed 2 rows step (b ∷ c ∷ h ∷ w ∷ []) table.values (b ∷ c ∷ down ∷ w ∷ rows ∷ []) one.0.values =
+      fit (λ s t. Windowed 2 rows step s table.values t one.0.values) table.shape (b ∷ c ∷ h ∷ w ∷ []) one.0.shape (b ∷ c ∷ down ∷ w ∷ rows ∷ []) shape-is one-is one.2 in
+    let second : Windowed 3 columns step (b ∷ c ∷ down ∷ w ∷ rows ∷ []) one.0.values (b ∷ c ∷ down ∷ along ∷ rows ∷ columns ∷ []) two.0.values =
+      fit (λ s t. Windowed 3 columns step s one.0.values t two.0.values) one.0.shape (b ∷ c ∷ down ∷ w ∷ rows ∷ []) two.0.shape (b ∷ c ∷ down ∷ along ∷ rows ∷ columns ∷ []) one-is two-is two.2 in
+    let third : Swapped 1 2 (b ∷ c ∷ down ∷ along ∷ rows ∷ columns ∷ []) two.0.values (b ∷ down ∷ c ∷ along ∷ rows ∷ columns ∷ []) three.0.values =
+      fit (λ s t. Swapped 1 2 s two.0.values t three.0.values) two.0.shape (b ∷ c ∷ down ∷ along ∷ rows ∷ columns ∷ []) three.0.shape (b ∷ down ∷ c ∷ along ∷ rows ∷ columns ∷ []) two-is three-is three.2 in
+    let fourth : Swapped 2 3 (b ∷ down ∷ c ∷ along ∷ rows ∷ columns ∷ []) three.0.values (b ∷ down ∷ along ∷ c ∷ rows ∷ columns ∷ []) out.0.values =
+      fit (λ s t. Swapped 2 3 s three.0.values t out.0.values) three.0.shape (b ∷ down ∷ c ∷ along ∷ rows ∷ columns ∷ []) out.0.shape (b ∷ down ∷ along ∷ c ∷ rows ∷ columns ∷ []) three-is out-is out.2 in
+    let down-is : Steps 0 (h - rows + 1) step down = subst (λ s. Steps 0 (get_or s 2 0 - rows + 1) step down) shape-is one.2.4 in
+    let along-is : Steps 0 (w - columns + 1) step along = subst (λ s. Steps 0 (get_or s 3 0 - columns + 1) step along) one-is two.2.4 in
+    let high : rows ≤ h = subst (λ s. rows ≤ get_or s 2 0) shape-is one.2.2 in
+    let wide : columns ≤ w = subst (λ s. columns ≤ get_or s 3 0) one-is two.2.2 in
+    (out.0, out.1, (down, along, one.2.1, two.2.1, down-is, along-is, out-is, λ n r z ch i j nb rd za cc ir jc.
+      let tall : i + r * step < h = let it = (down-is r).0 rd in omega only (it, ir, high) in
+      let room : j + z * step < w = let it = (along-is z).0 za in omega only (it, jc, wide) in
+      (tall, room, patch-cell b c h w down along rows columns step table.values one.0.values two.0.values three.0.values out.0.values
+        first second third fourth n r z ch i j nb rd za cc ir jc room)))
+
+-- The channels go from the last place to place 1.
+abbrev Backed : (b down along o : ℕ) (values : List Float) (made : Tensor) → Type 0
+Backed b down along o values made =
+    (made.shape ≡ b ∷ o ∷ down ∷ along ∷ [])
+      × ((n f r z : ℕ) → n < b → f < o → r < down → z < along
+          → kernel_specs.item made.values (place (b ∷ o ∷ down ∷ along ∷ []) (n ∷ f ∷ r ∷ z ∷ []))
+              ≡ kernel_specs.item values (place (b ∷ down ∷ along ∷ o ∷ []) (n ∷ r ∷ z ∷ f ∷ [])))
+
+planes-give : (x parts o : ℕ) (old new : Tape) (at : ℕ) (table shapes : Tensor) (b down along : ℕ) (rest : List ℕ) → specs.Planes x parts o old new at
+    → get_elem? old.values x ≡ Some table → get_elem? old.values parts ≡ Some shapes → shapes.shape ≡ b ∷ down ∷ along ∷ rest
+    → (made : Tensor) × (get_elem? new.values at ≡ Some made) × Backed b down along o table.values made
+planes-give x parts o old new at table shapes b down along rest (own, own-is, long, (t1, t2, p1, p2, s1, s2, s3)) there shapes-is shape-is =
+    let to : List ℕ = take 3 own.shape ++ o ∷ [] in
+    let to-is : to ≡ b ∷ down ∷ along ∷ o ∷ [] =
+      ap (λ it. take 3 it.shape ++ o ∷ []) (one-only old.values parts own shapes own-is shapes-is) ∙ ap (λ s. take 3 s ++ o ∷ []) shape-is in
+    let one = made-from (λ x made. (made.shape ≡ to) × (made.values ≡ x.values)) (Shaped x) x old t1 p1 table (s1.0, (s1.1.0, s1.1.1, (s1.1.2, s1.1.3)), s1.2, s1.3, s1.4) there in
+    let two = exchange-gives 2 3 p1 t1 t2 p2 one.0 s2 one.1 in
+    let out = exchange-gives 1 2 p2 t2 new at two.0 s3 two.1 in
+    let one-is : one.0.shape ≡ b ∷ down ∷ along ∷ o ∷ [] = one.2.0 ∙ to-is in
+    let two-is : two.0.shape ≡ b ∷ down ∷ o ∷ along ∷ [] = two.2.2 ∙ ap (λ s. shape_specs.swap s 2 3) one-is in
+    let out-is : out.0.shape ≡ b ∷ o ∷ down ∷ along ∷ [] = out.2.2 ∙ ap (λ s. shape_specs.swap s 1 2) two-is in
+    let second : Swapped 2 3 (b ∷ down ∷ along ∷ o ∷ []) one.0.values (b ∷ down ∷ o ∷ along ∷ []) two.0.values =
+      fit (λ s t. Swapped 2 3 s one.0.values t two.0.values) one.0.shape (b ∷ down ∷ along ∷ o ∷ []) two.0.shape (b ∷ down ∷ o ∷ along ∷ []) one-is two-is two.2 in
+    let third : Swapped 1 2 (b ∷ down ∷ o ∷ along ∷ []) two.0.values (b ∷ o ∷ down ∷ along ∷ []) out.0.values =
+      fit (λ s t. Swapped 1 2 s two.0.values t out.0.values) two.0.shape (b ∷ down ∷ o ∷ along ∷ []) out.0.shape (b ∷ o ∷ down ∷ along ∷ []) two-is out-is out.2 in
+    (out.0, out.1, (out-is, λ n f r z nb fo rd za.
+      third.3 (n ∷ f ∷ r ∷ z ∷ []) (inside-4 b o down along n f r z nb fo rd za)
+        ∙ second.3 (n ∷ r ∷ f ∷ z ∷ []) (inside-4 b down o along n r f z nb rd fo za)
+        ∙ ap (λ it. kernel_specs.item it (place (b ∷ down ∷ along ∷ o ∷ []) (n ∷ r ∷ z ∷ f ∷ []))) one.2.1))
+
+filtered-sums : (x weights start step edge : ℕ) (old new : Tape) (at : ℕ) (images filters : Tensor)
+    → get_elem? old.values x ≡ Some images → get_elem? old.values weights ≡ Some filters → length images.shape ≡ 4 → length filters.shape ≡ 4
+    → specs.Filtered x weights start (get_or filters.shape 0 0) (get_or filters.shape 2 0) (get_or filters.shape 3 0) step edge old new at
+    → specs.Convolved x weights start step edge old new at
+filtered-sums x weights start step edge old new at images filters images-is filters-is images-long filters-long
+    (t1, t2, t3, t4, t5, t6, t7, t8, p1, p2, p3, p4, p5, p6, p7, p8, s1, s2, s3, s4, s5, s6, s7, s8, s9) =
+    let b = get_or images.shape 0 0 in
+    let c = get_or images.shape 1 0 in
+    let h = get_or images.shape 2 0 in
+    let w = get_or images.shape 3 0 in
+    let o = get_or filters.shape 0 0 in
+    let d = get_or filters.shape 1 0 in
+    let rows = get_or filters.shape 2 0 in
+    let columns = get_or filters.shape 3 0 in
+    let high = edge + h + edge in
+    let wide = edge + w + edge in
+    let images-four = four images.shape images-long in
+    let filters-four = four filters.shape filters-long in
+    let tall = pad-gives x 2 edge old t1 p1 images s1 images-is in
+    let tall-is : tall.0.shape ≡ b ∷ c ∷ high ∷ w ∷ [] = tall.2 ∙ ap (λ s. set s 2 high) images-four in
+    let framed-one : Restored 2 edge (edge + h) 1 (b ∷ c ∷ h ∷ w ∷ []) images.values (b ∷ c ∷ high ∷ w ∷ []) tall.0.values =
+      fit (λ s t. Restored 2 edge (edge + h) 1 s images.values t tall.0.values) images.shape (b ∷ c ∷ h ∷ w ∷ []) tall.0.shape (b ∷ c ∷ high ∷ w ∷ []) images-four tall-is tall.3 in
+    let both = pad-gives p1 3 edge t1 t2 p2 tall.0 s2 tall.1 in
+    let both-is : both.0.shape ≡ b ∷ c ∷ high ∷ wide ∷ [] = both.2 ∙ ap (λ s. set s 3 (edge + get_or s 3 0 + edge)) tall-is in
+    let framed-two : Restored 3 edge (edge + w) 1 (b ∷ c ∷ high ∷ w ∷ []) tall.0.values (b ∷ c ∷ high ∷ wide ∷ []) both.0.values =
+      fit (λ s t. Restored 3 edge (edge + get_or s 3 0) 1 s tall.0.values t both.0.values) tall.0.shape (b ∷ c ∷ high ∷ w ∷ []) both.0.shape (b ∷ c ∷ high ∷ wide ∷ []) tall-is both-is both.3 in
+    let parts = patches-give p2 rows columns step t2 t3 p3 both.0 b c high wide s3 both.1 both-is in
+    let down = parts.2.0 in
+    let along = parts.2.1 in
+    let some-rows = parts.2.2 in
+    let some-columns = parts.2.3 in
+    let parts-is = parts.2.6 in
+    let parts-cell = parts.2.7 in
+    let table = flat-gives p3 3 t3 t4 p4 parts.0 s4 parts.1 in
+    let table-is : table.0.shape ≡ 1 * b * down * along ∷ 1 * c * rows * columns ∷ [] =
+      table.2 ∙ ap (λ s. cells (take 3 s) ∷ cells (drop 3 s) ∷ []) parts-is in
+    let l1 = pad-longer x 2 edge edge old t1 p1 s1 in
+    let l2 = pad-longer p1 3 edge edge t1 t2 p2 s2 in
+    let l3 = patches-longer p2 rows columns step t2 t3 p3 s3 in
+    let l4 = flatten-longer p3 3 t3 t4 p4 s4 in
+    let l5 = flatten-longer weights 1 t4 t5 p5 s5 in
+    let l6 = grown (Turned 0 1 p5) (tape_specs.Turns 0 1 p5 t5.values) t5 t6 p6 s6 in
+    let l7 = grown (Product p4 p6) (tape_specs.Multiplies p4 p6 t6.values) t6 t7 p7 s7 in
+    let weights-is = keeps t3 t4 weights filters l4 (keeps t2 t3 weights filters l3 (keeps t1 t2 weights filters l2 (keeps old t1 weights filters l1 filters-is))) in
+    let lines = flat-gives weights 1 t4 t5 p5 filters s5 weights-is in
+    let lines-is : lines.0.shape ≡ 1 * o ∷ 1 * d * rows * columns ∷ [] = lines.2 ∙ ap (λ s. cells (take 1 s) ∷ cells (drop 1 s) ∷ []) filters-four in
+    let turned = exchange-gives 0 1 p5 t5 t6 p6 lines.0 s6 lines.1 in
+    let turned-is : turned.0.shape ≡ 1 * d * rows * columns ∷ 1 * o ∷ [] = turned.2.2 ∙ ap (λ s. shape_specs.swap s 0 1) lines-is in
+    let turned-cell : Swapped 0 1 (1 * o ∷ 1 * d * rows * columns ∷ []) lines.0.values (1 * d * rows * columns ∷ 1 * o ∷ []) turned.0.values =
+      fit (λ s t. Swapped 0 1 s lines.0.values t turned.0.values) lines.0.shape (1 * o ∷ 1 * d * rows * columns ∷ [])
+        turned.0.shape (1 * d * rows * columns ∷ 1 * o ∷ []) lines-is turned-is turned.2 in
+    let product = s7.0 in
+    let makes = s7.1 in
+    let left-is : makes.0 ≡ table.0 = one-only t6.values p4 makes.0 table.0 makes.2 (keeps t5 t6 p4 table.0 l6 (keeps t4 t5 p4 table.0 l5 table.1)) in
+    let right-is : makes.1 ≡ turned.0 = one-only t6.values p6 makes.1 turned.0 makes.3 turned.1 in
+    let mult = makes.4 in
+    let inner = mult.1 in
+    let cols = mult.2 in
+    let inner-is : inner ≡ 1 * c * rows * columns = ap (λ s. get_or s 1 0) (sym mult.3 ∙ ap (λ it. it.shape) left-is ∙ table-is) in
+    let inner-too : inner ≡ 1 * d * rows * columns = ap (λ s. get_or s 0 0) (sym mult.4 ∙ ap (λ it. it.shape) right-is ∙ turned-is) in
+    let cols-is : cols ≡ 1 * o = ap (λ s. get_or s 1 0) (sym mult.4 ∙ ap (λ it. it.shape) right-is ∙ turned-is) in
+    let rows-is : mult.0 ≡ 1 * b * down * along = ap (λ s. get_or s 0 0) (sym mult.3 ∙ ap (λ it. it.shape) left-is ∙ table-is) in
+    let once : (x : ℕ) → 1 * x * rows * columns ≡ x * rows * columns = λ x. ap (λ it. it * rows * columns) (let it : 1 * x ≡ x = omega in it) in
+    let depth : c ≡ d =
+      let same : 1 * c * rows * columns ≡ 1 * d * rows * columns = sym inner-is ∙ inner-too in
+      let less = one-less (1 * c) (1 * d) rows some-rows (one-less (1 * c * rows) (1 * d * rows) columns some-columns same) in omega only less in
+    let product-is = ended t6 t7 p7 product s7.2 s7.4 in
+    let parts-later = keeps t6 t7 p3 parts.0 l7 (keeps t5 t6 p3 parts.0 l6 (keeps t4 t5 p3 parts.0 l5 (keeps t3 t4 p3 parts.0 l4 parts.1))) in
+    let sums = planes-give p7 p3 o t7 t8 p8 product parts.0 b down along (c ∷ rows ∷ columns ∷ []) s8 product-is parts-later parts-is in
+    let sums-is = sums.2.0 in
+    let last = s9.1 in
+    let l9 = grown (Pairs Add p8 start) (tape_specs.Combines Add p8 start t8.values) t8 new at s9 in
+    let sums-same : last.0 ≡ sums.0 = one-only t8.values p8 last.0 sums.0 last.2 sums.1 in
+    let cell : (n f r z : ℕ) → n < b → f < o → r < down → z < along
+        → kernel_specs.number (kernel_specs.item sums.0.values (place sums.0.shape (n ∷ f ∷ r ∷ z ∷ [])))
+            ≡ specs.convolved images.shape images.values filters.shape filters.values step edge n f r z =
+      λ n f r z nb fo rd za.
+        let line = ((0 * b + n) * down + r) * along + z in
+        let row-in : line < mult.0 =
+          let in-table = inside-3 b down along n r z nb rd za in
+          let it = place-inside (b ∷ down ∷ along ∷ []) (n ∷ r ∷ z ∷ []) in-table.0 in-table.1 in
+          subst (λ it. line < it) (sym rows-is) it in
+        let column-in : f < cols = omega only (fo, cols-is) in
+        let at-product : kernel_specs.item sums.0.values (place sums.0.shape (n ∷ f ∷ r ∷ z ∷ [])) ≡ kernel_specs.item product.values (line * cols + f) =
+          ap (λ s. kernel_specs.item sums.0.values (place s (n ∷ f ∷ r ∷ z ∷ []))) sums-is ∙ sums.2.1 n f r z nb fo rd za
+            ∙ ap (λ it. kernel_specs.item product.values (line * it + f)) (let it : o ≡ cols = omega only cols-is in it) in
+        let near : ℕ → Float = λ k. framed edge w (λ q. framed edge h (λ p.
+          kernel_specs.item images.values (place (b ∷ c ∷ h ∷ w ∷ []) (n ∷ k / columns / rows ∷ p ∷ q ∷ []))) (k / columns % rows + r * step)) (k % columns + z * step) in
+        let far : ℕ → Float = λ k.
+          kernel_specs.item filters.values (place (o ∷ d ∷ rows ∷ columns ∷ []) (f ∷ k / columns / rows ∷ k / columns % rows ∷ k % columns ∷ [])) in
+        let each : (k : ℕ) → k < inner
+            → (kernel_specs.number (kernel_specs.item makes.0.values (line * inner + k)) ≡ kernel_specs.number (near k))
+              × (kernel_specs.number (kernel_specs.item makes.1.values (k * cols + f)) ≡ kernel_specs.number (far k)) =
+          λ k less.
+            let ch = k / columns / rows in
+            let i = k / columns % rows in
+            let j = k % columns in
+            let part = parted c rows columns k some-rows some-columns (subst (λ it. k < it) (inner-is ∙ once c) less) in
+            let here = parts-cell n r z ch i j nb rd za part.0 part.1 part.2 in
+            let left-place : line * inner + k ≡ ((line * c + ch) * rows + i) * columns + j =
+              ap₂ (λ x y. line * x + y) (inner-is ∙ once c) (sym part.3) ∙ sym (unpacked line c rows columns ch i j) in
+            let right-place : (0 * (1 * o) + f) * (1 * d * rows * columns) + k ≡ (((0 * o + f) * d + ch) * rows + i) * columns + j =
+              ap₂ (λ x y. (0 * (1 * o) + f) * x + y) (once d) (sym part.3)
+                ∙ ap (λ it. it * (d * rows * columns) + ((ch * rows + i) * columns + j)) (let it : 0 * (1 * o) + f ≡ 0 * o + f = omega in it)
+                ∙ sym (unpacked (0 * o + f) d rows columns ch i j) in
+            let turned-place : (0 * (1 * d * rows * columns) + k) * (1 * o) + f ≡ k * cols + f =
+              ap₂ (λ x y. x * y + f) (let it : 0 * (1 * d * rows * columns) + k ≡ k = omega in it) (sym cols-is) in
+            let y = i + r * step in
+            let q = j + z * step in
+            let deep : ch < c = part.0 in
+            ( ap kernel_specs.number
+                (ap₂ (λ x y. kernel_specs.item x y) (ap (λ it. it.values) left-is ∙ table.3) left-place
+                  ∙ here.2
+                  ∙ columns-framed b c high w edge wide tall.0.values both.0.values framed-two n ch y q nb deep here.0 here.1
+                  ∙ framed-same edge w (λ q. kernel_specs.item tall.0.values (place (b ∷ c ∷ high ∷ w ∷ []) (n ∷ ch ∷ y ∷ q ∷ [])))
+                      (λ q. framed edge h (λ p. kernel_specs.item images.values (place (b ∷ c ∷ h ∷ w ∷ []) (n ∷ ch ∷ p ∷ q ∷ []))) y) q
+                      (λ q less. rows-framed b c h w edge high images.values tall.0.values framed-one n ch y q nb deep here.0 less))
+            , ap kernel_specs.number
+                (ap₂ (λ x y. kernel_specs.item x y) (ap (λ it. it.values) right-is) (sym turned-place)
+                  ∙ turned-cell.3 (k ∷ f ∷ []) (inside-2 (1 * d * rows * columns) (1 * o) k f (subst (λ it. k < it) inner-too less) (let it : f < 1 * o = omega only fo in it))
+                  ∙ ap₂ (λ x y. kernel_specs.item x y) lines.3 right-place) ) in
+        ap kernel_specs.number at-product ∙ mult.6.1 line f row-in column-in
+          ∙ chain-same (λ k. kernel_specs.item makes.0.values (line * inner + k)) (λ k. kernel_specs.item makes.1.values (k * cols + f)) near far inner each
+          ∙ ap (kernel_specs.chain near far) (inner-too ∙ once d)
+          ∙ ap₂ (λ s t. specs.convolved s images.values t filters.values step edge n f r z) (sym images-four) (sym filters-four) in
+    ( images, filters, last.1, sums.0, s9.0, down, along, images-is, filters-is
+    , keeps t8 new start last.1 l9 last.3, ended t8 new at s9.0 s9.2 s9.4, depth, parts.2.4, parts.2.5, sums-is, cell
+    , subst (λ it. tensor_specs.Combined Add it.shape it.values last.1.shape last.1.values s9.0.shape s9.0.values) sums-same last.4 )
+
+
+pub conv2d-returns-clause-summed : goal.conv2d-returns-clause-summed-goal
+conv2d-returns-clause-summed known at is =
+    let images = known.in-Some.field-0.now in
+    let images-is = found known.args.tape.old.values known.args.x known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let filters = known.in-Some-value.field-0.now in
+    let filters-is = found known.args.tape.old.values known.args.weights known.value-2.result known.in-Some-value.field-0 known.value-2.ensures.value known.in-Some-value.is in
+    let image-long : known.len-axes.result ≡ length images.shape = known.len-axes.ensures.value ∙ ap length known.shape.ensures.value in
+    let shape-is = known.shape-shape.ensures.value in
+    let long : known.len.result ≡ length filters.shape = known.len.ensures.value ∙ ap length shape-is in
+    let ranks : (length images.shape ≡ 4) × (length filters.shape ≡ 4) = (sym image-long ∙ known.if-axes-ne4.is, sym long ∙ known.if-len-ne4.is) in
+    let count-is : known.element-shape.value ≡ get_or filters.shape 0 0 =
+      sym (read known.shape-shape.result.now 0 known.element-shape.value known.element-shape.is) ∙ ap (λ it. get_or it 0 0) shape-is in
+    let rows-is : known.element-shape-2.value ≡ get_or filters.shape 2 0 =
+      sym (read known.shape-shape.result.now 2 known.element-shape-2.value known.element-shape-2.is) ∙ ap (λ it. get_or it 2 0) shape-is in
+    let columns-is : known.element-shape-3.value ≡ get_or filters.shape 3 0 =
+      sym (read known.shape-shape.result.now 3 known.element-shape-3.value known.element-shape-3.is) ∙ ap (λ it. get_or it 3 0) shape-is in
+    let done : specs.Conv2d known.args.x known.args.weights known.args.start known.args.step known.args.edge known.args.tape.old known.args.tape.new at =
+        (images, filters, images-is, filters-is, ranks.0, ranks.1,
+        subst (λ c. specs.Filtered known.args.x known.args.weights known.args.start c (get_or filters.shape 2 0) (get_or filters.shape 3 0) known.args.step known.args.edge known.args.tape.old known.args.tape.new at) count-is
+          (subst (λ r. specs.Filtered known.args.x known.args.weights known.args.start known.element-shape.value r (get_or filters.shape 3 0) known.args.step known.args.edge known.args.tape.old known.args.tape.new at) rows-is
+            (subst (λ c. specs.Filtered known.args.x known.args.weights known.args.start known.element-shape.value known.element-shape-2.value c known.args.step known.args.edge known.args.tape.old known.args.tape.new at) columns-is (known.filtered.ensures.recorded at is)))) in
+    filtered-sums known.args.x known.args.weights known.args.start known.args.step known.args.edge known.args.tape.old known.args.tape.new at
+      done.0 done.1 done.2 done.3 done.4 done.5 done.6
