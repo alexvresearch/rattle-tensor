@@ -55,7 +55,7 @@ Clone this repository beside your project. In your `MODULE.bazel`, declare it.
 
 ```starlark
 bazel_dep(name = "rattle")
-bazel_dep(name = "rattle_tensor", version = "0.1.1")
+bazel_dep(name = "rattle_tensor", version = "0.2.0")
 local_path_override(
     module_name = "rattle_tensor",
     path = "../rattle-tensor",
@@ -63,5 +63,20 @@ local_path_override(
 ```
 
 Then add `@rattle_tensor//:tensor` to the `deps` of your target and import
-`tensor`. Point the `rattle` module override at the `rattle` folder of the
+`tensor`. If the proofs of your target are checked, it also needs the logic that
+this library uses. Without that line, the build stops with "wasn't made in this
+logic". Targets with `proved = False` don't need it.
+
+```starlark
+rattle_library(
+    name = "your_library",
+    logic = "@rattle//compiler:front_logic",
+    deps = [
+        "@rattle_tensor//:tensor",
+        "@rattle//library/std",
+    ],
+)
+```
+
+Point the `rattle` module override at the `rattle` folder of the
 upstream checkout.
