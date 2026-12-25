@@ -9,7 +9,7 @@ use tensors::{Error, Tensor};
 ghost { use Rattle.tapes.specs as specs };
 ghost { use Rattle.tensors.specs as tensor_specs };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
-ghost { from Rattle.tapes.types use Along, Cells, Fixed, Input, Pairs, Product, Shaped, Turned };
+ghost { from Rattle.tapes.types use Along, Cells, Fixed, Input, Joins, Matrices, Pairs, Product, Shaped, Turned };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from native.List use get_elem?, length, replicate, set };
 ghost { from std.List use [], ◌∷◌, ◌++◌ };
@@ -31,6 +31,10 @@ pub enum Step {
     Shaped(usize),
     /// The two axes, and then the array.
     Turned(usize, usize, usize),
+    /// The axis, and then the two arrays that were joined along it.
+    Joins(usize, usize, usize),
+    /// The product of each two matrices at the same place.
+    Matrices(usize, usize),
 }
 
 /// Arrays in the order that they were made, and how.
@@ -163,6 +167,37 @@ impl Tape {
         Ok(self.record(Step::Turned(first, second, x), made))
     }
 
+    /// The array at `a` and then the one at `b` along one axis.
+    pub fn join(&mut self, a: usize, b: usize, axis: usize) -> Result<usize, Error>
+        ensures joined {
+            (at : _) → result ≡ Ok at → specs.Recorded (Joins axis a b)
+              (specs.Connects axis a b self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
+        }
+        ensures told { tensor_specs.Told (specs.Unconnects axis a b self.old.values) result }
+        ensures kept { (error : _) → result ≡ Err error → (self.new.steps ≡ self.old.steps) × (self.new.values ≡ self.old.values) }
+    {
+        let Some(a_value) = self.values.get(a) else { return Err(Error::Mismatch); };
+        let Some(b_value) = self.values.get(b) else { return Err(Error::Mismatch); };
+        let made = match a_value.join(b_value, axis) { Ok(it) => it, Err(error) => return Err(error) };
+        Ok(self.record(Step::Joins(axis, a, b), made))
+    }
+
+    /// The product of each two matrices at the same place of the arrays at `a`
+    /// and `b`.
+    pub fn matmul_each(&mut self, a: usize, b: usize, threads: usize) -> Result<usize, Error>
+        ensures products {
+            (at : _) → result ≡ Ok at → specs.Recorded (Matrices a b)
+              (specs.MultipliesEach a b self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
+        }
+        ensures told { tensor_specs.Told (specs.UnmultipliesEach a b self.old.values) result }
+        ensures kept { (error : _) → result ≡ Err error → (self.new.steps ≡ self.old.steps) × (self.new.values ≡ self.old.values) }
+    {
+        let Some(a_value) = self.values.get(a) else { return Err(Error::Mismatch); };
+        let Some(b_value) = self.values.get(b) else { return Err(Error::Mismatch); };
+        let made = match a_value.matmul_each(b_value, threads) { Ok(it) => it, Err(error) => return Err(error) };
+        Ok(self.record(Step::Matrices(a, b), made))
+    }
+
     /// The array at a place, or none.
     pub fn value(&self, at: usize) -> Option<&Tensor>
         ensures { elim result [ Some it ↦ get_elem? self.now.values at ≡ Some it.now | None ↦ length self.now.values ≤ at ] }
@@ -237,6 +272,18 @@ fn send(steps: &[Step], values: &[Tensor], k: usize, grads: Vec<Option<Tensor>>,
             let change = match to_turned(steps, first, second, x, g) { Ok(it) => it, Err(error) => return Err(error) };
             return pass(grads, x, change);
         }
+        Step::Joins(axis, a, b) => {
+            let left = match to_front(steps, values, axis, a, b, g) { Ok(it) => it, Err(error) => return Err(error) };
+            let right = match to_back(steps, values, axis, a, b, g) { Ok(it) => it, Err(error) => return Err(error) };
+            let next = match pass(grads, a, left) { Ok(it) => it, Err(error) => return Err(error) };
+            return pass(next, b, right);
+        }
+        Step::Matrices(a, b) => {
+            let left = match to_rows_each(steps, values, a, b, g, threads) { Ok(it) => it, Err(error) => return Err(error) };
+            let right = match to_columns_each(steps, values, a, b, g, threads) { Ok(it) => it, Err(error) => return Err(error) };
+            let next = match pass(grads, a, left) { Ok(it) => it, Err(error) => return Err(error) };
+            return pass(next, b, right);
+        }
     }
 }
 
@@ -254,6 +301,8 @@ fn fixed(step: Step) -> bool
         Step::Along(_, _) => return false,
         Step::Shaped(_) => return false,
         Step::Turned(_, _, _) => return false,
+        Step::Joins(_, _, _) => return false,
+        Step::Matrices(_, _) => return false,
     }
 }
 
@@ -356,6 +405,58 @@ fn to_turned(steps: &[Step], first: usize, second: usize, x: usize, g: &Tensor) 
     if x >= steps.len() { return Err(Error::Mismatch); }
     if fixed(steps[x]) { return Ok(None); }
     match g.swap_axes(first, second) {
+        Ok(it) => return Ok(Some(it)),
+        Err(error) => return Err(error),
+    }
+}
+
+/// The change of the first array of `join`.
+fn to_front(steps: &[Step], values: &[Tensor], axis: usize, a: usize, b: usize, g: &Tensor) -> Result<Option<Tensor>, Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.ToFront steps.now values.now axis a b g.now it }
+    ensures told { tensor_specs.Told (specs.UntoFront steps.now values.now axis a b g.now) result }
+{
+    if a >= values.len() || b >= values.len() || a >= steps.len() { return Err(Error::Mismatch); }
+    if fixed(steps[a]) { return Ok(None); }
+    match gradients::through_front(axis, &values[a], g) {
+        Ok(it) => return Ok(Some(it)),
+        Err(error) => return Err(error),
+    }
+}
+
+/// The change of the second array of `join`.
+fn to_back(steps: &[Step], values: &[Tensor], axis: usize, a: usize, b: usize, g: &Tensor) -> Result<Option<Tensor>, Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.ToBack steps.now values.now axis a b g.now it }
+    ensures told { tensor_specs.Told (specs.UntoBack steps.now values.now axis a b g.now) result }
+{
+    if a >= values.len() || b >= values.len() || b >= steps.len() { return Err(Error::Mismatch); }
+    if fixed(steps[b]) { return Ok(None); }
+    match gradients::through_back(axis, &values[a], g) {
+        Ok(it) => return Ok(Some(it)),
+        Err(error) => return Err(error),
+    }
+}
+
+/// The change of the left matrices of `matmul_each`.
+fn to_rows_each(steps: &[Step], values: &[Tensor], a: usize, b: usize, g: &Tensor, threads: usize) -> Result<Option<Tensor>, Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.ToRowsEach steps.now values.now a b g.now it }
+    ensures told { tensor_specs.Told (specs.UntoRowsEach steps.now values.now a b g.now) result }
+{
+    if a >= values.len() || b >= values.len() || a >= steps.len() { return Err(Error::Mismatch); }
+    if fixed(steps[a]) { return Ok(None); }
+    match gradients::through_rows_each(&values[b], g, threads) {
+        Ok(it) => return Ok(Some(it)),
+        Err(error) => return Err(error),
+    }
+}
+
+/// The change of the right matrices of `matmul_each`.
+fn to_columns_each(steps: &[Step], values: &[Tensor], a: usize, b: usize, g: &Tensor, threads: usize) -> Result<Option<Tensor>, Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.ToColumnsEach steps.now values.now a b g.now it }
+    ensures told { tensor_specs.Told (specs.UntoColumnsEach steps.now values.now a b g.now) result }
+{
+    if a >= values.len() || b >= values.len() || b >= steps.len() { return Err(Error::Mismatch); }
+    if fixed(steps[b]) { return Ok(None); }
+    match gradients::through_columns_each(&values[a], g, threads) {
         Ok(it) => return Ok(Some(it)),
         Err(error) => return Err(error),
     }

@@ -1,10 +1,14 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
-from Rattle.gradients.specs use Columns, Left, Multiplied, Right, Rows, UnpassedColumns, UnpassedMap, UnpassedPair, UnpassedRows
+from Rattle.gradients.specs use
+    Back, Columns, ColumnsEach, Front, Left, Multiplied, Right, Rows, RowsEach, UnpassedBack, UnpassedColumns, UnpassedColumnsEach,
+    UnpassedFront, UnpassedMap, UnpassedPair, UnpassedRows, UnpassedRowsEach
 from Rattle.kernels.specs use Each, Mapped, item, number, one
 from Rattle.kernels.types use Add, Binary, Sum, Unary
 from Rattle.slopes.specs use backs
-from Rattle.tapes.types use Along, Cells, Fixed, Input, Pairs, Product, Shaped, Step, Turned
-from Rattle.tensors.specs use After, Combined, Folded, Passes as Succeeds, Spread, Swapped, Uncombined, Unfolded, Unless, Unmade, Unmultiplied, Unspread, Unswapped
+from Rattle.tapes.types use Along, Cells, Fixed, Input, Joins, Matrices, Pairs, Product, Shaped, Step, Turned
+from Rattle.tensors.specs use
+    After, Combined, Folded, Joined, Passes as Succeeds, Products, Spread, Swapped, Uncombined, Unfolded, Unjoined, Unless, Unmade,
+    Unmultiplied, UnmultipliedEach, Unspread, Unswapped
 from Rattle.tensors.types use Error, Mismatch, Tensor
 from RattleGenerated.Prelude use None, Option, Some
 from native.List use get_elem?, length, replicate, set
@@ -71,6 +75,22 @@ ToShaped steps values a g found =
 abbrev pub ToTurned : (steps : List Step) (first second a : ℕ) (g : Tensor) (found : Option Tensor) → Type 0
 ToTurned steps first second a g found = Wanted steps a (λ it. Swapped first second g.shape g.values it.shape it.values) found
 
+abbrev pub ToFront : (steps : List Step) (values : List Tensor) (axis a b : ℕ) (g : Tensor) (found : Option Tensor) → Type 0
+ToFront steps values axis a b g found =
+    (x : Tensor) × (get_elem? values a ≡ Some x) × Wanted steps a (λ it. Front axis x.shape g.shape g.values it.shape it.values) found
+
+abbrev pub ToBack : (steps : List Step) (values : List Tensor) (axis a b : ℕ) (g : Tensor) (found : Option Tensor) → Type 0
+ToBack steps values axis a b g found =
+    (x : Tensor) × (get_elem? values a ≡ Some x) × Wanted steps b (λ it. Back axis x.shape g.shape g.values it.shape it.values) found
+
+abbrev pub ToRowsEach : (steps : List Step) (values : List Tensor) (a b : ℕ) (g : Tensor) (found : Option Tensor) → Type 0
+ToRowsEach steps values a b g found =
+    (z : Tensor) × (get_elem? values b ≡ Some z) × Wanted steps a (λ it. RowsEach z.shape z.values g.shape g.values it.shape it.values) found
+
+abbrev pub ToColumnsEach : (steps : List Step) (values : List Tensor) (a b : ℕ) (g : Tensor) (found : Option Tensor) → Type 0
+ToColumnsEach steps values a b g found =
+    (x : Tensor) × (get_elem? values a ≡ Some x) × Wanted steps b (λ it. ColumnsEach x.shape x.values g.shape g.values it.shape it.values) found
+
 -- What an array with the change `g`, made by a step, adds to the arrays before it.
 abbrev pub Passes : (steps : List Step) (step : Step) (values : List Tensor) (y g : Tensor) (old new : Changes) → Type 0
 Passes steps Input values y g old new = new ≡ old
@@ -91,6 +111,14 @@ Passes steps (Shaped a) values y g old new =
     (change : Option Tensor) × ToShaped steps values a g change × Passed a change old new
 Passes steps (Turned first second a) values y g old new =
     (change : Option Tensor) × ToTurned steps first second a g change × Passed a change old new
+Passes steps (Joins axis a b) values y g old new =
+    (left : Option Tensor) × (right : Option Tensor) × (mid : Changes)
+      × ToFront steps values axis a b g left × ToBack steps values axis a b g right
+      × Passed a left old mid × Passed b right mid new
+Passes steps (Matrices a b) values y g old new =
+    (left : Option Tensor) × (right : Option Tensor) × (mid : Changes)
+      × ToRowsEach steps values a b g left × ToColumnsEach steps values a b g right
+      × Passed a left old mid × Passed b right mid new
 
 -- The array at `k` passes its change on, if one has reached it.
 abbrev pub Sent : (steps : List Step) (values : List Tensor) (k : ℕ) (old new : Changes) → Type 0
@@ -139,6 +167,16 @@ abbrev pub Turns : (first second a : ℕ) (values : List Tensor) (made : Tensor)
 Turns first second a values made =
     (x : Tensor) × (get_elem? values a ≡ Some x) × Swapped first second x.shape x.values made.shape made.values
 
+abbrev pub Connects : (axis a b : ℕ) (values : List Tensor) (made : Tensor) → Type 0
+Connects axis a b values made =
+    (x : Tensor) × (z : Tensor) × (get_elem? values a ≡ Some x) × (get_elem? values b ≡ Some z)
+      × Joined axis x.shape x.values z.shape z.values made.shape made.values
+
+abbrev pub MultipliesEach : (a b : ℕ) (values : List Tensor) (made : Tensor) → Type 0
+MultipliesEach a b values made =
+    (x : Tensor) × (z : Tensor) × (get_elem? values a ≡ Some x) × (get_elem? values b ≡ Some z)
+      × Products x.shape x.values z.shape z.values made.shape made.values
+
 -- One more step and the array that it made are at the end, and the rest is the same.
 abbrev pub Recorded : (step : Step) (Made : Tensor → Type 0) (steps : List Step) (values : List Tensor)
     (steps-new : List Step) (values-new : List Tensor) (at : ℕ) → Type 0
@@ -174,6 +212,12 @@ Unreshapes a shape values = Reads a values (λ x. Unmade shape (length x.values)
 
 abbrev pub Unturns : (first second a : ℕ) (values : List Tensor) → Option Error → Type 0
 Unturns first second a values = Reads a values (λ x. Unswapped first second x.shape)
+
+abbrev pub Unconnects : (axis a b : ℕ) (values : List Tensor) → Option Error → Type 0
+Unconnects axis a b values = Reads a values (λ x. Reads b values (λ z. Unjoined axis x.shape z.shape))
+
+abbrev pub UnmultipliesEach : (a b : ℕ) (values : List Tensor) → Option Error → Type 0
+UnmultipliesEach a b values = Reads a values (λ x. Reads b values (λ z. UnmultipliedEach x.shape z.shape))
 
 -- ---- Which errors `backward` can meet
 
@@ -229,6 +273,18 @@ abbrev pub UntoTurned : (steps : List Step) (first second a : ℕ) (g : Tensor) 
 UntoTurned steps first second a g =
     Unless (a < length steps) Mismatch (Unwanted steps a (Unswapped first second g.shape))
 
+abbrev pub UntoFront : (steps : List Step) (values : List Tensor) (axis a b : ℕ) (g : Tensor) → Option Error → Type 0
+UntoFront steps values axis a b g = UntoPair steps values a b a (λ x z. UnpassedFront axis x.shape g.shape)
+
+abbrev pub UntoBack : (steps : List Step) (values : List Tensor) (axis a b : ℕ) (g : Tensor) → Option Error → Type 0
+UntoBack steps values axis a b g = UntoPair steps values a b b (λ x z. UnpassedBack axis x.shape g.shape)
+
+abbrev pub UntoRowsEach : (steps : List Step) (values : List Tensor) (a b : ℕ) (g : Tensor) → Option Error → Type 0
+UntoRowsEach steps values a b g = UntoPair steps values a b a (λ x z. UnpassedRowsEach z.shape g.shape)
+
+abbrev pub UntoColumnsEach : (steps : List Step) (values : List Tensor) (a b : ℕ) (g : Tensor) → Option Error → Type 0
+UntoColumnsEach steps values a b g = UntoPair steps values a b b (λ x z. UnpassedColumnsEach x.shape g.shape)
+
 -- Both changes are found before either is added.
 abbrev pub Untwo : (a b : ℕ) (one two : Option Error → Type 0) (Left-one Right-one : Option Tensor → Type 0) (old : Changes) → Option Error → Type 0
 Untwo a b one two Left-one Right-one old =
@@ -252,6 +308,12 @@ Unpasses steps (Shaped a) values y g old =
     With (UntoShaped steps values a g) (ToShaped steps values a g) (λ change. Unpassed a change old)
 Unpasses steps (Turned first second a) values y g old =
     With (UntoTurned steps first second a g) (ToTurned steps first second a g) (λ change. Unpassed a change old)
+Unpasses steps (Joins axis a b) values y g old =
+    Untwo a b (UntoFront steps values axis a b g) (UntoBack steps values axis a b g)
+      (ToFront steps values axis a b g) (ToBack steps values axis a b g) old
+Unpasses steps (Matrices a b) values y g old =
+    Untwo a b (UntoRowsEach steps values a b g) (UntoColumnsEach steps values a b g)
+      (ToRowsEach steps values a b g) (ToColumnsEach steps values a b g) old
 
 abbrev pub Unsent : (steps : List Step) (values : List Tensor) (k : ℕ) (old : Changes) → Option Error → Type 0
 Unsent steps values k old =
