@@ -3,7 +3,7 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
-use kernels::{Binary, Unary};
+use kernels::{Binary, Fold, Unary};
 use tensors::{Error, Tensor};
 
 ghost { use Rattle.kernels.specs as kernel_specs };
@@ -131,6 +131,27 @@ pub fn through_slice(axis: usize, start: usize, end: usize, step: usize, x: &Ten
     }
     ensures told { tensor_specs.Told (tensor_specs.Unrestored axis start end step g.now.shape x.now.shape) result }
 { g.unslice(axis, start, end, step, x.shape().to_vec()) }
+
+/// Pass `g` back through the largest or the smallest cell `y` along an axis of
+/// `x`. The cells that are equal to it share its change equally, and the others
+/// get zero. If a line holds only NaNs, so does its change.
+pub fn through_peak(axis: usize, x: &Tensor, y: &Tensor, g: &Tensor, threads: usize) -> Result<Tensor, Error>
+    ensures passed {
+        (it : _) → result ≡ Ok it
+          → (it.shape ≡ x.now.shape)
+            × specs.Peaked axis x.now.shape x.now.values y.now.shape y.now.values g.now.shape g.now.values it.values
+    }
+    ensures told { tensor_specs.Told (specs.UnpassedPeak axis x.now.shape y.now.shape g.now.shape) result }
+{
+    let mut marks = match y.broadcast_to(x.shape().to_vec()) { Ok(it) => it, Err(error) => return Err(error) };
+    match marks.combine_in_place(Binary::Equal, x, threads) { Ok(_) => {} Err(error) => return Err(error) }
+    let ties = match marks.fold(Fold::Sum, axis) { Ok(it) => it, Err(error) => return Err(error) };
+    let mut shares = g.clone();
+    match shares.combine_in_place(Binary::Div, &ties, threads) { Ok(_) => {} Err(error) => return Err(error) }
+    let mut out = match shares.broadcast_to(x.shape().to_vec()) { Ok(it) => it, Err(error) => return Err(error) };
+    match out.combine_in_place(Binary::Mul, &marks, threads) { Ok(_) => {} Err(error) => return Err(error) }
+    Ok(out)
+}
 
 /// Pass `g` back to the left matrices of `matmul_each`: `g` times `b` with the
 /// axes of each matrix exchanged.
