@@ -7,7 +7,7 @@ from Rattle.kernels.types use Binary, fold-Fold as Fold, Sum
 from Rattle.kernels.specs use along, apply, item, listed, number
 from Rattle.shapes.specs use Broadcast, Inside, cells, counted, counted_back, place, swap
 from Rattle.workers.specs use Stacked
-from Rattle.stretching.specs use Covers, nothing, padded, source
+from Rattle.stretching.specs use Covers, nothing, overlapped, padded, source
 from RattleIeee.Arithmetic use div
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64
@@ -93,6 +93,16 @@ Windowed axis size step shape values to out =
           → item out (place to index)
               ≡ item values (place shape (set (take (length shape) index) axis
                   (get_or index (length shape) 0 + get_or index axis 0 * step))))
+
+-- `values` holds windows of an array of shape `to`, as `Windowed` gives them. Each
+-- place of `out` has the sum of the window cells that lie on it.
+abbrev pub Overlaid : (axis step : ℕ) (from : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
+Overlaid axis step from values to out =
+    (axis < length to) × (size : ℕ) × (count : ℕ) × (0 < size) × (size ≤ get_or to axis 0)
+      × Steps 0 (get_or to axis 0 - size + 1) step count × (from ≡ set to axis count ++ size ∷ [])
+      × ((index : List ℕ) → Inside to index
+          → number (item out (place to index))
+              ≡ overlapped (λ k j. item values (place from (set index axis k ++ j ∷ []))) size step (get_or index axis 0) count)
 
 -- The shapes agree on the other axes. Along this one, `out` holds the cells of
 -- `a` and then the cells of `b`.
@@ -195,6 +205,23 @@ Unwindowed axis size step shape =
       (Unless (CountsBack shape) Shape (λ fault.
         (count : ℕ) × Steps 0 (get_or shape axis 0 - size + 1) step count
           × Unless (Counts (set shape axis count ++ size ∷ [])) Shape Passes fault))
+
+-- `from` is the shape that the windows of `to` have, where `size` and `count` are
+-- the lengths of its last axis and of `axis`. Then the cells can be counted.
+abbrev pub Overlays : (axis step size count : ℕ) (from to : List ℕ) → Type 0
+Overlays axis step size count from to =
+    (axis < length to) × (0 < step) × (0 < size) × (size ≤ get_or to axis 0)
+      × Steps 0 (get_or to axis 0 - size + 1) step count × (from ≡ set to axis count ++ size ∷ [])
+
+abbrev pub Overlay_fits : (outer inner size count len : ℕ) → Type 0
+Overlay_fits outer inner size count len =
+    (inner * size < 2 ^ 64) × (count * (inner * size) < 2 ^ 64) × (len * inner < 2 ^ 64) × (outer * (len * inner) < 2 ^ 64)
+
+abbrev pub Unoverlaid : (axis step : ℕ) (from to : List ℕ) → Option Error → Type 0
+Unoverlaid axis step from to =
+    Unless (Overlays axis step (get_or from (length to) 0) (get_or from axis 0) from to) Mismatch
+      (Unless (Counts (take axis to) × Counts (drop (suc axis) to)
+          × Overlay_fits (cells (take axis to)) (cells (drop (suc axis) to)) (get_or from (length to) 0) (get_or from axis 0) (get_or to axis 0)) Shape Passes)
 
 -- The array has the shape that such a slice of `to` would have, and `to` can be counted.
 abbrev pub Unrestored : (axis start end step : ℕ) (from to : List ℕ) → Option Error → Type 0

@@ -9,7 +9,7 @@ use Rattle.tensors.specs as specs
 from Rattle.kernels.types use Binary, fold-Fold as Fold, Sum
 from Rattle.stretching.specs.Covering use covers-left, covers-right, source-whole
 from Rattle.shapes.specs.Places use
-    after-inside, before-inside, cells-split, drop-set-same, place-inside, place-split, take-set-same,
+    after-inside, before-inside, cells-split, drop-set-same, place-inside, place-split, scaled-append, take-set-same,
     assoc, back-fits, cells-stack, offset-set, offset-step, place-offset, strides-long, swap-inside, swap-long, swap-offset
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
@@ -25,7 +25,9 @@ from RattleGenerated.Prelude use None, Some
 from native.List use
     drop, drop-drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-set-ne, get_or-set_same, get_or-take, length, length-append, length-drop,
     length-set, length-take_of_le, set, take, take-append-drop
+from std.Bool use cond
 from std.List use List, [], ◌∷◌, ◌++◌
+from native.Bool use ltb, ltb-eq-false_iff, ltb-eq-true_iff
 from native.Nat use add-mul, mul-le-mul_right
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
@@ -2291,3 +2293,632 @@ impl-Tensor-windows-returns-clause-windowed known it is =
           ∙ known.gather-values.ensures.cells index (subst (λ x. shape_specs.Inside x index) (sym known.deref-6.ensures.value) within)
           ∙ ap₂ kernel_specs.item known.deref-5.ensures.value (ap (λ x. 0 + shape_specs.offset index x) moves ∙ at.0)) in
     subst (λ x. specs.Windowed axis size step shape values x.shape x.values) (sym same-it) made
+
+-- ---- The reverse of windows
+
+walked-last : (shape index : List ℕ) (at size j : ℕ) → length index ≡ length shape
+    → shape_specs.walked at (shape ++ size ∷ []) (index ++ j ∷ []) ≡ shape_specs.walked at shape index * size + j
+walked-last [] [] at size j long = refl
+walked-last [] (_ ∷ _) at size j long = absurd (let no : ⊥ = omega only long in no)
+walked-last (_ ∷ _) [] at size j long = absurd (let no : ⊥ = omega only long in no)
+walked-last (n ∷ shape) (i ∷ index) at size j long = walked-last shape index (at * n + i) size j (omega only long)
+
+-- Only the cells of the first `count` windows matter.
+overlapped-same : (f g : ℕ → ℕ → Float) (size step at count : ℕ) → ((k j : ℕ) → k < count → j < size → f k j ≡ g k j)
+    → stretch_specs.overlapped f size step at count ≡ stretch_specs.overlapped g size step at count
+overlapped-same f g size step at zero each = refl
+overlapped-same f g size step at (suc k) each =
+    let old = stretch_specs.overlapped f size step at k in
+    let new = stretch_specs.overlapped g size step at k in
+    let same : old ≡ new = overlapped-same f g size step at k (λ n j less. each n j (omega only less)) in
+    let one = kernel_specs.next Sum old (f k (at - k * step)) in
+    let two = kernel_specs.next Sum new (g k (at - k * step)) in
+    let before : (at < k * step) ⊎ (k * step ≤ at) = omega in
+    let after : (at < k * step + size) ⊎ (k * step + size ≤ at) = omega in
+    elim before [
+      | inl less ↦
+          let test = (ltb-eq-true_iff at (k * step)).1 less in
+          ap (λ it. cond it old (cond (ltb at (k * step + size)) one old)) test ∙ same
+            ∙ sym (ap (λ it. cond it new (cond (ltb at (k * step + size)) two new)) test)
+      | inr from ↦
+          let test = (ltb-eq-false_iff at (k * step)).1 from in
+          ap (λ it. cond it old (cond (ltb at (k * step + size)) one old)) test
+            ∙ (elim after [
+              | inl less ↦
+                  let small = (ltb-eq-true_iff at (k * step + size)).1 less in
+                  ap (λ it. cond it one old) small
+                    ∙ ap₂ (λ x y. kernel_specs.next Sum x y) same (each k (at - k * step) omega (omega only (from, less)))
+                    ∙ sym (ap (λ it. cond it two new) small)
+              | inr far ↦
+                  let big = (ltb-eq-false_iff at (k * step + size)).1 far in
+                  ap (λ it. cond it one old) big ∙ same ∙ sym (ap (λ it. cond it two new) big)
+              ])
+            ∙ sym (ap (λ it. cond it new (cond (ltb at (k * step + size)) two new)) test)
+      ]
+
+overlaid-at : (axis step size count : ℕ) (from to : List ℕ) (values out : List Float) → axis < length to → 0 < size → size ≤ get_or to axis 0
+    → specs.Steps 0 (get_or to axis 0 - size + 1) step count → from ≡ set to axis count ++ size ∷ []
+    → stretch_specs.Overlapped values (shape_specs.cells (take axis to)) count (shape_specs.cells (drop (suc axis) to)) size (get_or to axis 0) step out
+    → specs.Overlaid axis step from values to out
+overlaid-at axis step size count from to values out less some room steps from-is is =
+    let inner = shape_specs.cells (drop (suc axis) to) in
+    let len = get_or to axis 0 in
+    (less, size, count, some, room, steps, from-is, λ index inside.
+      let o = shape_specs.place (take axis to) (take axis index) in
+      let l = get_or index axis 0 in
+      let r = shape_specs.place (drop (suc axis) to) (drop (suc axis) index) in
+      let long = inside.0 in
+      let less-in : axis < length index = omega only (less, long) in
+      ap (λ it. kernel_specs.number (kernel_specs.item out it)) (row-place to index axis less long)
+        ∙ is.1 o l r (before-inside to index axis less inside.0 inside.1) (inside.1 axis less) (after-inside to index (suc axis) inside.0 inside.1)
+        ∙ overlapped-same (stretch_specs.window_cell values (o * (count * (inner * size))) (inner * size) size r)
+            (λ k j. kernel_specs.item values (shape_specs.place from (set index axis k ++ j ∷ []))) size step l count
+            (λ k j _ _.
+              let mid = set to axis count in
+              let x = set index axis k in
+              let mid-long : length mid ≡ length to = length-set to axis count in
+              let x-long : length x ≡ length mid = length-set index axis k ∙ long ∙ sym mid-long in
+              let row : shape_specs.place mid x ≡ o * (count * inner) + (k * inner + r) =
+                row-place mid x axis (omega only (less, mid-long)) x-long
+                  ∙ ap₂ (λ y z. shape_specs.place y (take axis x) * (get_or mid axis 0 * shape_specs.cells z)
+                      + (get_or x axis 0 * shape_specs.cells z + shape_specs.place z (drop (suc axis) x))) (take-set-same to axis count) (drop-set-same to axis count)
+                  ∙ ap₂ (λ y z. shape_specs.place (take axis to) y * (get_or mid axis 0 * inner) + (get_or x axis 0 * inner + shape_specs.place (drop (suc axis) to) z))
+                      (take-set-same index axis k) (drop-set-same index axis k)
+                  ∙ ap₂ (λ y z. o * (y * inner) + (z * inner + r)) (get_or-set_same to axis count 0 less) (get_or-set_same index axis k 0 less-in) in
+              let split : (o * (count * inner) + (k * inner + r)) * size ≡ o * (count * inner) * size + (k * inner + r) * size = add-mul (o * (count * inner)) (k * inner + r) size in
+              let split-2 : (k * inner + r) * size ≡ k * inner * size + r * size = add-mul (k * inner) r size in
+              let one : o * (count * inner) * size ≡ o * (count * (inner * size)) = assoc o (count * inner) size ∙ ap (λ it. o * it) (assoc count inner size) in
+              let two : k * inner * size ≡ k * (inner * size) = assoc k inner size in
+              let whole : shape_specs.place from (x ++ j ∷ []) ≡ (o * (count * inner) + (k * inner + r)) * size + j =
+                ap (λ it. shape_specs.place it (x ++ j ∷ [])) from-is ∙ walked-last mid x 0 size j x-long ∙ ap (λ it. it * size + j) row in
+              ap (kernel_specs.item values)
+                (let it : o * (count * (inner * size)) + r * size + k * (inner * size) + j ≡ shape_specs.place from (x ++ j ∷ []) =
+                    omega only (whole, split, split-2, one, two) in it)))
+
+pub impl-Tensor-unwindow-returns-then-size-len-clause-told : goal.impl-Tensor-unwindow-returns-then-size-len-clause-told-goal
+impl-Tensor-unwindow-returns-then-size-len-clause-told known =
+    let to = known.args.shape in
+    let from = known.args.self.now.shape in
+    let axis = known.args.axis in
+    let step = known.args.step in
+    let size = known.element-value-2.value in
+    let less : axis < length to = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let len-is : known.element-value.value ≡ get_or to axis 0 =
+      sym (nat-read known.deref-len.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref-len.ensures.value in
+    let size-is : size ≡ get_or from (length to) 0 =
+      sym (nat-read known.deref-size.result.now known.len-2.result size known.element-value-2.is)
+        ∙ ap₂ (λ x y. get_or x y 0) known.deref-size.ensures.value known.len-2.ensures.value in
+    inl ((λ fine. elim known.after-if-size-eq0-2.branch [
+      | inl way ↦ let test = way.if-size-eq0.is in let some = fine.2 in let no : ⊥ = omega only (test, some, size-is) in no
+      | inr way ↦ let test = way.if-size-len.is in let room = fine.3 in let no : ⊥ = omega only (test, room, size-is, len-is) in no
+      ]), refl)
+
+pub impl-Tensor-unwindow-returns-then-not-same-clause-told : goal.impl-Tensor-unwindow-returns-then-not-same-clause-told-goal
+impl-Tensor-unwindow-returns-then-not-same-clause-told known =
+    let to = known.args.shape in
+    let from = known.args.self.now.shape in
+    let axis = known.args.axis in
+    let step = known.args.step in
+    let size = known.element-value-2.value in
+    let less : axis < length to = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let len-is : known.element-value.value ≡ get_or to axis 0 =
+      sym (nat-read known.deref-len.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref-len.ensures.value in
+    let size-is : size ≡ get_or from (length to) 0 =
+      sym (nat-read known.deref-size.result.now known.len-2.result size known.element-value-2.is)
+        ∙ ap₂ (λ x y. get_or x y 0) known.deref-size.ensures.value known.len-2.ensures.value in
+    let count = known.count_steps-count.result in
+    let some : 0 < size = let no = known.if-size-eq0.is in omega only no in
+    let room : size ≤ get_or to axis 0 = let x = known.if-size-len.is in omega only (x, len-is) in
+    let steps : specs.Steps 0 (get_or to axis 0 - size + 1) step count =
+      subst (λ it. specs.Steps 0 (it - size + 1) step count) len-is known.count_steps-count.ensures.value in
+    let other-is : known.deref-4.result.now ≡ set to axis count ++ size ∷ [] =
+      known.deref-4.ensures.value ∙ known.extended.ensures.value
+        ∙ ap (λ it. it ++ size ∷ []) (known.deref-3.ensures.value ∙ known.replaced.ensures.value ∙ ap (λ it. set it axis count) known.deref-2.ensures.value) in
+    inl ((λ fine.
+      let theirs : specs.Steps 0 (get_or to axis 0 - size + 1) step (get_or from axis 0) =
+        subst (λ it. specs.Steps 0 (get_or to axis 0 - it + 1) step (get_or from axis 0)) (sym size-is) fine.4 in
+      let count-is = steps-same 0 (get_or to axis 0 - size + 1) step count (get_or from axis 0) steps theirs in
+      known.same.ensures.told known.if-not-same.is
+        (other-is ∙ ap₂ (λ x y. set to axis x ++ y ∷ []) count-is size-is ∙ sym fine.5 ∙ sym known.deref.ensures.value)), refl)
+
+pub impl-Tensor-unwindow-returns-else-count-clause-told : goal.impl-Tensor-unwindow-returns-else-count-clause-told-goal
+impl-Tensor-unwindow-returns-else-count-clause-told known =
+    let to = known.args.shape in
+    let from = known.args.self.now.shape in
+    let axis = known.args.axis in
+    let step = known.args.step in
+    let size = known.element-value-2.value in
+    let less : axis < length to = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let len-is : known.element-value.value ≡ get_or to axis 0 =
+      sym (nat-read known.deref-len.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref-len.ensures.value in
+    let size-is : size ≡ get_or from (length to) 0 =
+      sym (nat-read known.deref-size.result.now known.len-2.result size known.element-value-2.is)
+        ∙ ap₂ (λ x y. get_or x y 0) known.deref-size.ensures.value known.len-2.ensures.value in
+    let count = known.count_steps-count.result in
+    let some : 0 < size = let no = known.if-size-eq0.is in omega only no in
+    let room : size ≤ get_or to axis 0 = let x = known.if-size-len.is in omega only (x, len-is) in
+    let steps : specs.Steps 0 (get_or to axis 0 - size + 1) step count =
+      subst (λ it. specs.Steps 0 (it - size + 1) step count) len-is known.count_steps-count.ensures.value in
+    let other-is : known.deref-4.result.now ≡ set to axis count ++ size ∷ [] =
+      known.deref-4.ensures.value ∙ known.extended.ensures.value
+        ∙ ap (λ it. it ++ size ∷ []) (known.deref-3.ensures.value ∙ known.replaced.ensures.value ∙ ap (λ it. set it axis count) known.deref-2.ensures.value) in
+    let from-is : from ≡ set to axis count ++ size ∷ [] =
+      sym known.deref.ensures.value ∙ sym (known.same.ensures.value known.if-not-same.is) ∙ other-is in
+    let positive : 0 < step = let no = known.if-step-eq0.is in omega only no in
+    let mid-long = length-set to axis count in
+    let count-is : count ≡ get_or from axis 0 =
+      sym (ap (λ it. get_or it axis 0) from-is ∙ get_or-append (set to axis count) (size ∷ []) 0 axis (omega only (less, mid-long)) ∙ get_or-set_same to axis count 0 less) in
+    let laid : specs.Overlays axis step size count from to = (less, positive, some, room, steps, from-is) in
+    let fine : specs.Overlays axis step (get_or from (length to) 0) (get_or from axis 0) from to =
+      subst (λ x. specs.Overlays axis step x (get_or from axis 0) from to) size-is (subst (λ x. specs.Overlays axis step size x from to) count-is laid) in
+    let front-is : known.split_at-front.result.0.now ≡ take axis to =
+      known.split_at-front.ensures.front ∙ ap (take axis) known.deref-5.ensures.value in
+    inr (fine, inl ((λ ok. uncounted (take axis to) known.split_at-front.result.0.now known.count-outer.result front-is
+      known.count-outer.ensures.told known.in-None.is ok.0), refl))
+
+pub impl-Tensor-unwindow-returns-else-count-2-clause-told : goal.impl-Tensor-unwindow-returns-else-count-2-clause-told-goal
+impl-Tensor-unwindow-returns-else-count-2-clause-told known =
+    let to = known.args.shape in
+    let from = known.args.self.now.shape in
+    let axis = known.args.axis in
+    let step = known.args.step in
+    let size = known.element-value-2.value in
+    let less : axis < length to = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let len-is : known.element-value.value ≡ get_or to axis 0 =
+      sym (nat-read known.deref-len.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref-len.ensures.value in
+    let size-is : size ≡ get_or from (length to) 0 =
+      sym (nat-read known.deref-size.result.now known.len-2.result size known.element-value-2.is)
+        ∙ ap₂ (λ x y. get_or x y 0) known.deref-size.ensures.value known.len-2.ensures.value in
+    let count = known.count_steps-count.result in
+    let some : 0 < size = let no = known.if-size-eq0.is in omega only no in
+    let room : size ≤ get_or to axis 0 = let x = known.if-size-len.is in omega only (x, len-is) in
+    let steps : specs.Steps 0 (get_or to axis 0 - size + 1) step count =
+      subst (λ it. specs.Steps 0 (it - size + 1) step count) len-is known.count_steps-count.ensures.value in
+    let other-is : known.deref-4.result.now ≡ set to axis count ++ size ∷ [] =
+      known.deref-4.ensures.value ∙ known.extended.ensures.value
+        ∙ ap (λ it. it ++ size ∷ []) (known.deref-3.ensures.value ∙ known.replaced.ensures.value ∙ ap (λ it. set it axis count) known.deref-2.ensures.value) in
+    let from-is : from ≡ set to axis count ++ size ∷ [] =
+      sym known.deref.ensures.value ∙ sym (known.same.ensures.value known.if-not-same.is) ∙ other-is in
+    let positive : 0 < step = let no = known.if-step-eq0.is in omega only no in
+    let mid-long = length-set to axis count in
+    let count-is : count ≡ get_or from axis 0 =
+      sym (ap (λ it. get_or it axis 0) from-is ∙ get_or-append (set to axis count) (size ∷ []) 0 axis (omega only (less, mid-long)) ∙ get_or-set_same to axis count 0 less) in
+    let laid : specs.Overlays axis step size count from to = (less, positive, some, room, steps, from-is) in
+    let fine : specs.Overlays axis step (get_or from (length to) 0) (get_or from axis 0) from to =
+      subst (λ x. specs.Overlays axis step x (get_or from axis 0) from to) size-is (subst (λ x. specs.Overlays axis step size x from to) count-is laid) in
+    let front-is : known.split_at-front.result.0.now ≡ take axis to =
+      known.split_at-front.ensures.front ∙ ap (take axis) known.deref-5.ensures.value in
+    let back-is = rest-is to known.deref-5.result.now known.split_at-front.result.1.now known.split_at.result.1.now axis known.deref-5.ensures.value
+      known.split_at-front.ensures.rest known.split_at.ensures.rest in
+    inr (fine, inl ((λ ok. uncounted (drop (suc axis) to) known.split_at.result.1.now known.count-inner.result back-is
+      known.count-inner.ensures.told known.in-None-count.is ok.1), refl))
+
+pub impl-Tensor-unwindow-returns-else-checked_mul-clause-told : goal.impl-Tensor-unwindow-returns-else-checked_mul-clause-told-goal
+impl-Tensor-unwindow-returns-else-checked_mul-clause-told known =
+    let to = known.args.shape in
+    let from = known.args.self.now.shape in
+    let axis = known.args.axis in
+    let step = known.args.step in
+    let size = known.element-value-2.value in
+    let less : axis < length to = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let len-is : known.element-value.value ≡ get_or to axis 0 =
+      sym (nat-read known.deref-len.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref-len.ensures.value in
+    let size-is : size ≡ get_or from (length to) 0 =
+      sym (nat-read known.deref-size.result.now known.len-2.result size known.element-value-2.is)
+        ∙ ap₂ (λ x y. get_or x y 0) known.deref-size.ensures.value known.len-2.ensures.value in
+    let count = known.count_steps-count.result in
+    let some : 0 < size = let no = known.if-size-eq0.is in omega only no in
+    let room : size ≤ get_or to axis 0 = let x = known.if-size-len.is in omega only (x, len-is) in
+    let steps : specs.Steps 0 (get_or to axis 0 - size + 1) step count =
+      subst (λ it. specs.Steps 0 (it - size + 1) step count) len-is known.count_steps-count.ensures.value in
+    let other-is : known.deref-4.result.now ≡ set to axis count ++ size ∷ [] =
+      known.deref-4.ensures.value ∙ known.extended.ensures.value
+        ∙ ap (λ it. it ++ size ∷ []) (known.deref-3.ensures.value ∙ known.replaced.ensures.value ∙ ap (λ it. set it axis count) known.deref-2.ensures.value) in
+    let from-is : from ≡ set to axis count ++ size ∷ [] =
+      sym known.deref.ensures.value ∙ sym (known.same.ensures.value known.if-not-same.is) ∙ other-is in
+    let positive : 0 < step = let no = known.if-step-eq0.is in omega only no in
+    let mid-long = length-set to axis count in
+    let count-is : count ≡ get_or from axis 0 =
+      sym (ap (λ it. get_or it axis 0) from-is ∙ get_or-append (set to axis count) (size ∷ []) 0 axis (omega only (less, mid-long)) ∙ get_or-set_same to axis count 0 less) in
+    let laid : specs.Overlays axis step size count from to = (less, positive, some, room, steps, from-is) in
+    let fine : specs.Overlays axis step (get_or from (length to) 0) (get_or from axis 0) from to =
+      subst (λ x. specs.Overlays axis step x (get_or from axis 0) from to) size-is (subst (λ x. specs.Overlays axis step size x from to) count-is laid) in
+    let front-is : known.split_at-front.result.0.now ≡ take axis to =
+      known.split_at-front.ensures.front ∙ ap (take axis) known.deref-5.ensures.value in
+    let back-is = rest-is to known.deref-5.result.now known.split_at-front.result.1.now known.split_at.result.1.now axis known.deref-5.ensures.value
+      known.split_at-front.ensures.rest known.split_at.ensures.rest in
+    let outer : known.in-Some.field-0 ≡ shape_specs.cells (take axis to) =
+      known.count-outer.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap shape_specs.cells front-is in
+    let inner : known.in-Some-count.field-0 ≡ shape_specs.cells (drop (suc axis) to) =
+      known.count-inner.ensures.value known.in-Some-count.field-0 known.in-Some-count.is ∙ ap shape_specs.cells back-is in
+    let wide-is = ap₂ (λ x y. x * y) inner size-is in
+    let width-is = ap₂ (λ x y. x * y) count-is wide-is in
+    let block-is = ap₂ (λ x y. x * y) len-is inner in
+    let whole-is = ap₂ (λ x y. x * y) outer block-is in
+    let bits = known.wide_words.address_space in
+    let value = known.checked_mul-wide.ensures.value in
+    let none = known.in-None-checked_mul.is in
+    let much : 2 ^ 64 ≤ known.in-Some-count.field-0 * size = grind (value, none, bits, known.target-width) in
+    inr (fine, inl ((λ ok. let few = ok.2.0 in let no : ⊥ = omega only (few, much, wide-is) in no), refl))
+
+pub impl-Tensor-unwindow-returns-then-is_none-clause-told : goal.impl-Tensor-unwindow-returns-then-is_none-clause-told-goal
+impl-Tensor-unwindow-returns-then-is_none-clause-told known =
+    let to = known.args.shape in
+    let from = known.args.self.now.shape in
+    let axis = known.args.axis in
+    let step = known.args.step in
+    let size = known.element-value-2.value in
+    let less : axis < length to = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let len-is : known.element-value.value ≡ get_or to axis 0 =
+      sym (nat-read known.deref-len.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref-len.ensures.value in
+    let size-is : size ≡ get_or from (length to) 0 =
+      sym (nat-read known.deref-size.result.now known.len-2.result size known.element-value-2.is)
+        ∙ ap₂ (λ x y. get_or x y 0) known.deref-size.ensures.value known.len-2.ensures.value in
+    let count = known.count_steps-count.result in
+    let some : 0 < size = let no = known.if-size-eq0.is in omega only no in
+    let room : size ≤ get_or to axis 0 = let x = known.if-size-len.is in omega only (x, len-is) in
+    let steps : specs.Steps 0 (get_or to axis 0 - size + 1) step count =
+      subst (λ it. specs.Steps 0 (it - size + 1) step count) len-is known.count_steps-count.ensures.value in
+    let other-is : known.deref-4.result.now ≡ set to axis count ++ size ∷ [] =
+      known.deref-4.ensures.value ∙ known.extended.ensures.value
+        ∙ ap (λ it. it ++ size ∷ []) (known.deref-3.ensures.value ∙ known.replaced.ensures.value ∙ ap (λ it. set it axis count) known.deref-2.ensures.value) in
+    let from-is : from ≡ set to axis count ++ size ∷ [] =
+      sym known.deref.ensures.value ∙ sym (known.same.ensures.value known.if-not-same.is) ∙ other-is in
+    let positive : 0 < step = let no = known.if-step-eq0.is in omega only no in
+    let mid-long = length-set to axis count in
+    let count-is : count ≡ get_or from axis 0 =
+      sym (ap (λ it. get_or it axis 0) from-is ∙ get_or-append (set to axis count) (size ∷ []) 0 axis (omega only (less, mid-long)) ∙ get_or-set_same to axis count 0 less) in
+    let laid : specs.Overlays axis step size count from to = (less, positive, some, room, steps, from-is) in
+    let fine : specs.Overlays axis step (get_or from (length to) 0) (get_or from axis 0) from to =
+      subst (λ x. specs.Overlays axis step x (get_or from axis 0) from to) size-is (subst (λ x. specs.Overlays axis step size x from to) count-is laid) in
+    let front-is : known.split_at-front.result.0.now ≡ take axis to =
+      known.split_at-front.ensures.front ∙ ap (take axis) known.deref-5.ensures.value in
+    let back-is = rest-is to known.deref-5.result.now known.split_at-front.result.1.now known.split_at.result.1.now axis known.deref-5.ensures.value
+      known.split_at-front.ensures.rest known.split_at.ensures.rest in
+    let outer : known.in-Some.field-0 ≡ shape_specs.cells (take axis to) =
+      known.count-outer.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap shape_specs.cells front-is in
+    let inner : known.in-Some-count.field-0 ≡ shape_specs.cells (drop (suc axis) to) =
+      known.count-inner.ensures.value known.in-Some-count.field-0 known.in-Some-count.is ∙ ap shape_specs.cells back-is in
+    let wide-is = ap₂ (λ x y. x * y) inner size-is in
+    let width-is = ap₂ (λ x y. x * y) count-is wide-is in
+    let block-is = ap₂ (λ x y. x * y) len-is inner in
+    let whole-is = ap₂ (λ x y. x * y) outer block-is in
+    let bits = known.wide_words.address_space in
+    let one : (known.in-Some-count.field-0 * size < 2 ^ 64) × (known.in-Some-checked_mul.field-0 ≡ known.in-Some-count.field-0 * size) =
+      let value = known.checked_mul-wide.ensures.value in let is = known.in-Some-checked_mul.is in grind (value, is, bits, known.target-width) in
+    let two-is = ap (λ it. count * it) one.1 ∙ width-is in
+    let value = known.checked_mul.ensures.value in
+    let none = known.if-is_none.is in
+    let test = known.is_none.ensures.value in
+    let much : 2 ^ 64 ≤ count * known.in-Some-checked_mul.field-0 = grind (value, none, test, bits, known.target-width) in
+    inr (fine, inl ((λ ok. let few = ok.2.1 in let no : ⊥ = omega only (few, much, two-is) in no), refl))
+
+pub impl-Tensor-unwindow-returns-else-checked_mul-2-clause-told : goal.impl-Tensor-unwindow-returns-else-checked_mul-2-clause-told-goal
+impl-Tensor-unwindow-returns-else-checked_mul-2-clause-told known =
+    let to = known.args.shape in
+    let from = known.args.self.now.shape in
+    let axis = known.args.axis in
+    let step = known.args.step in
+    let size = known.element-value-2.value in
+    let less : axis < length to = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let len-is : known.element-value.value ≡ get_or to axis 0 =
+      sym (nat-read known.deref-len.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref-len.ensures.value in
+    let size-is : size ≡ get_or from (length to) 0 =
+      sym (nat-read known.deref-size.result.now known.len-2.result size known.element-value-2.is)
+        ∙ ap₂ (λ x y. get_or x y 0) known.deref-size.ensures.value known.len-2.ensures.value in
+    let count = known.count_steps-count.result in
+    let some : 0 < size = let no = known.if-size-eq0.is in omega only no in
+    let room : size ≤ get_or to axis 0 = let x = known.if-size-len.is in omega only (x, len-is) in
+    let steps : specs.Steps 0 (get_or to axis 0 - size + 1) step count =
+      subst (λ it. specs.Steps 0 (it - size + 1) step count) len-is known.count_steps-count.ensures.value in
+    let other-is : known.deref-4.result.now ≡ set to axis count ++ size ∷ [] =
+      known.deref-4.ensures.value ∙ known.extended.ensures.value
+        ∙ ap (λ it. it ++ size ∷ []) (known.deref-3.ensures.value ∙ known.replaced.ensures.value ∙ ap (λ it. set it axis count) known.deref-2.ensures.value) in
+    let from-is : from ≡ set to axis count ++ size ∷ [] =
+      sym known.deref.ensures.value ∙ sym (known.same.ensures.value known.if-not-same.is) ∙ other-is in
+    let positive : 0 < step = let no = known.if-step-eq0.is in omega only no in
+    let mid-long = length-set to axis count in
+    let count-is : count ≡ get_or from axis 0 =
+      sym (ap (λ it. get_or it axis 0) from-is ∙ get_or-append (set to axis count) (size ∷ []) 0 axis (omega only (less, mid-long)) ∙ get_or-set_same to axis count 0 less) in
+    let laid : specs.Overlays axis step size count from to = (less, positive, some, room, steps, from-is) in
+    let fine : specs.Overlays axis step (get_or from (length to) 0) (get_or from axis 0) from to =
+      subst (λ x. specs.Overlays axis step x (get_or from axis 0) from to) size-is (subst (λ x. specs.Overlays axis step size x from to) count-is laid) in
+    let front-is : known.split_at-front.result.0.now ≡ take axis to =
+      known.split_at-front.ensures.front ∙ ap (take axis) known.deref-5.ensures.value in
+    let back-is = rest-is to known.deref-5.result.now known.split_at-front.result.1.now known.split_at.result.1.now axis known.deref-5.ensures.value
+      known.split_at-front.ensures.rest known.split_at.ensures.rest in
+    let outer : known.in-Some.field-0 ≡ shape_specs.cells (take axis to) =
+      known.count-outer.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap shape_specs.cells front-is in
+    let inner : known.in-Some-count.field-0 ≡ shape_specs.cells (drop (suc axis) to) =
+      known.count-inner.ensures.value known.in-Some-count.field-0 known.in-Some-count.is ∙ ap shape_specs.cells back-is in
+    let wide-is = ap₂ (λ x y. x * y) inner size-is in
+    let width-is = ap₂ (λ x y. x * y) count-is wide-is in
+    let block-is = ap₂ (λ x y. x * y) len-is inner in
+    let whole-is = ap₂ (λ x y. x * y) outer block-is in
+    let bits = known.wide_words.address_space in
+    let value = known.checked_mul-block.ensures.value in
+    let none = known.in-None-checked_mul-2.is in
+    let much : 2 ^ 64 ≤ known.element-value.value * known.in-Some-count.field-0 = grind (value, none, bits, known.target-width) in
+    inr (fine, inl ((λ ok. let few = ok.2.2 in let no : ⊥ = omega only (few, much, block-is) in no), refl))
+
+pub impl-Tensor-unwindow-returns-then-is_none-2-clause-told : goal.impl-Tensor-unwindow-returns-then-is_none-2-clause-told-goal
+impl-Tensor-unwindow-returns-then-is_none-2-clause-told known =
+    let to = known.args.shape in
+    let from = known.args.self.now.shape in
+    let axis = known.args.axis in
+    let step = known.args.step in
+    let size = known.element-value-2.value in
+    let less : axis < length to = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let len-is : known.element-value.value ≡ get_or to axis 0 =
+      sym (nat-read known.deref-len.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref-len.ensures.value in
+    let size-is : size ≡ get_or from (length to) 0 =
+      sym (nat-read known.deref-size.result.now known.len-2.result size known.element-value-2.is)
+        ∙ ap₂ (λ x y. get_or x y 0) known.deref-size.ensures.value known.len-2.ensures.value in
+    let count = known.count_steps-count.result in
+    let some : 0 < size = let no = known.if-size-eq0.is in omega only no in
+    let room : size ≤ get_or to axis 0 = let x = known.if-size-len.is in omega only (x, len-is) in
+    let steps : specs.Steps 0 (get_or to axis 0 - size + 1) step count =
+      subst (λ it. specs.Steps 0 (it - size + 1) step count) len-is known.count_steps-count.ensures.value in
+    let other-is : known.deref-4.result.now ≡ set to axis count ++ size ∷ [] =
+      known.deref-4.ensures.value ∙ known.extended.ensures.value
+        ∙ ap (λ it. it ++ size ∷ []) (known.deref-3.ensures.value ∙ known.replaced.ensures.value ∙ ap (λ it. set it axis count) known.deref-2.ensures.value) in
+    let from-is : from ≡ set to axis count ++ size ∷ [] =
+      sym known.deref.ensures.value ∙ sym (known.same.ensures.value known.if-not-same.is) ∙ other-is in
+    let positive : 0 < step = let no = known.if-step-eq0.is in omega only no in
+    let mid-long = length-set to axis count in
+    let count-is : count ≡ get_or from axis 0 =
+      sym (ap (λ it. get_or it axis 0) from-is ∙ get_or-append (set to axis count) (size ∷ []) 0 axis (omega only (less, mid-long)) ∙ get_or-set_same to axis count 0 less) in
+    let laid : specs.Overlays axis step size count from to = (less, positive, some, room, steps, from-is) in
+    let fine : specs.Overlays axis step (get_or from (length to) 0) (get_or from axis 0) from to =
+      subst (λ x. specs.Overlays axis step x (get_or from axis 0) from to) size-is (subst (λ x. specs.Overlays axis step size x from to) count-is laid) in
+    let front-is : known.split_at-front.result.0.now ≡ take axis to =
+      known.split_at-front.ensures.front ∙ ap (take axis) known.deref-5.ensures.value in
+    let back-is = rest-is to known.deref-5.result.now known.split_at-front.result.1.now known.split_at.result.1.now axis known.deref-5.ensures.value
+      known.split_at-front.ensures.rest known.split_at.ensures.rest in
+    let outer : known.in-Some.field-0 ≡ shape_specs.cells (take axis to) =
+      known.count-outer.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap shape_specs.cells front-is in
+    let inner : known.in-Some-count.field-0 ≡ shape_specs.cells (drop (suc axis) to) =
+      known.count-inner.ensures.value known.in-Some-count.field-0 known.in-Some-count.is ∙ ap shape_specs.cells back-is in
+    let wide-is = ap₂ (λ x y. x * y) inner size-is in
+    let width-is = ap₂ (λ x y. x * y) count-is wide-is in
+    let block-is = ap₂ (λ x y. x * y) len-is inner in
+    let whole-is = ap₂ (λ x y. x * y) outer block-is in
+    let bits = known.wide_words.address_space in
+    let three : (known.element-value.value * known.in-Some-count.field-0 < 2 ^ 64) × (known.in-Some-checked_mul-2.field-0 ≡ known.element-value.value * known.in-Some-count.field-0) =
+      let value = known.checked_mul-block.ensures.value in let is = known.in-Some-checked_mul-2.is in grind (value, is, bits, known.target-width) in
+    let four-is = ap (λ it. known.in-Some.field-0 * it) three.1 ∙ whole-is in
+    let value = known.checked_mul-2.ensures.value in
+    let none = known.if-is_none-2.is in
+    let test = known.is_none-2.ensures.value in
+    let much : 2 ^ 64 ≤ known.in-Some.field-0 * known.in-Some-checked_mul-2.field-0 = grind (value, none, test, bits, known.target-width) in
+    inr (fine, inl ((λ ok. let few = ok.2.3 in let no : ⊥ = omega only (few, much, four-is) in no), refl))
+
+pub impl-Tensor-unwindow-returns-clause-told : goal.impl-Tensor-unwindow-returns-clause-told-goal
+impl-Tensor-unwindow-returns-clause-told known =
+    let to = known.args.shape in
+    let from = known.args.self.now.shape in
+    let axis = known.args.axis in
+    let step = known.args.step in
+    let size = known.element-value-2.value in
+    let less : axis < length to = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let len-is : known.element-value.value ≡ get_or to axis 0 =
+      sym (nat-read known.deref-len.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref-len.ensures.value in
+    let size-is : size ≡ get_or from (length to) 0 =
+      sym (nat-read known.deref-size.result.now known.len-2.result size known.element-value-2.is)
+        ∙ ap₂ (λ x y. get_or x y 0) known.deref-size.ensures.value known.len-2.ensures.value in
+    let count = known.count_steps-count.result in
+    let some : 0 < size = let no = known.if-size-eq0.is in omega only no in
+    let room : size ≤ get_or to axis 0 = let x = known.if-size-len.is in omega only (x, len-is) in
+    let steps : specs.Steps 0 (get_or to axis 0 - size + 1) step count =
+      subst (λ it. specs.Steps 0 (it - size + 1) step count) len-is known.count_steps-count.ensures.value in
+    let other-is : known.deref-4.result.now ≡ set to axis count ++ size ∷ [] =
+      known.deref-4.ensures.value ∙ known.extended.ensures.value
+        ∙ ap (λ it. it ++ size ∷ []) (known.deref-3.ensures.value ∙ known.replaced.ensures.value ∙ ap (λ it. set it axis count) known.deref-2.ensures.value) in
+    let from-is : from ≡ set to axis count ++ size ∷ [] =
+      sym known.deref.ensures.value ∙ sym (known.same.ensures.value known.if-not-same.is) ∙ other-is in
+    let positive : 0 < step = let no = known.if-step-eq0.is in omega only no in
+    let mid-long = length-set to axis count in
+    let count-is : count ≡ get_or from axis 0 =
+      sym (ap (λ it. get_or it axis 0) from-is ∙ get_or-append (set to axis count) (size ∷ []) 0 axis (omega only (less, mid-long)) ∙ get_or-set_same to axis count 0 less) in
+    let laid : specs.Overlays axis step size count from to = (less, positive, some, room, steps, from-is) in
+    let fine : specs.Overlays axis step (get_or from (length to) 0) (get_or from axis 0) from to =
+      subst (λ x. specs.Overlays axis step x (get_or from axis 0) from to) size-is (subst (λ x. specs.Overlays axis step size x from to) count-is laid) in
+    let front-is : known.split_at-front.result.0.now ≡ take axis to =
+      known.split_at-front.ensures.front ∙ ap (take axis) known.deref-5.ensures.value in
+    let back-is = rest-is to known.deref-5.result.now known.split_at-front.result.1.now known.split_at.result.1.now axis known.deref-5.ensures.value
+      known.split_at-front.ensures.rest known.split_at.ensures.rest in
+    let outer : known.in-Some.field-0 ≡ shape_specs.cells (take axis to) =
+      known.count-outer.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap shape_specs.cells front-is in
+    let inner : known.in-Some-count.field-0 ≡ shape_specs.cells (drop (suc axis) to) =
+      known.count-inner.ensures.value known.in-Some-count.field-0 known.in-Some-count.is ∙ ap shape_specs.cells back-is in
+    let wide-is = ap₂ (λ x y. x * y) inner size-is in
+    let width-is = ap₂ (λ x y. x * y) count-is wide-is in
+    let block-is = ap₂ (λ x y. x * y) len-is inner in
+    let whole-is = ap₂ (λ x y. x * y) outer block-is in
+    let bits = known.wide_words.address_space in
+    let one : (known.in-Some-count.field-0 * size < 2 ^ 64) × (known.in-Some-checked_mul.field-0 ≡ known.in-Some-count.field-0 * size) =
+      let value = known.checked_mul-wide.ensures.value in let is = known.in-Some-checked_mul.is in grind (value, is, bits, known.target-width) in
+    let two : count * known.in-Some-checked_mul.field-0 < 2 ^ 64 =
+      let value = known.checked_mul.ensures.value in let test = known.is_none.ensures.value in let some-value = known.if-is_none.is in
+      grind (value, test, some-value, bits, known.target-width) in
+    let three : (known.element-value.value * known.in-Some-count.field-0 < 2 ^ 64) × (known.in-Some-checked_mul-2.field-0 ≡ known.element-value.value * known.in-Some-count.field-0) =
+      let value = known.checked_mul-block.ensures.value in let is = known.in-Some-checked_mul-2.is in grind (value, is, bits, known.target-width) in
+    let four : known.in-Some.field-0 * known.in-Some-checked_mul-2.field-0 < 2 ^ 64 =
+      let value = known.checked_mul-2.ensures.value in let test = known.is_none-2.ensures.value in let some-value = known.if-is_none-2.is in
+      grind (value, test, some-value, bits, known.target-width) in
+    let two-is = ap (λ it. count * it) one.1 ∙ width-is in
+    let four-is = ap (λ it. known.in-Some.field-0 * it) three.1 ∙ whole-is in
+    inr (fine, inr (
+      ( counts (take axis to) known.split_at-front.result.0.now known.count-outer.result known.in-Some.field-0 front-is
+          known.count-outer.ensures.told known.in-Some.is
+      , counts (drop (suc axis) to) known.split_at.result.1.now known.count-inner.result known.in-Some-count.field-0 back-is
+          known.count-inner.ensures.told known.in-Some-count.is
+      , ( subst (λ it. it < 2 ^ 64) wide-is one.0
+        , subst (λ it. it < 2 ^ 64) two-is two
+        , subst (λ it. it < 2 ^ 64) block-is three.0
+        , subst (λ it. it < 2 ^ 64) four-is four )), refl))
+
+pub impl-Tensor-unwindow-overlap-values-requires-clause-full : goal.impl-Tensor-unwindow-overlap-values-requires-clause-full-goal
+impl-Tensor-unwindow-overlap-values-requires-clause-full known =
+    let to = known.args.shape in
+    let from = known.args.self.now.shape in
+    let axis = known.args.axis in
+    let step = known.args.step in
+    let size = known.element-value-2.value in
+    let less : axis < length to = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let len-is : known.element-value.value ≡ get_or to axis 0 =
+      sym (nat-read known.deref-len.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref-len.ensures.value in
+    let size-is : size ≡ get_or from (length to) 0 =
+      sym (nat-read known.deref-size.result.now known.len-2.result size known.element-value-2.is)
+        ∙ ap₂ (λ x y. get_or x y 0) known.deref-size.ensures.value known.len-2.ensures.value in
+    let count = known.count_steps-count.result in
+    let some : 0 < size = let no = known.if-size-eq0.is in omega only no in
+    let room : size ≤ get_or to axis 0 = let x = known.if-size-len.is in omega only (x, len-is) in
+    let steps : specs.Steps 0 (get_or to axis 0 - size + 1) step count =
+      subst (λ it. specs.Steps 0 (it - size + 1) step count) len-is known.count_steps-count.ensures.value in
+    let other-is : known.deref-4.result.now ≡ set to axis count ++ size ∷ [] =
+      known.deref-4.ensures.value ∙ known.extended.ensures.value
+        ∙ ap (λ it. it ++ size ∷ []) (known.deref-3.ensures.value ∙ known.replaced.ensures.value ∙ ap (λ it. set it axis count) known.deref-2.ensures.value) in
+    let from-is : from ≡ set to axis count ++ size ∷ [] =
+      sym known.deref.ensures.value ∙ sym (known.same.ensures.value known.if-not-same.is) ∙ other-is in
+    let positive : 0 < step = let no = known.if-step-eq0.is in omega only no in
+    let mid-long = length-set to axis count in
+    let count-is : count ≡ get_or from axis 0 =
+      sym (ap (λ it. get_or it axis 0) from-is ∙ get_or-append (set to axis count) (size ∷ []) 0 axis (omega only (less, mid-long)) ∙ get_or-set_same to axis count 0 less) in
+    let laid : specs.Overlays axis step size count from to = (less, positive, some, room, steps, from-is) in
+    let fine : specs.Overlays axis step (get_or from (length to) 0) (get_or from axis 0) from to =
+      subst (λ x. specs.Overlays axis step x (get_or from axis 0) from to) size-is (subst (λ x. specs.Overlays axis step size x from to) count-is laid) in
+    let front-is : known.split_at-front.result.0.now ≡ take axis to =
+      known.split_at-front.ensures.front ∙ ap (take axis) known.deref-5.ensures.value in
+    let back-is = rest-is to known.deref-5.result.now known.split_at-front.result.1.now known.split_at.result.1.now axis known.deref-5.ensures.value
+      known.split_at-front.ensures.rest known.split_at.ensures.rest in
+    let outer : known.in-Some.field-0 ≡ shape_specs.cells (take axis to) =
+      known.count-outer.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap shape_specs.cells front-is in
+    let inner : known.in-Some-count.field-0 ≡ shape_specs.cells (drop (suc axis) to) =
+      known.count-inner.ensures.value known.in-Some-count.field-0 known.in-Some-count.is ∙ ap shape_specs.cells back-is in
+    let wide-is = ap₂ (λ x y. x * y) inner size-is in
+    let width-is = ap₂ (λ x y. x * y) count-is wide-is in
+    let block-is = ap₂ (λ x y. x * y) len-is inner in
+    let whole-is = ap₂ (λ x y. x * y) outer block-is in
+    let bits = known.wide_words.address_space in
+    let mid = set to axis count in
+    ap length known.deref-6.ensures.value ∙ sym known.ranges.self-invariant.full ∙ ap shape_specs.cells from-is
+      ∙ scaled-append 1 mid (size ∷ [])
+      ∙ ap (λ it. it * size) (row-cells mid axis (omega only (less, mid-long))
+          ∙ ap₂ (λ x y. shape_specs.cells x * (get_or mid axis 0 * shape_specs.cells y)) (take-set-same to axis count) (drop-set-same to axis count)
+          ∙ ap (λ it. shape_specs.cells (take axis to) * (it * shape_specs.cells (drop (suc axis) to))) (get_or-set_same to axis count 0 less)
+          ∙ sym (ap₂ (λ x y. x * (count * y)) outer inner))
+      ∙ assoc known.in-Some.field-0 (count * known.in-Some-count.field-0) size
+      ∙ ap (λ it. known.in-Some.field-0 * it) (assoc count known.in-Some-count.field-0 size)
+
+pub impl-Tensor-unwindow-invariant_of-result : goal.impl-Tensor-unwindow-invariant_of-result-goal
+impl-Tensor-unwindow-invariant_of-result known =
+    let to = known.args.shape in
+    let from = known.args.self.now.shape in
+    let axis = known.args.axis in
+    let step = known.args.step in
+    let size = known.element-value-2.value in
+    let less : axis < length to = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let len-is : known.element-value.value ≡ get_or to axis 0 =
+      sym (nat-read known.deref-len.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref-len.ensures.value in
+    let size-is : size ≡ get_or from (length to) 0 =
+      sym (nat-read known.deref-size.result.now known.len-2.result size known.element-value-2.is)
+        ∙ ap₂ (λ x y. get_or x y 0) known.deref-size.ensures.value known.len-2.ensures.value in
+    let count = known.count_steps-count.result in
+    let some : 0 < size = let no = known.if-size-eq0.is in omega only no in
+    let room : size ≤ get_or to axis 0 = let x = known.if-size-len.is in omega only (x, len-is) in
+    let steps : specs.Steps 0 (get_or to axis 0 - size + 1) step count =
+      subst (λ it. specs.Steps 0 (it - size + 1) step count) len-is known.count_steps-count.ensures.value in
+    let other-is : known.deref-4.result.now ≡ set to axis count ++ size ∷ [] =
+      known.deref-4.ensures.value ∙ known.extended.ensures.value
+        ∙ ap (λ it. it ++ size ∷ []) (known.deref-3.ensures.value ∙ known.replaced.ensures.value ∙ ap (λ it. set it axis count) known.deref-2.ensures.value) in
+    let from-is : from ≡ set to axis count ++ size ∷ [] =
+      sym known.deref.ensures.value ∙ sym (known.same.ensures.value known.if-not-same.is) ∙ other-is in
+    let positive : 0 < step = let no = known.if-step-eq0.is in omega only no in
+    let mid-long = length-set to axis count in
+    let count-is : count ≡ get_or from axis 0 =
+      sym (ap (λ it. get_or it axis 0) from-is ∙ get_or-append (set to axis count) (size ∷ []) 0 axis (omega only (less, mid-long)) ∙ get_or-set_same to axis count 0 less) in
+    let laid : specs.Overlays axis step size count from to = (less, positive, some, room, steps, from-is) in
+    let fine : specs.Overlays axis step (get_or from (length to) 0) (get_or from axis 0) from to =
+      subst (λ x. specs.Overlays axis step x (get_or from axis 0) from to) size-is (subst (λ x. specs.Overlays axis step size x from to) count-is laid) in
+    let front-is : known.split_at-front.result.0.now ≡ take axis to =
+      known.split_at-front.ensures.front ∙ ap (take axis) known.deref-5.ensures.value in
+    let back-is = rest-is to known.deref-5.result.now known.split_at-front.result.1.now known.split_at.result.1.now axis known.deref-5.ensures.value
+      known.split_at-front.ensures.rest known.split_at.ensures.rest in
+    let outer : known.in-Some.field-0 ≡ shape_specs.cells (take axis to) =
+      known.count-outer.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap shape_specs.cells front-is in
+    let inner : known.in-Some-count.field-0 ≡ shape_specs.cells (drop (suc axis) to) =
+      known.count-inner.ensures.value known.in-Some-count.field-0 known.in-Some-count.is ∙ ap shape_specs.cells back-is in
+    let wide-is = ap₂ (λ x y. x * y) inner size-is in
+    let width-is = ap₂ (λ x y. x * y) count-is wide-is in
+    let block-is = ap₂ (λ x y. x * y) len-is inner in
+    let whole-is = ap₂ (λ x y. x * y) outer block-is in
+    let bits = known.wide_words.address_space in
+    record { full = row-cells to axis less ∙ sym (known.overlap-values.ensures.value.0 ∙ whole-is); }
+
+pub impl-Tensor-unwindow-returns-clause-overlaid : goal.impl-Tensor-unwindow-returns-clause-overlaid-goal
+impl-Tensor-unwindow-returns-clause-overlaid known it is =
+    let to = known.args.shape in
+    let from = known.args.self.now.shape in
+    let axis = known.args.axis in
+    let step = known.args.step in
+    let size = known.element-value-2.value in
+    let less : axis < length to = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let len-is : known.element-value.value ≡ get_or to axis 0 =
+      sym (nat-read known.deref-len.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref-len.ensures.value in
+    let size-is : size ≡ get_or from (length to) 0 =
+      sym (nat-read known.deref-size.result.now known.len-2.result size known.element-value-2.is)
+        ∙ ap₂ (λ x y. get_or x y 0) known.deref-size.ensures.value known.len-2.ensures.value in
+    let count = known.count_steps-count.result in
+    let some : 0 < size = let no = known.if-size-eq0.is in omega only no in
+    let room : size ≤ get_or to axis 0 = let x = known.if-size-len.is in omega only (x, len-is) in
+    let steps : specs.Steps 0 (get_or to axis 0 - size + 1) step count =
+      subst (λ it. specs.Steps 0 (it - size + 1) step count) len-is known.count_steps-count.ensures.value in
+    let other-is : known.deref-4.result.now ≡ set to axis count ++ size ∷ [] =
+      known.deref-4.ensures.value ∙ known.extended.ensures.value
+        ∙ ap (λ it. it ++ size ∷ []) (known.deref-3.ensures.value ∙ known.replaced.ensures.value ∙ ap (λ it. set it axis count) known.deref-2.ensures.value) in
+    let from-is : from ≡ set to axis count ++ size ∷ [] =
+      sym known.deref.ensures.value ∙ sym (known.same.ensures.value known.if-not-same.is) ∙ other-is in
+    let positive : 0 < step = let no = known.if-step-eq0.is in omega only no in
+    let mid-long = length-set to axis count in
+    let count-is : count ≡ get_or from axis 0 =
+      sym (ap (λ it. get_or it axis 0) from-is ∙ get_or-append (set to axis count) (size ∷ []) 0 axis (omega only (less, mid-long)) ∙ get_or-set_same to axis count 0 less) in
+    let laid : specs.Overlays axis step size count from to = (less, positive, some, room, steps, from-is) in
+    let fine : specs.Overlays axis step (get_or from (length to) 0) (get_or from axis 0) from to =
+      subst (λ x. specs.Overlays axis step x (get_or from axis 0) from to) size-is (subst (λ x. specs.Overlays axis step size x from to) count-is laid) in
+    let front-is : known.split_at-front.result.0.now ≡ take axis to =
+      known.split_at-front.ensures.front ∙ ap (take axis) known.deref-5.ensures.value in
+    let back-is = rest-is to known.deref-5.result.now known.split_at-front.result.1.now known.split_at.result.1.now axis known.deref-5.ensures.value
+      known.split_at-front.ensures.rest known.split_at.ensures.rest in
+    let outer : known.in-Some.field-0 ≡ shape_specs.cells (take axis to) =
+      known.count-outer.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap shape_specs.cells front-is in
+    let inner : known.in-Some-count.field-0 ≡ shape_specs.cells (drop (suc axis) to) =
+      known.count-inner.ensures.value known.in-Some-count.field-0 known.in-Some-count.is ∙ ap shape_specs.cells back-is in
+    let wide-is = ap₂ (λ x y. x * y) inner size-is in
+    let width-is = ap₂ (λ x y. x * y) count-is wide-is in
+    let block-is = ap₂ (λ x y. x * y) len-is inner in
+    let whole-is = ap₂ (λ x y. x * y) outer block-is in
+    let bits = known.wide_words.address_space in
+    let out = known.overlap-values.result in
+    let mine = known.args.self.now.values in
+    let rows =
+      subst (λ x. stretch_specs.Overlapped mine x count (shape_specs.cells (drop (suc axis) to)) size (get_or to axis 0) step out) outer
+        (subst (λ x. stretch_specs.Overlapped mine known.in-Some.field-0 count x size (get_or to axis 0) step out) inner
+          (subst (λ x. stretch_specs.Overlapped mine known.in-Some.field-0 count known.in-Some-count.field-0 size x step out) len-is
+            (subst (λ x. stretch_specs.Overlapped x known.in-Some.field-0 count known.in-Some-count.field-0 size known.element-value.value step out)
+              known.deref-6.ensures.value known.overlap-values.ensures.value))) in
+    let made = overlaid-at axis step size count from to mine out less some room steps from-is rows in
+    let same-it : it ≡ record { shape = to; values = out; } = grind only is in
+    (ap (λ x. x.shape) same-it, subst (λ x. specs.Overlaid axis step from mine x.shape x.values) (sym same-it) made)

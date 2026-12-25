@@ -260,6 +260,33 @@ impl Tensor {
         Ok(Self { shape, values })
     }
 
+    /// The reverse of `windows`: an array of shape `shape` where each place holds the
+    /// sum of the cells that `windows` would have taken from it, from the first window
+    /// to the last. A place that no window reaches holds zero.
+    pub fn unwindow(&self, axis: usize, step: usize, shape: Vec<usize>) -> Result<Self, Error>
+        ensures overlaid {
+            (it : _) → result ≡ Ok it
+              → (it.shape ≡ «shape») × specs.Overlaid axis step self.now.shape self.now.values it.shape it.values
+        }
+        ensures told { specs.Told (specs.Unoverlaid axis step self.now.shape «shape») result }
+    {
+        if axis >= shape.len() || shape.len() >= self.shape.len() || step == 0 { return Err(Error::Mismatch); }
+        let len = shape[axis];
+        let size = self.shape[shape.len()];
+        if size == 0 || size > len { return Err(Error::Mismatch); }
+        let count = count_steps(0, len - size + 1, step);
+        if !same(&self.shape, &extended(&replaced(&shape, axis, count), size)) { return Err(Error::Mismatch); }
+        let (front, rest) = shape.split_at(axis);
+        let Some(outer) = shapes::count(front) else { return Err(Error::Shape); };
+        let Some(inner) = shapes::count(rest.split_at(1).1) else { return Err(Error::Shape); };
+        let Some(wide) = inner.checked_mul(size) else { return Err(Error::Shape); };
+        if count.checked_mul(wide).is_none() { return Err(Error::Shape); }
+        let Some(block) = len.checked_mul(inner) else { return Err(Error::Shape); };
+        if outer.checked_mul(block).is_none() { return Err(Error::Shape); }
+        let values = stretching::overlap(&self.values, outer, count, inner, size, len, step);
+        Ok(Self { shape, values })
+    }
+
     /// Another array put after this one along an axis. Their other axes must agree.
     pub fn join(&self, other: &Tensor, axis: usize) -> Result<Self, Error>
         ensures joined {
