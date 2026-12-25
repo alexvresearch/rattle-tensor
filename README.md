@@ -127,6 +127,9 @@ first term to the last, and each step multiplies and adds with one rounding.
 The proofs make no claim about the distance to a real-number result, and they
 don't cover speed.
 
+Each function that can fail is also proved to fail exactly when its rules say so,
+and with the error that they name.
+
 For `Tape`, they cover each recorded operation and the whole walk backwards.
 That the slope formula of each operation is its true derivative is only tested,
 against small numeric steps.

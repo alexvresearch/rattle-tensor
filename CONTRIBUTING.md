@@ -21,14 +21,14 @@ an explicit expected result in the crate's `tests/main.rt`.
 `./run prove` checks every crate and the public [tensor target](BUILD.bazel).
 When a call meets a function's requirements, the library is proved to stay
 inside its slices, not to overflow an integer and not to panic. `shapes`,
-`kernels`, `slopes` and `stretching` use `#![total]`, so they are also proved to
+`kernels`, `slopes`, `stretching` and most of `crew` use `#![total]`, so they are also proved to
 finish.
 
 | Function | What its contract covers |
 | --- | --- |
 | `Tensor::new`, `shape`, `data`, `reshape` | The shape and cells are the ones given. An array always holds as many cells as its shape says. |
-| `same_shape` | If it says yes, the two shapes are equal. That it says yes to every equal pair is only tested. |
-| `get` | The cell at the index's row-major place. |
+| `same_shape` | It says yes exactly when the two shapes are equal. |
+| `get` | The cell at the index's row-major place, and `None` exactly when the index is outside the shape. |
 | `matmul`, `matmul_on` | Both shapes fit, and each cell is its row times its column, summed from the first term to the last. Each step multiplies and adds with one rounding. The number of threads never changes a result. |
 | `matmul_each` | Both shapes have the same first axes, and each matrix of the result is the product, as `matmul` defines it, of the two matrices at its place. |
 | `combine` | The shape is what both shapes broadcast to. At each index, the cell is one rounded operation on the source cells: the last axes of the index, with zero on each axis of length one. |
@@ -46,22 +46,33 @@ finish.
 | `gradients`, used by `Tape` | The change passes back through `slopes` for each cell. For broadcast operations, both arrays are repeated first and the result is summed back into the original shape. For `matmul`, it is the product with the other matrix, its axes exchanged. For a sum, each cell gets the change of its sum. |
 | `Tape` | Each operation adds one step and the array that it says, and changes nothing before them. `backward` starts with one at the given place. From there to the first array, each array that has a change passes it on as its step says, an array made by `constant` gets none, and changes that reach the same array are added in that order. |
 | `dense`, `mean_squares`, `cross_entropy`, `softmax` | The operations in `layers/specs`, in that order, each with its own contract. The two losses only succeed for tables of one shape. That softmax shares add up to about one is only tested. |
-| `random` | The shape is the one asked for. The range and the spread of the numbers are only tested. |
+| `random` | The shape is the one asked for, and each cell is the number that `layers/specs` works out from the seed, the limit and its place. That the numbers stay within the limit and are spread evenly is only tested. |
 | `descent`, `Momentum`, `Adam`, also in place | Each new cell and each cell that is remembered is the formula in `optimizers/specs`, with one rounding for each step. That the steps get closer to the lowest point is only tested. |
 | `broadcast` | Each axis agrees with both shapes, where missing axes count as one. |
 
 The contracts name the exact 64-bit floating-point operations and their order.
 A NaN result is only promised to be a NaN.
 
-These have runtime tests only:
+### When a call fails
 
-- That valid calls are accepted. A contract says what a successful call
-  returns, not when a call succeeds.
-- That `get` returns `None` only outside the shape.
+The contract of each function that returns a `Result` also says exactly when it
+fails and with which error, so a call that breaks none of its rules succeeds.
+The rules are written down in the `specs` of its crate, for example `Unjoined`
+for `join`.
+
+After an error, `combine_in_place` and the optimizers leave the array and what
+they remember as they were. An operation on a `Tape` leaves the tape as it was.
+`dense` and the two losses record several operations, so after an error the tape
+may have more arrays, but those from before don't change.
+
+### The threads
 
 `matmul_on` and the operations in place run on the threads in [`crew`](crew). That is the worker pool of the
 Rattle compiler, changed so that idle threads look for work before they sleep.
-Its contract says what a parallel map returns, and `./run prove` checks it. That
+Its contract says what a parallel map returns, whatever order the threads run in.
+The steps that change the queue under its lock have contracts for everything
+that they do. A lock or an atomic counter tells a proof nothing about what it
+holds, so what one thread sees of another's work can't be stated. That
 a map ends, doesn't panic and calls its function once for each input is only
 tested. [`pieces`](pieces) is a copy of the `inplace` crate in
 [Rattle Parallel](https://github.com/alexvresearch/rattle-parallel). Both have

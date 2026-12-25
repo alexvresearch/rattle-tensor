@@ -33,6 +33,11 @@ A shape and its cells in row-major order. A shape without axes has one cell.
 | `fold_all(op)` | All cells folded into one |
 | `sum()` | All cells added up. Eight running sums each take every eighth cell, and are then added in order with the cells that are left. An empty array gives zero |
 
+`Error::Shape` also means that an array would have more cells than a `usize` can
+count. An axis of length zero doesn't always prevent that, since the lengths are
+multiplied one by one. The [proof coverage](CONTRIBUTING.md#when-a-call-fails)
+says where the exact rules are.
+
 Dividing by zero gives an infinity or
 a NaN, as for any 64-bit float.
 
@@ -56,7 +61,7 @@ operations take and return places.
 | `backward(place, threads)` | How the array at `place` changes with each array on the tape. It must have one cell, or the result is `Error::Shape`. A constant has `None`, and so does an array that it doesn't depend on |
 
 An operation gives the same errors as on `Tensor`, and `Error::Mismatch` for a
-place that doesn't exist. `Relu` and `Abs` have slope zero at zero, and
+place that doesn't exist. After an error, the tape is as it was. `Relu` and `Abs` have slope zero at zero, and
 comparisons have slope zero everywhere. When both cells are equal, `Max` and
 `Min` pass the whole change to the right one.
 
@@ -78,7 +83,7 @@ Both losses give `Error::Mismatch` if the two tables have different shapes, even
 ## Optimizers
 
 Each takes an array and its gradient, and returns the changed array or writes over it.
-`Error::Mismatch` if the lengths differ.
+`Error::Mismatch` if they hold different numbers of cells, and then nothing changes.
 
 | Call | Result |
 | --- | --- |
