@@ -137,95 +137,97 @@ threads, which write straight into the result. The threads sleep between
 products, so later calls don't start them again. Small matrices, such as
 128 x 128, stay on one thread, because waking threads costs more than it saves.
 
-These are the best times for square matrices in an x86-64 container with eight
-cores on an Apple M4 Pro. That processor emulates x86-64, so other machines
-will differ. NumPy is version 2.3.5 with OpenBLAS.
+These are the best times for square matrices on an AMD Ryzen 9 5900XT with
+Debian 13 under WSL 2. Other machines will differ. NumPy is version 2.2.4 with
+OpenBLAS. Each of its times is the better of two setups: as it comes, and with
+`MALLOC_MMAP_THRESHOLD_`, `MALLOC_TRIM_THRESHOLD_` and `MALLOC_TOP_PAD_` raised so
+that it keeps its memory between runs.
 
 | Size | One thread | NumPy, one thread | Eight threads | NumPy, eight threads |
 | --- | ---: | ---: | ---: | ---: |
-| 8 x 8 | 0.1 µs | 0.8 µs | 0.1 µs | 0.9 µs |
-| 64 x 64 | 24.0 µs | 21.7 µs | 24.0 µs | 23.9 µs |
-| 256 x 256 | 1.42 ms | 1.28 ms | 0.72 ms | 0.19 ms |
-| 512 x 512 | 12 ms | 9.86 ms | 2.50 ms | 1.47 ms |
-| 1024 x 1024 | 107 ms | 81 ms | 17 ms | 11 ms |
+| 8 x 8 | 0.1 µs | 0.9 µs | 0.1 µs | 1.0 µs |
+| 64 x 64 | 7.7 µs | 10.4 µs | 7.8 µs | 10.4 µs |
+| 256 x 256 | 0.48 ms | 0.51 ms | 0.19 ms | 85.1 µs |
+| 512 x 512 | 3.87 ms | 4.13 ms | 0.78 ms | 0.64 ms |
+| 1024 x 1024 | 32 ms | 33 ms | 5.66 ms | 5.22 ms |
 
 `matmul_each` on stacks of square matrices, on one thread:
 
 | Stack | Time | NumPy |
 | --- | ---: | ---: |
-| 1,000 of 4 x 4 | 70.8 µs | 61.1 µs |
-| 1,000 of 16 x 16 | 0.67 ms | 0.48 ms |
-| 100 of 64 x 64 | 2.63 ms | 2.07 ms |
-| 10 of 256 x 256 | 16 ms | 13 ms |
+| 1,000 of 4 x 4 | 39.5 µs | 56.7 µs |
+| 1,000 of 16 x 16 | 0.20 ms | 0.29 ms |
+| 100 of 64 x 64 | 0.84 ms | 0.98 ms |
+| 10 of 256 x 256 | 5.05 ms | 5.27 ms |
 
 Operations on every cell, on one thread:
 
 | Operation | 1,000 cells | NumPy | 100,000 cells | NumPy | 1,000,000 cells | NumPy |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `combine`, add | 0.2 µs | 0.6 µs | 30.6 µs | 21.3 µs | 0.33 ms | 0.37 ms |
-| `combine`, divide | 0.2 µs | 0.6 µs | 31.0 µs | 23.5 µs | 0.33 ms | 0.37 ms |
-| `scale` | 0.2 µs | 0.8 µs | 22.7 µs | 16.5 µs | 0.23 ms | 0.30 ms |
-| `sum` | 0.1 µs | 1.0 µs | 12.0 µs | 19.5 µs | 0.13 ms | 0.17 ms |
+| `combine`, add | 0.1 µs | 0.6 µs | 18.2 µs | 19.1 µs | 0.25 ms | 0.19 ms |
+| `combine`, divide | 0.2 µs | 0.7 µs | 23.1 µs | 23.6 µs | 0.25 ms | 0.23 ms |
+| `scale` | 0.1 µs | 0.8 µs | 12.7 µs | 13.9 µs | 0.15 ms | 0.14 ms |
+| `sum` | 0.1 µs | 1.1 µs | 7.6 µs | 14.7 µs | 76.9 µs | 0.14 ms |
 
 Broadcasting, for a square result, on one thread:
 
 | `combine` | 32 x 32 | NumPy | 316 x 316 | NumPy | 1,000 x 1,000 | NumPy |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Table plus a row | 0.5 µs | 1.2 µs | 46.0 µs | 38.0 µs | 0.48 ms | 0.53 ms |
-| Table plus a column | 0.5 µs | 1.1 µs | 47.0 µs | 35.6 µs | 0.47 ms | 0.50 ms |
-| Column times a row | 0.9 µs | 1.5 µs | 60.5 µs | 54.5 µs | 0.61 ms | 0.65 ms |
+| Table plus a row | 0.3 µs | 1.2 µs | 28.1 µs | 28.6 µs | 0.35 ms | 0.27 ms |
+| Table plus a column | 0.4 µs | 1.2 µs | 28.0 µs | 36.5 µs | 0.36 ms | 0.36 ms |
+| Column times a row | 0.6 µs | 1.4 µs | 38.0 µs | 44.0 µs | 0.47 ms | 0.43 ms |
 
 Functions of each cell, on one thread:
 
 | Function | 1,000 cells | NumPy | 100,000 cells | NumPy | 1,000,000 cells | NumPy |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `Exp` | 5.4 µs | 7.9 µs | 0.33 ms | 0.69 ms | 3.36 ms | 6.91 ms |
-| `Ln` | 8.1 µs | 6.5 µs | 0.65 ms | 0.60 ms | 6.56 ms | 6.10 ms |
-| `Tanh` | 13.3 µs | 21.3 µs | 1.07 ms | 2.27 ms | 10.97 ms | 23.17 ms |
-| `Sigmoid` | 6.7 µs | 10.1 µs | 0.38 ms | 0.75 ms | 3.91 ms | 8.20 ms |
-| `Sqrt` | 0.3 µs | 0.9 µs | 23.7 µs | 22.8 µs | 0.26 ms | 0.22 ms |
-| `Relu` | 0.2 µs | 1.4 µs | 26.0 µs | 51.7 µs | 0.27 ms | 0.84 ms |
-| `Max` with a number | 0.7 µs | 1.3 µs | 60.5 µs | 53.1 µs | 0.66 ms | 0.84 ms |
-| `Less` than a number | 0.2 µs | 1.5 µs | 23.3 µs | 39.5 µs | 0.25 ms | 0.41 ms |
+| `Exp` | 1.4 µs | 3.4 µs | 0.14 ms | 0.29 ms | 1.39 ms | 2.96 ms |
+| `Ln` | 2.3 µs | 3.2 µs | 0.23 ms | 0.27 ms | 2.36 ms | 2.79 ms |
+| `Tanh` | 5.1 µs | 8.6 µs | 0.51 ms | 0.82 ms | 5.17 ms | 8.48 ms |
+| `Sigmoid` | 2.0 µs | 5.5 µs | 0.20 ms | 0.35 ms | 1.99 ms | 3.59 ms |
+| `Sqrt` | 0.5 µs | 1.3 µs | 43.0 µs | 86.8 µs | 0.44 ms | 0.89 ms |
+| `Relu` | 0.1 µs | 0.9 µs | 13.5 µs | 21.8 µs | 0.16 ms | 0.21 ms |
+| `Max` with a number | 0.3 µs | 1.0 µs | 31.5 µs | 22.1 µs | 0.33 ms | 0.21 ms |
+| `Less` than a number | 0.1 µs | 1.6 µs | 13.4 µs | 53.8 µs | 0.16 ms | 0.53 ms |
 
 Folds of a square matrix along one axis, on one thread:
 
 | `fold` | 32 x 32 | NumPy | 316 x 316 | NumPy | 1,000 x 1,000 | NumPy |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `Sum` down each column | 0.2 µs | 2.5 µs | 15.7 µs | 21.9 µs | 0.16 ms | 0.18 ms |
-| `Sum` along each row | 0.2 µs | 2.5 µs | 10.7 µs | 22.4 µs | 0.11 ms | 0.18 ms |
-| `Largest` down each column | 0.3 µs | 2.0 µs | 28.9 µs | 33.0 µs | 0.29 ms | 0.30 ms |
-| `Largest` along each row | 0.6 µs | 2.5 µs | 31.4 µs | 36.7 µs | 0.32 ms | 0.24 ms |
+| `Sum` down each column | 0.1 µs | 2.2 µs | 7.4 µs | 15.7 µs | 87.7 µs | 93.7 µs |
+| `Sum` along each row | 0.1 µs | 2.3 µs | 6.6 µs | 19.8 µs | 74.3 µs | 0.14 ms |
+| `Largest` down each column | 0.1 µs | 1.7 µs | 9.8 µs | 15.9 µs | 0.11 ms | 0.11 ms |
+| `Largest` along each row | 0.2 µs | 2.1 µs | 13.3 µs | 18.4 µs | 0.12 ms | 0.11 ms |
 
 Copies of a square matrix, on one thread. NumPy can also give a view without
 copying, and this library can't:
 
 | Copy | 32 x 32 | NumPy | 316 x 316 | NumPy | 1,000 x 1,000 | NumPy |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Exchange the axes | 0.5 µs | 0.7 µs | 43.5 µs | 26.5 µs | 0.50 ms | 0.49 ms |
-| Half of the rows | 0.2 µs | 0.5 µs | 8.8 µs | 8.3 µs | 79.4 µs | 0.11 ms |
-| Half of the columns | 0.2 µs | 0.8 µs | 11.7 µs | 12.5 µs | 89.9 µs | 0.12 ms |
-| Every second column | 0.3 µs | 0.7 µs | 21.5 µs | 11.8 µs | 0.22 ms | 0.11 ms |
-| Join two one under the other | 0.2 µs | 1.0 µs | 30.4 µs | 31.8 µs | 0.31 ms | 0.40 ms |
-| Join two side by side | 0.2 µs | 1.4 µs | 29.4 µs | 38.0 µs | 0.30 ms | 0.49 ms |
+| Exchange the axes | 0.5 µs | 0.8 µs | 45.3 µs | 33.7 µs | 0.59 ms | 0.50 ms |
+| Half of the rows | 0.1 µs | 0.6 µs | 6.6 µs | 7.3 µs | 69.3 µs | 60.7 µs |
+| Half of the columns | 0.2 µs | 0.7 µs | 8.2 µs | 9.6 µs | 78.9 µs | 71.9 µs |
+| Every second column | 0.3 µs | 0.7 µs | 22.7 µs | 12.8 µs | 0.22 ms | 0.12 ms |
+| Join two one under the other | 0.2 µs | 1.1 µs | 25.9 µs | 27.3 µs | 0.35 ms | 0.28 ms |
+| Join two side by side | 0.2 µs | 1.3 µs | 21.1 µs | 33.6 µs | 0.28 ms | 0.32 ms |
 
 One step of training a network with two layers, on one thread. NumPy's side is
 written by hand for this network, without a tape:
 
 | Rows, inputs, middle, outputs | Time | NumPy |
 | --- | ---: | ---: |
-| 32, 8, 16, 1 | 15.8 µs | 25.3 µs |
-| 128, 64, 64, 10 | 0.27 ms | 0.31 ms |
-| 512, 256, 128, 10 | 4.48 ms | 4.28 ms |
-| 1024, 784, 256, 10 | 47 ms | 39 ms |
+| 32, 8, 16, 1 | 9.7 µs | 19.8 µs |
+| 128, 64, 64, 10 | 0.13 ms | 0.15 ms |
+| 512, 256, 128, 10 | 1.83 ms | 1.82 ms |
+| 1024, 784, 256, 10 | 17 ms | 16 ms |
 
 One step of each optimizer, on one thread:
 
 | Step | 1,000 cells | NumPy | 100,000 cells | NumPy | 1,000,000 cells | NumPy |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `descent` | 0.2 µs | 1.3 µs | 33.8 µs | 44.8 µs | 0.36 ms | 0.70 ms |
-| `Momentum` | 0.5 µs | 2.3 µs | 68.1 µs | 78.9 µs | 0.70 ms | 1.28 ms |
-| `Adam` | 1.2 µs | 8.3 µs | 0.16 ms | 0.25 ms | 1.60 ms | 3.67 ms |
+| `descent` | 0.1 µs | 1.3 µs | 18.5 µs | 33.5 µs | 0.26 ms | 0.42 ms |
+| `Momentum` | 0.3 µs | 2.4 µs | 36.7 µs | 55.2 µs | 0.82 ms | 1.02 ms |
+| `Adam` | 1.2 µs | 9.3 µs | 0.13 ms | 0.27 ms | 2.05 ms | 4.29 ms |
 
 Run `./run bench` with `matmul`, `elementwise`, `functions`, `axes`, `moves`, `stacks`, `gradients` or `optimizers` for this library's
 times, and the Python files in [`benches`](benches) for NumPy's.
