@@ -1,0 +1,21 @@
+//! Finds a bill's prices, and then the line closest to some points.
+
+use tensor::{inverse, least_squares, solve, Error, Tensor};
+
+fn main() {
+    // Two orders of apples and bread, and what each cost.
+    let orders = Tensor::new(vec![2, 2], vec![3.0, 1.0, 1.0, 2.0]).unwrap();
+    let paid = Tensor::new(vec![2], vec![5.0, 5.0]).unwrap();
+    let prices = solve(&orders, &paid).unwrap();
+    println!("an apple costs {:.2}, bread costs {:.2}", prices.data()[0], prices.data()[1]);
+
+    // The second order is the first one twice, so the prices can't be told apart.
+    let twice = Tensor::new(vec![2, 2], vec![3.0, 1.0, 6.0, 2.0]).unwrap();
+    assert_eq!(inverse(&twice), Err(Error::Singular));
+
+    // Each row holds a place and a one, for the slope and the start.
+    let places = Tensor::new(vec![4, 2], vec![0.0, 1.0, 1.0, 1.0, 2.0, 1.0, 3.0, 1.0]).unwrap();
+    let heights = Tensor::new(vec![4], vec![1.1, 2.9, 5.1, 6.9]).unwrap();
+    let line = least_squares(&places, &heights).unwrap();
+    println!("y = {:.2}x + {:.2}", line.data()[0], line.data()[1]);
+}

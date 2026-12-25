@@ -1,0 +1,112 @@
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.matrices.specs use cell, item, number, unit
+from Rattle.matrices.types use Error as Fault, Matrix
+from Rattle.matrices.types.Error use InvalidPenalty, NoConvergence, NonFinite, NotPositive, Shape, Singular
+from Rattle.pivots.specs use Factored, Refused, Solves, numbers, place
+use Rattle.pivots.specs as pivot_specs
+use Rattle.singular.specs as singular_specs
+from Rattle.pivots.specs use Unknown
+from Rattle.singular.specs use counted, longer, usual
+from Rattle.singular.types use Svd
+from Rattle.tensors.specs use Passes, Unless
+from Rattle.tensors.types use Error, Tensor
+from Rattle.tensors.types.Error use Mismatch, NoConvergence as Unsettled, NonFinite as Endless, Singular as Dependent
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Float use Float
+from native.List use get_or, length
+from std.Bool use Bool
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub failed : Fault → Error
+failed Shape = Mismatch
+failed InvalidPenalty = Mismatch
+failed NotPositive = Dependent
+failed Singular = Dependent
+failed NonFinite = Endless
+failed NoConvergence = Unsettled
+
+abbrev pub Axes : List ℕ → Type 0
+Axes shape = (length shape ≡ 1) ⊎ (length shape ≡ 2)
+
+-- The cells of an array as a matrix. One axis makes a single column.
+abbrev pub Table : Tensor → Matrix → Type 0
+Table x matrix = (matrix.height ≡ get_or x.shape 0 0) × (matrix.width ≡ get_or x.shape 1 1) × (matrix.values ≡ x.values)
+
+abbrev pub Square : List ℕ → Type 0
+Square shape = (length shape ≡ 2) × (get_or shape 0 0 ≡ get_or shape 1 0)
+
+abbrev pub Paired : (a b : List ℕ) → Type 0
+Paired a b = (length a ≡ 2) × Axes b × (get_or a 0 0 ≡ get_or b 0 0)
+
+-- An error that the linear algebra library gives for the matrix, or none.
+abbrev pub Fails : (Matrix → Fault → Type 0) → Tensor → Option Error → Type 0
+Fails why x fault =
+    (fault ≡ None) ⊎ ((matrix : Matrix) × (error : Fault) × Table x matrix × why matrix error × (fault ≡ Some (failed error)))
+
+-- `solves` holds for the triangles of the matrix, which are `list` and `order`.
+abbrev pub Apart : Matrix → (List Float → List ℕ → Type 0) → Type 0
+Apart matrix solves =
+    (size : ℕ) × (list : List Float) × (order : List ℕ) × (odd : Bool) × Factored matrix size list order odd × solves list order
+
+-- Each column of `out` comes from the same column of `b`, forward through the
+-- lower triangle of `a` and backward through the upper one.
+abbrev pub Solved : (a b out : Tensor) → Type 0
+Solved a b out =
+    (left right answer : Matrix) × Table a left × Table b right × Table out answer × (out.shape ≡ b.shape)
+      × Apart left (λ list order. (j : ℕ) → j < right.width
+          → Solves left.height (numbers left.height list) (place order)
+              (λ i. number (cell right i j)) (λ i. number (cell answer i j)))
+
+abbrev pub Unsolved : (a b : Tensor) → Option Error → Type 0
+Unsolved a b = Unless (Square a.shape × Paired a.shape b.shape) Mismatch (Fails Refused a)
+
+-- The columns of the identity, solved the same way.
+abbrev pub Inverted : (a out : Tensor) → Type 0
+Inverted a out =
+    (left answer : Matrix) × Table a left × Table out answer × (out.shape ≡ a.shape)
+      × Apart left (λ list order. (j : ℕ) → j < left.height
+          → Solves left.height (numbers left.height list) (place order)
+              (λ i. number (unit i j)) (λ i. number (cell answer i j)))
+
+abbrev pub Uninverted : Tensor → Option Error → Type 0
+Uninverted a = Unless (Square a.shape) Mismatch (Fails Refused a)
+
+abbrev pub Determined : Tensor → Float → Type 0
+Determined a value = (matrix : Matrix) × Table a matrix × pivot_specs.Determined matrix value
+
+abbrev pub Undetermined : Tensor → Option Error → Type 0
+Undetermined a = Unless (Square a.shape) Mismatch (Fails Unknown a)
+
+-- The singular values and vectors of the array, with the usual cutoff.
+abbrev pub Split : Tensor → Svd → Type 0
+Split a svd =
+    (matrix : Matrix) × Table a matrix × singular_specs.Found matrix svd.values svd.left svd.right
+      × (number svd.cutoff ≡ usual (longer matrix) svd.values)
+
+abbrev pub Unsplit : Tensor → Option Error → Type 0
+Unsplit a = Unless (length a.shape ≡ 2) Mismatch (Fails singular_specs.Refused a)
+
+-- What comes from the singular values can fail too.
+abbrev pub Then : (Svd → Fault → Type 0) → Tensor → Option Error → Type 0
+Then why a fault =
+    Fails singular_specs.Refused a fault
+      ⊎ ((svd : Svd) × (error : Fault) × Split a svd × why svd error × (fault ≡ Some (failed error)))
+
+abbrev pub Nearest : (a b out : Tensor) → Type 0
+Nearest a b out = (svd : Svd) × Split a svd × (out.shape ≡ length out.values ∷ []) × singular_specs.Solved svd b.values out.values
+
+abbrev pub Unfitted : (a b : Tensor) → Option Error → Type 0
+Unfitted a b =
+    Unless (Paired a.shape b.shape × (length b.shape ≡ 1)) Mismatch (Then (λ svd. singular_specs.Unsolved svd b.values) a)
+
+abbrev pub Reversed : (a out : Tensor) → Type 0
+Reversed a out =
+    (svd : Svd) × (answer : Matrix) × Split a svd × Table out answer × (length out.shape ≡ 2) × singular_specs.Inverted svd answer
+
+abbrev pub Unreversed : Tensor → Option Error → Type 0
+Unreversed a = Unless (length a.shape ≡ 2) Mismatch (Then singular_specs.Uninverted a)
+
+abbrev pub Ranked : Tensor → ℕ → Type 0
+Ranked a count = (svd : Svd) × Split a svd × (count ≡ counted svd.cutoff svd.values (length svd.values))

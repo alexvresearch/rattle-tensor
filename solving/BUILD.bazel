@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "solving",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//tensors:tensors",
+        "@rattle_linear_algebra//matrices:matrices",
+        "@rattle_linear_algebra//pivots:pivots",
+        "@rattle_linear_algebra//singular:singular",
+        "@rattle//library/std",
+    ],
+)

@@ -51,14 +51,26 @@ first proof check covers the logic and the standard library too.
 
 Use an environment that can [build Rattle from source](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source)
 at [revision 3237c14](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56).
-Clone this repository beside your project. In your `MODULE.bazel`, declare it.
+Clone this repository and [Rattle Linear Algebra](https://github.com/alexvresearch/rattle-linear-algebra),
+which it uses, beside your project.
+
+```sh
+git clone --branch v0.4.0 https://github.com/alexvresearch/rattle-tensor.git
+git clone --branch v0.2.0 https://github.com/alexvresearch/rattle-linear-algebra.git
+```
+
+In your `MODULE.bazel`, declare both.
 
 ```starlark
 bazel_dep(name = "rattle")
-bazel_dep(name = "rattle_tensor", version = "0.3.1")
+bazel_dep(name = "rattle_tensor", version = "0.4.0")
 local_path_override(
     module_name = "rattle_tensor",
     path = "../rattle-tensor",
+)
+local_path_override(
+    module_name = "rattle_linear_algebra",
+    path = "../rattle-linear-algebra",
 )
 ```
 

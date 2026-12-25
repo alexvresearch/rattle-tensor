@@ -29,6 +29,12 @@ pub enum Error {
     Shape,
     /// Two arrays don't fit together.
     Mismatch,
+    /// Some columns are combinations of others, or are to within rounding.
+    Singular,
+    /// A number on the way to the answer is infinite or NaN.
+    NonFinite,
+    /// The method did not settle within its number of rounds.
+    NoConvergence,
 }
 
 #[derive(Clone, Debug, Drop, PartialEq)]

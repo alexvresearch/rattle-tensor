@@ -31,6 +31,8 @@ operation is proved as it is added.
 | Add, subtract, multiply or divide two arrays, with broadcasting | `combine` |
 | Take the larger or smaller cell, or compare two arrays | `combine` |
 | Apply `exp`, `ln`, `tanh`, `sqrt`, `sigmoid` or `relu` to each cell | `map` |
+| Solve equations, or find an inverse or a determinant | `solve`, `inverse`, `determinant` |
+| Fit more equations than unknowns, even if columns depend on each other | `least_squares`, `pseudo_inverse`, `rank` |
 | Exchange two axes, or transpose a matrix | `swap_axes` |
 | Take a range of an axis, with a step, or put it back | `slice`, `unslice` |
 | Take windows along an axis, or add them back up | `windows`, `unwindow` |
@@ -120,6 +122,19 @@ to tell whether two bits differ:
 1 0: 1.00 different
 1 1: 0.00 different
 ```
+
+## Solving equations
+
+[This example](examples/solve.rt) finds two prices from two bills, and then the
+line closest to four points. Run it with `./run examples/solve.rt`:
+
+```text
+an apple costs 1.00, bread costs 2.00
+y = 1.96x + 1.06
+```
+
+The work is done by [Rattle Linear Algebra](https://github.com/alexvresearch/rattle-linear-algebra),
+which `./run` fetches at a fixed commit. A tape can't record these calls yet.
 
 ## What the proofs say
 
@@ -274,6 +289,24 @@ The same steps written over the weights, on one thread. NumPy writes over them t
 | `Adam` | 100,000 | 0.12 ms | 0.27 ms |
 | `Adam` | 1,000,000 | 1.70 ms | 4.92 ms |
 
+Solving with random square matrices and one vector, and least squares for tall ones,
+on one thread. NumPy is faster at the large ones. These times are from the Apple M4
+Pro under translation too, with NumPy 2.3.5:
+
+| Call | Size | Time | NumPy |
+| --- | --- | ---: | ---: |
+| `solve` | 10 x 10 | 0.8 µs | 3.9 µs |
+| `solve` | 50 x 50 | 27.1 µs | 14.7 µs |
+| `solve` | 200 x 200 | 0.88 ms | 0.27 ms |
+| `solve` | 500 x 500 | 12.0 ms | 3.49 ms |
+| `inverse` | 10 x 10 | 1.3 µs | 3.8 µs |
+| `inverse` | 50 x 50 | 49.6 µs | 27.1 µs |
+| `inverse` | 200 x 200 | 2.26 ms | 0.90 ms |
+| `inverse` | 500 x 500 | 36.1 ms | 13.5 ms |
+| `least_squares` | 200 x 10 | 33.2 µs | 0.13 ms |
+| `least_squares` | 800 x 40 | 1.32 ms | 2.25 ms |
+| `least_squares` | 2000 x 100 | 19.3 ms | 17.3 ms |
+
 ### Several threads
 
 These are from another machine, an Apple M4 Pro that runs Linux for x86-64 in
@@ -299,7 +332,7 @@ Operations in place use several threads from 300,000 cells on. For 1,000,000 cel
 This is as fast as the thread pool of 0.2.1, which couldn't be proved in full, and
 up to three times as fast as 0.3.0, which started its threads for each call.
 
-Run `./run bench` with `matmul`, `elementwise`, `functions`, `axes`, `moves`, `in_place`, `stacks`, `gradients`, `images` or `optimizers` for this library's
+Run `./run bench` with `matmul`, `solving`, `elementwise`, `functions`, `axes`, `moves`, `in_place`, `stacks`, `gradients`, `images` or `optimizers` for this library's
 times, and the Python files in [`benches`](benches) for NumPy's.
 
 ## Contributing
@@ -311,7 +344,9 @@ read the [contribution guide](CONTRIBUTING.md) for local tests and proof checks.
 [Rattle DataFrame](https://github.com/alexvresearch/rattle-dataframe),
 [Rattle Parallel](https://github.com/alexvresearch/rattle-parallel) and
 [Rattle Machine Learning](https://github.com/alexvresearch/rattle-machine-learning)
-are separate libraries. This one doesn't depend on them.
+are separate libraries. This one doesn't depend on them. It uses
+[Rattle Linear Algebra](https://github.com/alexvresearch/rattle-linear-algebra)
+to solve equations.
 
 ## License
 

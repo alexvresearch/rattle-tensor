@@ -1,0 +1,179 @@
+//! Solving equations with arrays of two axes, on the linear algebra library.
+//!
+//! A contract names the exact 64-bit operations and their order. None claims
+//! how near a rounded result is to the real one.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use matrices::Matrix;
+use pivots::Lu;
+use singular::Svd;
+use tensors::{Error, Tensor};
+
+ghost { use Rattle.matrices.specs as matrix_specs };
+ghost { use Rattle.pivots.specs as pivot_specs };
+ghost { use Rattle.singular.specs as singular_specs };
+ghost { use Rattle.solving.specs as specs };
+ghost { use Rattle.tensors.specs as tensor_specs };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
+ghost { from RattleGenerated.Prelude use Err, Ok };
+
+ghost { from std.Bool use cond, false, true };
+ghost { from std.List use [], ◌∷◌ };
+ghost { from std.Path use ◌≡◌ };
+
+fn failed(error: matrices::Error) -> Error
+    ensures { result ≡ specs.failed error }
+{
+    match error {
+        matrices::Error::Shape | matrices::Error::InvalidPenalty => Error::Mismatch,
+        matrices::Error::NotPositive | matrices::Error::Singular => Error::Singular,
+        matrices::Error::NonFinite => Error::NonFinite,
+        matrices::Error::NoConvergence => Error::NoConvergence,
+    }
+}
+
+fn copied(values: &[f64]) -> Vec<f64>
+    ensures { result ≡ values.now }
+{ values.to_vec() }
+
+/// The rows and columns of an array. One axis makes a single column.
+fn table(x: &Tensor) -> Matrix
+    requires axes { specs.Axes x.now.shape }
+    ensures { specs.Table x.now result }
+{
+    let shape = x.shape();
+    let cols = if shape.len() == 2 { shape[1] } else { 1 };
+    let Ok(out) = Matrix::new(shape[0], cols, copied(x.data())) else { unreachable!() };
+    out
+}
+
+/// The matrix as an array, with one axis if it's `flat`.
+fn array(matrix: &Matrix, flat: bool) -> Tensor
+    requires narrow { flat ≡ true → matrix.now.width ≡ 1 }
+    ensures shape { result.shape ≡ cond flat (matrix.now.height ∷ []) (matrix.now.height ∷ matrix.now.width ∷ []) }
+    ensures values { result.values ≡ matrix.now.values }
+{
+    let mut shape = Vec::new();
+    shape.push(matrix.rows());
+    if !flat {
+        shape.push(matrix.cols());
+    }
+    let Ok(out) = Tensor::new(shape, copied(matrix.data())) else { unreachable!() };
+    out
+}
+
+fn square(shape: &[usize]) -> bool
+    ensures value { result ≡ true → specs.Square shape.now }
+    ensures told { result ≡ false → specs.Square shape.now → ⊥ }
+{
+    if shape.len() != 2 { return false; }
+    shape[0] == shape[1]
+}
+
+/// Whether `b` has one or two axes and the first is as long as that of `a`.
+fn paired(a: &[usize], b: &[usize]) -> bool
+    ensures value { result ≡ true → specs.Paired a.now b.now }
+    ensures told { result ≡ false → specs.Paired a.now b.now → ⊥ }
+{
+    if a.len() != 2 { return false; }
+    if b.len() != 1 && b.len() != 2 { return false; }
+    a[0] == b[0]
+}
+
+/// The array whose product with the square matrix `a` is `b`. `b` is a vector,
+/// or a matrix whose columns are solved one by one.
+///
+/// `Singular` if some columns of `a` are combinations of others, or are to
+/// within rounding.
+pub fn solve(a: &Tensor, b: &Tensor) -> Result<Tensor, Error>
+    ensures solved { (it : _) → result ≡ Ok it → specs.Solved a.now b.now it }
+    ensures told { tensor_specs.Told (specs.Unsolved a.now b.now) result }
+{
+    if !square(a.shape()) { return Err(Error::Mismatch); }
+    if !paired(a.shape(), b.shape()) { return Err(Error::Mismatch); }
+    let factor = match Lu::new(&table(a)) {
+        Ok(factor) => factor,
+        Err(error) => return Err(failed(error)),
+    };
+    let Ok(out) = factor.solve_matrix(&table(b)) else { unreachable!() };
+    Ok(array(&out, b.shape().len() == 1))
+}
+
+/// The matrix whose product with `a` is the identity.
+pub fn inverse(a: &Tensor) -> Result<Tensor, Error>
+    ensures inverted { (it : _) → result ≡ Ok it → specs.Inverted a.now it }
+    ensures told { tensor_specs.Told (specs.Uninverted a.now) result }
+{
+    if !square(a.shape()) { return Err(Error::Mismatch); }
+    match Lu::new(&table(a)) {
+        Ok(factor) => Ok(array(&factor.inverse(), false)),
+        Err(error) => Err(failed(error)),
+    }
+}
+
+/// The determinant, which is zero for a matrix that `solve` finds `Singular`.
+pub fn determinant(a: &Tensor) -> Result<f64, Error>
+    ensures value { (it : _) → result ≡ Ok it → specs.Determined a.now it }
+    ensures told { tensor_specs.Told (specs.Undetermined a.now) result }
+{
+    if !square(a.shape()) { return Err(Error::Mismatch); }
+    match pivots::determinant(&table(a)) {
+        Ok(value) => Ok(value),
+        Err(error) => Err(failed(error)),
+    }
+}
+
+/// The singular values and vectors of a matrix.
+fn split(a: &Tensor) -> Result<Svd, Error>
+    ensures split { (it : _) → result ≡ Ok it → specs.Split a.now it }
+    ensures told { tensor_specs.Told (specs.Unsplit a.now) result }
+{
+    if a.shape().len() != 2 { return Err(Error::Mismatch); }
+    match Svd::new(&table(a)) {
+        Ok(it) => Ok(it),
+        Err(error) => Err(failed(error)),
+    }
+}
+
+/// The vector whose product with `a` is nearest to the vector `b`. If several
+/// are, the shortest of them, so the columns may depend on each other.
+pub fn least_squares(a: &Tensor, b: &Tensor) -> Result<Tensor, Error>
+    ensures nearest { (it : _) → result ≡ Ok it → specs.Nearest a.now b.now it }
+    ensures told { tensor_specs.Told (specs.Unfitted a.now b.now) result }
+{
+    if !paired(a.shape(), b.shape()) { return Err(Error::Mismatch); }
+    if b.shape().len() != 1 { return Err(Error::Mismatch); }
+    let parts = match split(a) { Ok(it) => it, Err(error) => return Err(error) };
+    let out = match parts.solve(b.data()) {
+        Ok(it) => it,
+        Err(error) => return Err(failed(error)),
+    };
+    let mut shape = Vec::new();
+    shape.push(out.len());
+    let Ok(out) = Tensor::new(shape, out) else { unreachable!() };
+    Ok(out)
+}
+
+/// The Moore-Penrose inverse. Its product with a matrix solves least squares
+/// for each column.
+pub fn pseudo_inverse(a: &Tensor) -> Result<Tensor, Error>
+    ensures inverted { (it : _) → result ≡ Ok it → specs.Reversed a.now it }
+    ensures told { tensor_specs.Told (specs.Unreversed a.now) result }
+{
+    let parts = match split(a) { Ok(it) => it, Err(error) => return Err(error) };
+    let out = match parts.pseudo_inverse() {
+        Ok(it) => it,
+        Err(error) => return Err(failed(error)),
+    };
+    Ok(array(&out, false))
+}
+
+/// How many columns are not combinations of others, to within rounding.
+pub fn rank(a: &Tensor) -> Result<usize, Error>
+    ensures value { (it : _) → result ≡ Ok it → specs.Ranked a.now it }
+    ensures told { tensor_specs.Told (specs.Unsplit a.now) result }
+{
+    match split(a) { Ok(it) => Ok(it.rank()), Err(error) => Err(error) }
+}

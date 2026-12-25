@@ -9,6 +9,7 @@ stretching kernels,shapes
 tensors kernels,shapes,stretching,workers
 gradients kernels,shapes,slopes,stretching,tensors,workers
 tapes gradients,kernels,shapes,slopes,stretching,tensors,workers
+solving tensors,matrices,pivots,singular
 optimizers kernels,shapes,stretching,tensors,workers
 layers gradients,kernels,shapes,slopes,stretching,tapes,tensors,workers'
 
@@ -18,6 +19,11 @@ all=$(echo $names | tr ' ' ,)
 
 # Print the compiler's argument for each crate, and for the public one.
 links() {
+    echo "matrices=$PWD/linear-algebra/matrices/src/lib.rt,core,os,std"
+    echo "pivots=$PWD/linear-algebra/pivots/src/lib.rt,core,os,std,matrices"
+    echo "rotations=$PWD/linear-algebra/rotations/src/lib.rt,core,os,std,matrices"
+    echo "spectra=$PWD/linear-algebra/spectra/src/lib.rt,core,os,std,matrices,rotations"
+    echo "singular=$PWD/linear-algebra/singular/src/lib.rt,core,os,std,matrices,rotations,spectra"
     echo "$crates" | while read -r name uses; do
         echo "$name=$PWD/$name/src/lib.rt,core,os,std${uses:+,$uses}"
     done

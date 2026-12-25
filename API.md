@@ -44,6 +44,30 @@ says where the exact rules are.
 Dividing by zero gives an infinity or
 a NaN, as for any 64-bit float.
 
+## Solving equations
+
+These take arrays with two axes. `b` can also be a vector, an array with one axis.
+
+| Call | Result |
+| --- | --- |
+| `solve(&a, &b)` | The array whose product with the square matrix `a` is `b`, in the shape of `b`. Each column of a matrix `b` is solved on its own |
+| `inverse(&a)` | The matrix whose product with `a` is the identity |
+| `determinant(&a)` | The determinant. Zero where `solve` would give `Error::Singular` |
+| `least_squares(&a, &b)` | The vector whose product with `a` is nearest to the vector `b`. If several are, the shortest of them |
+| `pseudo_inverse(&a)` | The Moore-Penrose inverse. Its product with a matrix solves least squares for each column |
+| `rank(&a)` | How many columns are not combinations of others, to within rounding |
+
+| Error | When |
+| --- | --- |
+| `Error::Mismatch` | The shapes don't fit, or `a` isn't square where it has to be |
+| `Error::Singular` | Some columns are combinations of others, or are to within rounding. Only from `solve` and `inverse` |
+| `Error::NonFinite` | A number on the way to the answer is infinite or NaN |
+| `Error::NoConvergence` | The singular values didn't settle within 60 rounds. No matrix is known that does this |
+
+`solve` can give a far-off answer for a matrix that is close to singular, without an
+error. `least_squares`, `pseudo_inverse` and `rank` count a singular value as zero up to
+2^-52 times the largest one times the longer side.
+
 ## `Tape`
 
 Records operations on arrays. Each array has a place, counted from zero, and

@@ -8,6 +8,7 @@ rattle_library(
         "//layers:layers",
         "//optimizers:optimizers",
         "//shapes:shapes",
+        "//solving:solving",
         "//tapes:tapes",
         "//tensors:tensors",
         "//workers:workers",

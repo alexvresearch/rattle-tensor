@@ -1,0 +1,108 @@
+use solving::{determinant, inverse, least_squares, pseudo_inverse, rank, solve};
+use tensors::{Binary, Error, Tensor};
+
+fn array(shape: &[usize], values: &[f64]) -> Tensor {
+    Tensor::new(shape.to_vec(), values.to_vec()).unwrap()
+}
+
+/// Numbers between -1 and 1 that look random.
+fn noise(shape: &[usize], seed: u64) -> Tensor {
+    let count: usize = shape.iter().product();
+    let mut state = seed;
+    let mut values = Vec::new();
+    for _ in 0..count {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        values.push((state >> 11) as f64 / (1u64 << 52) as f64 - 1.0);
+    }
+    Tensor::new(shape.to_vec(), values).unwrap()
+}
+
+fn apart(a: &Tensor, b: &Tensor) -> f64 {
+    assert_eq!(a.shape(), b.shape());
+    a.data().iter().zip(b.data()).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max)
+}
+
+fn unit(n: usize) -> Tensor {
+    Tensor::new(vec![n, n], (0..n * n).map(|i| if i / n == i % n { 1.0 } else { 0.0 }).collect()).unwrap()
+}
+
+fn main() {
+    let a = array(&[2, 2], &[1.0, 2.0, 3.0, 4.0]);
+    assert!(apart(&solve(&a, &array(&[2], &[5.0, 11.0])).unwrap(), &array(&[2], &[1.0, 2.0])) < 1e-14);
+    assert!((determinant(&a).unwrap() + 2.0).abs() < 1e-14);
+    assert!(apart(&inverse(&a).unwrap(), &array(&[2, 2], &[-2.0, 1.0, 1.5, -0.5])) < 1e-14);
+    assert_eq!(rank(&a), Ok(2));
+
+    for n in [1, 2, 5, 30, 80] {
+        let a = noise(&[n, n], n as u64);
+        for shape in [vec![n], vec![n, 1], vec![n, 3], vec![n, 0]] {
+            let b = noise(&shape, 9);
+            let x = solve(&a, &b).unwrap();
+            assert_eq!(x.shape(), shape);
+            let cols = if shape.len() == 2 { shape[1] } else { 1 };
+            let back = a.matmul(&x.reshape(vec![n, cols]).unwrap()).unwrap();
+            assert!(apart(&back, &b.reshape(vec![n, cols]).unwrap()) < 1e-10);
+        }
+        let near = inverse(&a).unwrap();
+        assert!(apart(&a.matmul(&near).unwrap(), &unit(n)) < 1e-10);
+        assert!(apart(&near, &pseudo_inverse(&a).unwrap()) < 1e-8 * near.map(tensors::Unary::Abs).fold_all(tensors::Fold::Largest).max(1.0));
+        assert_eq!(rank(&a), Ok(n));
+    }
+
+    // A matrix without cells.
+    let none = array(&[0, 0], &[]);
+    assert_eq!(solve(&none, &array(&[0], &[])), Ok(array(&[0], &[])));
+    assert_eq!(inverse(&none), Ok(none.clone()));
+    assert_eq!((determinant(&none), rank(&none)), (Ok(1.0), Ok(0)));
+
+    // Dependent columns. All ones, and more columns than rows.
+    for (rows, cols) in [(40, 40), (60, 7), (7, 60)] {
+        let ones = Tensor::new(vec![rows, cols], vec![1.0; rows * cols]).unwrap();
+        assert_eq!(rank(&ones), Ok(1));
+        let x = least_squares(&ones, &Tensor::new(vec![rows], vec![3.0; rows]).unwrap()).unwrap();
+        assert!(apart(&x, &Tensor::new(vec![cols], vec![3.0 / cols as f64; cols]).unwrap()) < 1e-12);
+        if rows == cols {
+            assert_eq!(solve(&ones, &ones), Err(Error::Singular));
+            assert_eq!(inverse(&ones), Err(Error::Singular));
+            assert_eq!(determinant(&ones), Ok(0.0));
+        }
+    }
+
+    // A tall system. What is left over is at right angles to every column.
+    let a = noise(&[50, 6], 4);
+    let b = noise(&[50], 5);
+    let x = least_squares(&a, &b).unwrap();
+    assert_eq!(x.shape(), [6]);
+    let left = b.clone().reshape(vec![50, 1]).unwrap().combine(Binary::Sub, &a.matmul(&x.clone().reshape(vec![6, 1]).unwrap()).unwrap()).unwrap();
+    assert!(a.swap_axes(0, 1).unwrap().matmul(&left).unwrap().data().iter().all(|x| x.abs() < 1e-12));
+    let other = pseudo_inverse(&a).unwrap().matmul(&b.clone().reshape(vec![50, 1]).unwrap()).unwrap();
+    assert!(apart(&other.reshape(vec![6]).unwrap(), &x) < 1e-12);
+
+    // What doesn't fit.
+    let square = unit(3);
+    let wide = noise(&[2, 3], 1);
+    let cube = noise(&[3, 3, 3], 1);
+    let line = noise(&[3], 1);
+    for bad in [&wide, &cube, &line] {
+        assert_eq!(solve(bad, &line), Err(Error::Mismatch));
+        assert_eq!(inverse(bad), Err(Error::Mismatch));
+        assert_eq!(determinant(bad), Err(Error::Mismatch));
+    }
+    for bad in [&wide, &cube, &array(&[], &[1.0])] {
+        assert_eq!(solve(&square, bad), Err(Error::Mismatch));
+        assert_eq!(least_squares(&square, bad), Err(Error::Mismatch));
+    }
+    assert_eq!(least_squares(&square, &square), Err(Error::Mismatch));
+    for bad in [&cube, &line] {
+        assert_eq!(rank(bad), Err(Error::Mismatch));
+        assert_eq!(pseudo_inverse(bad), Err(Error::Mismatch));
+    }
+    for cell in [f64::NAN, f64::INFINITY] {
+        let bad = array(&[2, 2], &[1.0, cell, 0.0, 1.0]);
+        assert_eq!(solve(&bad, &unit(2)), Err(Error::NonFinite));
+        assert_eq!(inverse(&bad), Err(Error::NonFinite));
+        assert_eq!(determinant(&bad), Err(Error::NonFinite));
+        assert_eq!(rank(&bad), Err(Error::NonFinite));
+        assert_eq!(least_squares(&bad, &array(&[2], &[1.0, 1.0])), Err(Error::NonFinite));
+    }
+}

@@ -22,7 +22,8 @@ an explicit expected result in the crate's `tests/main.rt`.
 When a call meets a function's requirements, the library is proved to stay
 inside its slices, not to overflow an integer and not to panic. `shapes`,
 `kernels`, `slopes` and `stretching` use `#![total]`, so they are also proved to
-finish.
+finish. The proofs of `solving` rest on the contracts of the linear algebra library,
+and `./run prove` checks those as well.
 
 | Function | What its contract covers |
 | --- | --- |
@@ -45,6 +46,9 @@ finish.
 | `broadcast_to` | The shape is the one asked for, and each cell repeats the source cell at its index. |
 | `scale` | The shape is kept, and each cell is one rounded operation on its input. |
 | `sum` | Eight sums that each take every eighth cell, added in order from zero, and then the cells that are left. |
+| `solve`, `inverse` | The exact steps of elimination with row swaps: which row is swapped, every factor, and the two triangles that each column goes through. The shapes are the ones that the [API](API.md#solving-equations) states. |
+| `determinant` | The product of the diagonal after those steps, with the sign of the swaps, or zero if a column has no pivot. |
+| `least_squares`, `pseudo_inverse`, `rank` | The answer comes from the singular values and vectors that [Rattle Linear Algebra](https://github.com/alexvresearch/rattle-linear-algebra/blob/v0.2.0/CONTRIBUTING.md) specifies, with its usual cutoff. How near a result is to the real one is only tested, here and for `solve`. |
 | `slopes`, used by `Tape` | Each cell is the change in the result times the slope that `slopes/specs` writes down, with one rounding for each step. That these formulas are the derivatives is only tested, against small numeric steps. |
 | `gradients`, used by `Tape` | The change passes back through `slopes` for each cell. For broadcast operations, both arrays are repeated first and the result is summed back into the original shape. For `matmul`, it is the product with the other matrix, its axes exchanged. For a sum, each cell gets the change of its sum. For `join`, each array gets its own part. For `slice`, it is `unslice`, and the other way around. For `windows`, it is `unwindow`. For the largest or smallest cell along an axis, the cells equal to it are counted, and each gets the change over that count. `matmul_each` is as `matmul`, for each two matrices. |
 | `Tape` | Each operation adds one step and the array that it says, and changes nothing before them. `backward` starts with one at the given place. From there to the first array, each array that has a change passes it on as its step says, an array made by `constant` gets none, and changes that reach the same array are added in that order. |

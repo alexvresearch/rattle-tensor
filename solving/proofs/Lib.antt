@@ -1,0 +1,52 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.solving.crate.needs {𝓁} as goal
+use Rattle.solving.specs as specs
+use Rattle.singular.specs as singular_specs
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
+from Rattle.matrices.types use Error as Fault, Matrix
+from Rattle.singular.types use Svd
+from Rattle.tensors.specs use Told
+from Rattle.tensors.types use Error, Tensor
+from Rattle.tensors.types.Error use Mismatch
+from RattleGenerated.Prelude use Err, None, Ok, Result, Some
+from native.List use length, length-append, length-set
+from std.Logic use inl, inr
+from std.Path use ◌≡◌, ap, subst, sym
+
+pub ruleset default_tactic = (auto, length-append, length-set)
+
+pub copied-returns : goal.copied-returns-goal
+copied-returns known = all_equal same-number _ _ known.to_vec.ensures.value
+
+-- The error of a call that gave one.
+told : {A : Type 0} (P : A → Type 0) (Q : Fault → Type 0) (result : Result A Fault) (error : Fault)
+    → elim result [ Err it ↦ Q it | Ok it ↦ P it ] → result ≡ Err error → Q error
+told P Q result error known is = subst (λ it. elim it [ Err it ↦ Q it | Ok it ↦ P it ]) is known
+
+pub least_squares-returns-in-Err-2-clause-told : goal.least_squares-returns-in-Err-2-clause-told-goal
+least_squares-returns-in-Err-2-clause-told known =
+    let svd = known.in-Ok.field-0 in
+    let error = known.in-Err-solve.field-0 in
+    let paired : specs.Paired known.args.a.now.shape known.args.b.now.shape = grind_qf in
+    let single : length known.args.b.now.shape ≡ 1 = grind_qf in
+    let why : singular_specs.Unsolved svd known.args.b.now.values error =
+      subst (λ it. singular_specs.Unsolved svd it error) known.data.ensures.value
+        (told _ (singular_specs.Unsolved svd known.data.result.now) known.solve.result error known.solve.ensures.told known.in-Err-solve.is) in
+    inr ((paired, single), inr (svd, error, known.split.ensures.split svd known.in-Ok.is, why, ap Some known.failed.ensures.value))
+
+-- An array that splits has two axes.
+split-axes : (a : Tensor) (result : Result Svd Error) (svd : Svd) → Told (specs.Unsplit a) result → result ≡ Ok svd → length a.shape ≡ 2
+split-axes a result svd known is = let fine : specs.Unsplit a None = subst (Told (specs.Unsplit a)) is known in elim fine [
+  | inl bad ↦ absurd (let no : None ≡ Some Mismatch = bad.1 in grind only no)
+  | inr good ↦ good.0
+  ]
+
+pub pseudo_inverse-returns-in-Err-2-clause-told : goal.pseudo_inverse-returns-in-Err-2-clause-told-goal
+pseudo_inverse-returns-in-Err-2-clause-told known =
+    let svd = known.in-Ok.field-0 in
+    let error = known.in-Err-pseudo_inverse.field-0 in
+    let axes = split-axes known.args.a.now known.split.result svd known.split.ensures.told known.in-Ok.is in
+    let why = told _ (singular_specs.Uninverted svd) known.pseudo_inverse.result error known.pseudo_inverse.ensures.told known.in-Err-pseudo_inverse.is in
+    inr (axes, inr (svd, error, known.split.ensures.split svd known.in-Ok.is, why, ap Some known.failed.ensures.value))
