@@ -74,6 +74,7 @@ fn main() {
     stacks();
     sums_to();
     unslices();
+    windows();
     println!("tensors ok");
 }
 
@@ -358,4 +359,58 @@ fn unslices() {
     assert_eq!(a.unslice(2, 0, 3, 2, vec![2, 3]), Err(Error::Mismatch));
     let none = Tensor::new(vec![0, 2], vec![]).unwrap();
     assert_eq!(none.unslice(0, 0, 0, 1, vec![usize::MAX, 2]), Err(Error::Shape));
+}
+
+/// Windows and their reverse, beside slow versions that go cell by cell.
+fn windows() {
+    for shape in [vec![7], vec![4, 5], vec![2, 5, 3], vec![3, 0, 2], vec![2, 3, 1, 4], vec![0, 3]] {
+        let cells = shape.iter().product::<usize>();
+        let a = Tensor::new(shape.clone(), (0..cells).map(|i| (i as f64 * 0.7).sin()).collect()).unwrap();
+        for axis in 0..shape.len() {
+            for size in 0..=shape[axis] + 1 {
+                for step in [0, 1, 2, 3, 9, usize::MAX] {
+                    let got = a.windows(axis, size, step);
+                    if size == 0 || size > shape[axis] || step == 0 {
+                        assert_eq!(got, Err(Error::Mismatch));
+                        continue;
+                    }
+                    let got = got.unwrap();
+                    let count = (shape[axis] - size) / step + 1;
+                    let mut to = shape.clone();
+                    to[axis] = count;
+                    to.push(size);
+                    assert_eq!(got.shape(), &to[..]);
+                    let place = |index: &[usize]| index.iter().zip(&shape).fold(0, |at, (i, n)| at * n + i);
+                    let mut sums = vec![0.0; cells];
+                    for cell in 0..got.data().len() {
+                        let mut index = index_of(&to, cell);
+                        let j = index.pop().unwrap();
+                        index[axis] = index[axis] * step + j;
+                        assert_eq!(got.data()[cell], a.data()[place(&index)]);
+                    }
+                    // Windows further along come later in the list, for each place.
+                    for cell in 0..got.data().len() {
+                        let mut index = index_of(&to, cell);
+                        let j = index.pop().unwrap();
+                        index[axis] = index[axis] * step + j;
+                        sums[place(&index)] += got.data()[cell];
+                    }
+                    let back = got.unwindow(axis, step, shape.clone()).unwrap();
+                    assert_eq!(back.shape(), &shape[..]);
+                    assert_eq!(back.data(), &sums[..]);
+                }
+            }
+        }
+        assert_eq!(a.windows(shape.len(), 1, 1), Err(Error::Mismatch));
+    }
+    let a = Tensor::new(vec![3, 2], vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]).unwrap();
+    assert_eq!(a.unwindow(0, 1, vec![4]).unwrap().data(), [1.0, 5.0, 9.0, 6.0]);
+    assert_eq!(a.unwindow(0, 3, vec![9]).unwrap().data(), [1.0, 2.0, 0.0, 3.0, 4.0, 0.0, 5.0, 6.0, 0.0]);
+    for (axis, step, shape) in [(0, 1, vec![5]), (0, 0, vec![4]), (1, 1, vec![4]), (0, 1, vec![4, 2]), (0, 1, vec![1]), (0, 1, vec![])] {
+        assert_eq!(a.unwindow(axis, step, shape), Err(Error::Mismatch));
+    }
+    let none = Tensor::new(vec![3, 0], vec![]).unwrap();
+    assert_eq!(none.unwindow(0, 1, vec![4]), Err(Error::Mismatch));
+    let none = Tensor::new(vec![0, 1, usize::MAX, 2], vec![]).unwrap();
+    assert_eq!(none.unwindow(1, 1, vec![0, 2, usize::MAX]), Err(Error::Shape));
 }
