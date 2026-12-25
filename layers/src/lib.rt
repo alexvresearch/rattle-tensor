@@ -91,6 +91,52 @@ pub fn mean_squares(tape: &mut Tape, guess: usize, want: usize) -> Result<usize,
     average(tape, squares, count_of(count))
 }
 
+/// The mean along an axis that has `count` cells.
+fn mean_along(tape: &mut Tape, x: usize, axis: usize, count: usize) -> Result<usize, Error>
+    ensures recorded { (at : _) → result ≡ Ok at → specs.MeanAlong x axis count tape.old tape.new at }
+    ensures told { tensor_specs.Told (specs.Unmeant x axis count tape.old) result }
+    ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
+{
+    let total = match tape.sum(x, axis) { Ok(it) => it, Err(error) => return Err(error) };
+    let by = match single(count_of(count)) { Ok(it) => it, Err(error) => return Err(error) };
+    let by = tape.constant(by);
+    tape.combine(Binary::Div, total, by)
+}
+
+/// The square root of the mean square along an axis plus a small number.
+fn size_along(tape: &mut Tape, x: usize, axis: usize, count: usize, small: f64) -> Result<usize, Error>
+    ensures recorded { (at : _) → result ≡ Ok at → specs.SizeAlong x axis count small tape.old tape.new at }
+    ensures told { tensor_specs.Told (specs.Unsized x axis count small tape.old) result }
+    ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
+{
+    let squares = match tape.combine(Binary::Mul, x, x) { Ok(it) => it, Err(error) => return Err(error) };
+    let mean = match mean_along(tape, squares, axis, count) { Ok(it) => it, Err(error) => return Err(error) };
+    let small = match single(small) { Ok(it) => it, Err(error) => return Err(error) };
+    let small = tape.constant(small);
+    let sum = match tape.combine(Binary::Add, mean, small) { Ok(it) => it, Err(error) => return Err(error) };
+    tape.map(Unary::Sqrt, sum)
+}
+
+/// Layer normalization over the last axis. The cells along it lose their mean
+/// and are divided by the square root of their variance plus `small`, usually
+/// 0.00001. Then they are multiplied by `gain`, and `start` is added.
+pub fn layer_norm(tape: &mut Tape, x: usize, gain: usize, start: usize, small: f64) -> Result<usize, Error>
+    ensures recorded { (at : _) → result ≡ Ok at → specs.LayerNorm x gain start small tape.old tape.new at }
+    ensures told { tensor_specs.Told (specs.Unnormed x gain start small tape.old) result }
+    ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
+{
+    let shape = match tape.value(x) { Some(it) => it.shape(), None => return Err(Error::Mismatch) };
+    if shape.len() == 0 { return Err(Error::Mismatch); }
+    let axis = shape.len() - 1;
+    let count = shape[axis];
+    let mean = match mean_along(tape, x, axis, count) { Ok(it) => it, Err(error) => return Err(error) };
+    let away = match tape.combine(Binary::Sub, x, mean) { Ok(it) => it, Err(error) => return Err(error) };
+    let size = match size_along(tape, away, axis, count, small) { Ok(it) => it, Err(error) => return Err(error) };
+    let even = match tape.combine(Binary::Div, away, size) { Ok(it) => it, Err(error) => return Err(error) };
+    let wide = match tape.combine(Binary::Mul, even, gain) { Ok(it) => it, Err(error) => return Err(error) };
+    tape.combine(Binary::Add, wide, start)
+}
+
 /// The mean cross-entropy between rows of scores and rows of shares that add up
 /// to one, such as a one at the right class. The scores may have any size.
 /// Tables of different shapes are refused.

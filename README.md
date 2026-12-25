@@ -43,7 +43,7 @@ operation is proved as it is added.
 | Add up all cells | `sum` |
 | Find the shape that two shapes broadcast to | `broadcast` |
 | Record operations and find the gradient of each input | `Tape` |
-| Record a dense layer or a loss | `dense`, `mean_squares`, `cross_entropy` |
+| Record a dense layer, layer normalization or a loss | `dense`, `layer_norm`, `mean_squares`, `cross_entropy` |
 | Turn scores into shares, or make random weights | `softmax`, `random` |
 | Change weights along their gradients | `descent`, `Momentum`, `Adam` |
 | Do that without new memory, on several threads | `descent_in_place`, and `step_in_place` of `Momentum` and `Adam` |

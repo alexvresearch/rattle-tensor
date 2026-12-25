@@ -1,5 +1,5 @@
-from Prim.Native.Nat use bit_or, bit_xor, suc, zero, ℕ, ◌+◌, ◌*◌, ◌%◌, ◌/◌, ◌^◌, ◌<◌
-from Rattle.kernels.types use Add, Binary, Div, Exp, Largest, Ln, Mul, Sub, Sum, Unary
+from Prim.Native.Nat use bit_or, bit_xor, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌^◌, ◌<◌
+from Rattle.kernels.types use Add, Binary, Div, Exp, Largest, Ln, Mul, Sqrt, Sub, Sum, Unary
 from Rattle.tapes.specs use Adds, Combines, Maps, Multiplies, Reads, Recorded, Unadds, Uncombines, Unmapped, Unmultiplies
 from Rattle.tapes.types use Along, Cells, Fixed, Pairs, Product, Step, Tape
 from Rattle.tensors.specs use After, Combined, Counts, Folded, Folds, Passes, Unfolded, Unless
@@ -59,6 +59,32 @@ MeanSquares guess want old new at =
       × Paired Sub guess want old one miss × Paired Mul miss miss one two squares
       × (number count ≡ number (of_int binary64 (pos (length first.values)))) × Average squares count two new at
 
+abbrev pub MeanAlong : (x axis count : ℕ) (old new : Tape) (at : ℕ) → Type 0
+MeanAlong x axis count old new at =
+    (by : Float) × (one : Tape) × (two : Tape) × (total : ℕ) × (under : ℕ)
+      × (number by ≡ number (of_int binary64 (pos count)))
+      × Added axis x old one total × Constant (Single by) one two under × Paired Div total under two new at
+
+-- The root of the mean of the squares plus `small`.
+abbrev pub SizeAlong : (x axis count : ℕ) (small : Float) (old new : Tape) (at : ℕ) → Type 0
+SizeAlong x axis count small old new at =
+    (one : Tape) × (two : Tape) × (three : Tape) × (four : Tape) × (squares : ℕ) × (mean : ℕ) × (more : ℕ) × (sum : ℕ)
+      × Paired Mul x x old one squares × MeanAlong squares axis count one two mean
+      × Constant (Single small) two three more × Paired Add mean more three four sum × Applied Sqrt sum four new at
+
+-- Along the last axis, the cells less their mean over the root of their variance.
+abbrev pub NormAlong : (x axis count gain start : ℕ) (small : Float) (old new : Tape) (at : ℕ) → Type 0
+NormAlong x axis count gain start small old new at =
+    (t1 : Tape) × (t2 : Tape) × (t3 : Tape) × (t4 : Tape) × (t5 : Tape)
+      × (mean : ℕ) × (away : ℕ) × (size : ℕ) × (even : ℕ) × (wide : ℕ)
+      × MeanAlong x axis count old t1 mean × Paired Sub x mean t1 t2 away × SizeAlong away axis count small t2 t3 size
+      × Paired Div away size t3 t4 even × Paired Mul even gain t4 t5 wide × Paired Add wide start t5 new at
+
+abbrev pub LayerNorm : (x gain start : ℕ) (small : Float) (old new : Tape) (at : ℕ) → Type 0
+LayerNorm x gain start small old new at =
+    (table : Tensor) × (get_elem? old.values x ≡ Some table) × (0 < length table.shape)
+      × NormAlong x (length table.shape - 1) (get_or table.shape (length table.shape - 1) 0) gain start small old new at
+
 -- The logarithm of each share is its score less the largest score in the row,
 -- less the logarithm of the sum of `exp` of those.
 abbrev pub CrossEntropy : (scores want : ℕ) (old new : Tape) (at : ℕ) → Type 0
@@ -108,6 +134,34 @@ Unsquared guess want old =
     Unless (Alike guess want old.values) Mismatch
       (Then (Uncombines guess want old.values) (Paired Sub guess want old) (λ one miss.
         Then (Uncombines miss miss one.values) (Paired Mul miss miss one) (λ two squares. Unaveraged squares two)))
+
+abbrev pub Unmeant : (x axis count : ℕ) (old : Tape) → Option Error → Type 0
+Unmeant x axis count old =
+    Then (Unadds axis x old.values) (Added axis x old) (λ one total fault.
+      (by : Float) × (two : Tape) × (under : ℕ) × (number by ≡ number (of_int binary64 (pos count)))
+        × Constant (Single by) one two under × Uncombines total under two.values fault)
+
+abbrev pub Unsized : (x axis count : ℕ) (small : Float) (old : Tape) → Option Error → Type 0
+Unsized x axis count small old =
+    Then (Uncombines x x old.values) (Paired Mul x x old) (λ one squares.
+      Then (Unmeant squares axis count one) (MeanAlong squares axis count one) (λ two mean fault.
+        (three : Tape) × (more : ℕ) × Constant (Single small) two three more
+          × Then (Uncombines mean more three.values) (Paired Add mean more three) (λ four sum. Unmapped sum four.values) fault))
+
+abbrev pub Unalong : (x axis count gain start : ℕ) (small : Float) (old : Tape) → Option Error → Type 0
+Unalong x axis count gain start small old =
+    Then (Unmeant x axis count old) (MeanAlong x axis count old) (λ t1 mean.
+      Then (Uncombines x mean t1.values) (Paired Sub x mean t1) (λ t2 away.
+        Then (Unsized away axis count small t2) (SizeAlong away axis count small t2) (λ t3 size.
+          Then (Uncombines away size t3.values) (Paired Div away size t3) (λ t4 even.
+            Then (Uncombines even gain t4.values) (Paired Mul even gain t4) (λ t5 wide. Uncombines wide start t5.values)))))
+
+-- The array needs an axis. Then the first step that fails gives its error.
+abbrev pub Unnormed : (x gain start : ℕ) (small : Float) (old : Tape) → Option Error → Type 0
+Unnormed x gain start small old =
+    Reads x old.values (λ table.
+      Unless (0 < length table.shape) Mismatch
+        (Unalong x (length table.shape - 1) (get_or table.shape (length table.shape - 1) 0) gain start small old))
 
 abbrev pub Uncrossed : (scores want : ℕ) (old : Tape) → Option Error → Type 0
 Uncrossed scores want old =

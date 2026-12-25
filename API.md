@@ -73,12 +73,13 @@ gradient through `largest` or `smallest` is NaN too.
 
 ## Layers and losses
 
-The first three record operations on a tape and return the place of the result.
+The first four record operations on a tape and return the place of the result.
 After an error, the tape may hold some arrays that the result didn't get to use.
 
 | Call | Result |
 | --- | --- |
 | `dense(&mut tape, x, weights, start, threads)` | `x` times `weights`, plus `start` |
+| `layer_norm(&mut tape, x, gain, start, small)` | `x` less its mean along the last axis, over the square root of its variance there plus `small`, usually 0.00001. Then that times `gain`, plus `start`. `Error::Mismatch` if `x` has no axes |
 | `mean_squares(&mut tape, guess, want)` | The mean squared difference between two tables of the same shape |
 | `cross_entropy(&mut tape, scores, want)` | The mean over rows of the cross-entropy between scores and wanted shares. Each row of `want` should add up to one. Large scores don't overflow |
 | `softmax(&scores)` | Each row of a table as shares that add up to about one |

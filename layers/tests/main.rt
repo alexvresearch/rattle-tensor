@@ -1,6 +1,6 @@
-use layers::{cross_entropy, dense, mean_squares, random, softmax};
+use layers::{cross_entropy, dense, layer_norm, mean_squares, random, softmax};
 use tapes::Tape;
-use tensors::{Error, Tensor, Unary};
+use tensors::{Binary, Error, Tensor, Unary};
 
 fn table(rows: usize, cols: usize, values: Vec<f64>) -> Tensor {
     Tensor::new(vec![rows, cols], values).unwrap()
@@ -13,7 +13,57 @@ fn near(got: &[f64], want: &[f64], by: f64) {
     }
 }
 
+/// The sum of squares of a normalized stack with known weights on each cell.
+fn normal(inputs: &[Tensor]) -> (Tape, [usize; 3], usize, usize) {
+    let mut tape = Tape::new();
+    let at = [0, 1, 2].map(|i| tape.input(inputs[i].clone()));
+    let out = layer_norm(&mut tape, at[0], at[1], at[2], 0.01).unwrap();
+    let mix = tape.constant(random(vec![2, 3, 4], 1.0, 9).unwrap());
+    let mut total = tape.combine(Binary::Mul, out, mix).unwrap();
+    for axis in 0..3 { total = tape.sum(total, axis).unwrap(); }
+    (tape, at, out, total)
+}
+
+fn layer_norms() {
+    // One row with mean 2 and variance 2/3, and a row of equal cells.
+    let mut tape = Tape::new();
+    let x = tape.input(table(2, 3, vec![1.0, 2.0, 3.0, 7.0, 7.0, 7.0]));
+    let one = tape.input(table(1, 3, vec![1.0; 3]));
+    let none = tape.input(table(1, 3, vec![0.0; 3]));
+    let out = layer_norm(&mut tape, x, one, none, 1e-5).unwrap();
+    let far = 1.0 / (2.0 / 3.0 + 1e-5f64).sqrt();
+    near(tape.value(out).unwrap().data(), &[-far, 0.0, far, 0.0, 0.0, 0.0], 1e-15);
+
+    let inputs = [random(vec![2, 3, 4], 2.0, 5).unwrap(), random(vec![4], 1.0, 6).unwrap(), random(vec![4], 1.0, 7).unwrap()];
+    let (tape, at, out, total) = normal(&inputs);
+    assert_eq!(tape.value(out).unwrap().shape(), [2, 3, 4]);
+    let grads = tape.backward(total, 1).unwrap();
+    for place in 0..3 {
+        let grad = grads[at[place]].as_ref().unwrap();
+        for i in 0..inputs[place].data().len() {
+            let moved = |by: f64| {
+                let mut inputs = inputs.clone();
+                inputs[place].data_mut()[i] += by;
+                let (tape, _, _, total) = normal(&inputs);
+                tape.value(total).unwrap().data()[0]
+            };
+            let slope = (moved(1e-6) - moved(-1e-6)) / 2e-6;
+            assert!((slope - grad.data()[i]).abs() < 1e-7, "input {place}, cell {i}: {} against {slope}", grad.data()[i]);
+        }
+    }
+
+    let mut tape = Tape::new();
+    let single = tape.input(Tensor::new(vec![], vec![1.0]).unwrap());
+    let row = tape.input(table(1, 3, vec![1.0; 3]));
+    let two = tape.input(table(1, 2, vec![1.0; 2]));
+    assert_eq!(layer_norm(&mut tape, single, single, single, 0.1), Err(Error::Mismatch));
+    assert_eq!(layer_norm(&mut tape, 9, row, row, 0.1), Err(Error::Mismatch));
+    assert_eq!(layer_norm(&mut tape, row, two, row, 0.1), Err(Error::Mismatch));
+    assert_eq!(layer_norm(&mut tape, row, row, 99, 0.1), Err(Error::Mismatch));
+}
+
 fn main() {
+    layer_norms();
     // One dense layer with known numbers.
     let mut tape = Tape::new();
     let x = tape.input(table(2, 2, vec![1.0, 2.0, 3.0, 4.0]));
