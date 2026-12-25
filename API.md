@@ -92,7 +92,7 @@ After an error, the tape may hold some arrays that the result didn't get to use.
 | `mean_squares(&mut tape, guess, want)` | The mean squared difference between two tables of the same shape |
 | `cross_entropy(&mut tape, scores, want)` | The mean over rows of the cross-entropy between scores and wanted shares. Each row of `want` should add up to one. Large scores don't overflow |
 | `softmax(&scores)` | Each row of a table as shares that add up to about one |
-| `random(shape, limit, seed)` | Numbers between `-limit` and `limit`. The same seed gives the same numbers. Not for secrets |
+| `random(shape, limit, seed)` | Numbers from `-limit` to `limit`. The same seed gives the same numbers. Not for secrets |
 
 Both losses give `Error::Mismatch` if the two tables have different shapes, even if the shapes would broadcast.
 

@@ -1,9 +1,11 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 pub mod Images
+pub mod Numbers
 from Rattle.layers.specs use framed
 from Rattle.layers.crate.proofs.Images use
     chain-same, columns-framed, four, framed-same, inside-2, inside-3, inside-4, inside-6, one-less, parted, patch-cell, rows-framed, unpacked
+from Rattle.layers.crate.proofs.Numbers use inside-limit
 use Rattle.layers.crate.needs {𝓁} as goal
 use Rattle.layers.specs as specs
 use Rattle.kernels.specs as kernel_specs
@@ -257,6 +259,11 @@ each-next gives i out x before now =
           | inr new ↦ ap kernel_specs.number (last-item out x k (omega only (new, long))) ∙ now ∙ ap gives (sym new)
           ] )
 
+pub cell-returns-clause-inside : goal.cell-returns-clause-inside-goal
+cell-returns-clause-inside known fine =
+    let value : kernel_specs.number known.from_bits-2.result ≡ specs.scaled known.args.bits known.args.limit = grind_qf in
+    inside-limit known.args.bits known.args.limit known.from_bits-2.result known.ranges.bits known.ranges.limit.0 value fine
+
 pub random-loop-cells-preserved : goal.random-loop-cells-preserved-goal
 random-loop-cells-preserved known =
     let cells = known.loop-cells.cells in
@@ -272,6 +279,17 @@ random-loop-cells-preserved known =
     record {
       inside = let test = known.loop-cells-test.is in let now = known.len.ensures.value in omega only (long, test, now);
       state = state ∙ ap (specs.stepped seed) (sym long);
+      small = λ fine k less.
+        subst (λ it. specs.Inside_limit limit (kernel_specs.item it k)) (sym pushed)
+          (let cases : (k < length cells) ⊎ (k ≡ length cells) = omega only (less, long) in
+           elim cases [
+             | inl old ↦ subst (specs.Inside_limit limit) (sym (get_or-append cells [ known.cell.result ] kernel_specs.none k old)) (known.loop-cells.invariant.small fine k old)
+             | inr last ↦
+                 subst (specs.Inside_limit limit)
+                   (sym (get_or-append_right cells [ known.cell.result ] kernel_specs.none k (omega only last)
+                     ∙ ap (λ it. kernel_specs.item [ known.cell.result ] it) (let it : k - length cells ≡ 0 = omega only last in it)))
+                   (known.cell.ensures.inside fine)
+             ]);
       each = subst (λ n. kernel_specs.Each (specs.cell seed limit) n known.borrow-push.new) (sym long)
         (subst (kernel_specs.Each (specs.cell seed limit) (suc (length cells))) (sym pushed)
           (each-next (specs.cell seed limit) (length cells) cells known.cell.result known.loop-cells.invariant.each new));

@@ -17,6 +17,9 @@ from RattleIntegers.Integer use pos
 from native.List use drop, get_elem?, get_or, length, set, take
 from native.Bool use ltb
 from std.Bool use cond
+from RattleIeee.Compare use le
+from RattleIeee.Float use fin, inf, nan, with_sign
+from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
@@ -419,6 +422,15 @@ Pooled op x size step old new at =
           → number (item out.values (place out.shape (n ∷ ch ∷ r ∷ z ∷ []))) ≡ op (listed (rows n ch r z) size))
 
 -- ---- Random numbers
+
+abbrev pub finite : Float → Bool
+finite (fin _ _ _) = true
+finite (inf _) = false
+finite (nan _ _ _) = false
+
+-- `x` without its sign is at most `limit` without its sign.
+abbrev pub Inside_limit : (limit x : Float) → Type 0
+Inside_limit limit x = le (with_sign false x) (with_sign false limit) ≡ true
 
 -- The state after `count` numbers.
 abbrev pub stepped : (seed count : ℕ) → ℕ

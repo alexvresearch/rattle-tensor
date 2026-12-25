@@ -1,0 +1,147 @@
+-- A random number is never larger than its limit. Each step rounds a value that
+-- lies between two values the format holds, and rounding keeps the order.
+
+use Rattle.layers.specs as specs
+use Rattle.kernels.specs as kernel_specs
+use Prim.Native.Nat as N
+use reals.Rational.Rat
+from Prim.Native.Nat use bit_or, ℕ, ◌^◌
+from RattleFloats.Ieee use Float, binary64, fin, fits, inf, mul, nan, of_bits, sub, with_sign
+from RattleFloats.Proofs.Bounds use T_of_true, true_of_T
+from RattleFloats.Proofs.ErrorFree use Good, Good-neg, Held-val, canonicalize_finite, mul_good, sub_good
+from RattleFloats.Proofs.FloatOps use InRange, abs_val, le_iff, mul_val
+from RattleFloats.Proofs.Fractions use //_same, nat-mul-//
+from RattleFloats.Proofs.Patterns use Good_in_range, of_bits_normal, of_bits_power, with_exponent
+from RattleFloats.Proofs.Rounding use fl-neg, fl_mono, fl_of_steps
+from RattleFloats.Solve.Rat use atom, follows, lin, ◌&◌, ◌✕◌
+from RattleFloats.Support.Numbers use T, pow_pos
+from RattleFloats.Value use IsFinite, fl, step, val
+from native.Nat use div-lt_iff_lt-mul
+from reals.Rational.Rat use abs, nat, ℚ, 𝟘, ◌*◌, ◌-◌, ◌//◌, ◌≤◌
+from reals.Rational.RatLaws use //_nonneg, nat_mono, ℚ_algebra, ≤_trans
+from reals.Solver.Order use abs-mul, abs-≤, abs_nonneg, neg-≤-abs, ≤-abs
+from std.Bool use false, true
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, subst, subst₂, sym
+
+-- Rounding a value between `-most` and `most`, when the format holds `most`.
+kept : (most x : ℚ) → fl binary64 most ≡ most → Rat.neg most ≤ x → x ≤ most → (Rat.neg most ≤ fl binary64 x) × (fl binary64 x ≤ most)
+kept most x held low high =
+    ( subst (λ it. it ≤ fl binary64 x) (fl-neg binary64 most ∙ ap Rat.neg held) (fl_mono binary64 (Rat.neg most) x low)
+    , subst (λ it. fl binary64 x ≤ it) held (fl_mono binary64 x most high) )
+
+-- 2 ^ 51 steps at the exponent of the numbers from one to two.
+halves : nat (2 ^ 51) * step binary64 1022 ≡ 1 // 2
+halves = nat-mul-// (2 ^ 51) (2 ^ 1022) (2 ^ 1074) ∙ //_same _ _ _ _ (pow_pos 1074) omega omega
+
+half-held : fl binary64 (1 // 2) ≡ 1 // 2
+half-held =
+    let is : nat 1 * step binary64 1073 ≡ 1 // 2 = nat-mul-// 1 (2 ^ 1073) (2 ^ 1074) ∙ //_same _ _ _ _ (pow_pos 1074) omega omega in
+    subst (λ it. fl binary64 it ≡ it) is (fl_of_steps binary64 1 1073 omega)
+
+one-held : fl binary64 (1 // 1) ≡ 1 // 1
+one-held =
+    let is : nat 1 * step binary64 1074 ≡ 1 // 1 = nat-mul-// 1 (2 ^ 1074) (2 ^ 1074) ∙ //_same _ _ _ _ (pow_pos 1074) omega omega in
+    subst (λ it. fl binary64 it ≡ it) is (fl_of_steps binary64 1 1074 omega)
+
+two-is : Good (of_bits binary64 0x4000000000000000) × (val (of_bits binary64 0x4000000000000000) ≡ nat 2)
+two-is =
+    let (good, value) = of_bits_power 1024 omega omega in
+    (good, value ∙ //_same _ _ _ _ (pow_pos 1023) omega omega)
+
+middle-is : Good (of_bits binary64 0x3ff8000000000000) × (val (of_bits binary64 0x3ff8000000000000) ≡ 3 // 2)
+middle-is =
+    let (good, value) = of_bits_normal 1022 (N.◌*◌ 3 (2 ^ 51)) omega omega omega in
+    (good, value ∙ nat-mul-// (N.◌*◌ 3 (2 ^ 51)) (2 ^ 1022) (2 ^ 1074) ∙ //_same _ _ _ _ (pow_pos 1074) omega omega)
+
+-- The first 52 bits under the exponent of one give a number from one to two.
+near-is : (top : ℕ) → N.◌<◌ top (2 ^ 52)
+    → let x = of_bits binary64 (bit_or top 0x3ff0000000000000) in Good x × (nat 1 ≤ val x) × (val x ≤ nat 2)
+near-is top small =
+    let n = N.◌+◌ (2 ^ 52) top in
+    let bits : bit_or top 0x3ff0000000000000 ≡ N.◌+◌ (N.◌*◌ 1022 (2 ^ 52)) n =
+      with_exponent 1023 top small ∙ (let it : N.◌+◌ (N.◌*◌ 1023 (2 ^ 52)) top ≡ N.◌+◌ (N.◌*◌ 1022 (2 ^ 52)) n = omega in it) in
+    let (good, value) = of_bits_normal 1022 n omega (omega only small) omega in
+    let unit : 𝟘 ≤ step binary64 1022 = //_nonneg _ _ in
+    let low : nat (2 ^ 52) ≤ nat n = nat_mono _ _ omega in
+    let high : nat n ≤ nat (2 ^ 53) = nat_mono _ _ (omega only small) in
+    subst (λ b. let x = of_bits binary64 b in Good x × (nat 1 ≤ val x) × (val x ≤ nat 2)) (sym bits)
+      ( good
+      , lin (value & halves & low ✕ unit) (reify atom) unfold follows in tt
+      , lin (value & halves & high ✕ unit) (reify atom) unfold follows in tt )
+
+small : (q : ℚ) → Rat.neg (nat 2) ≤ q → q ≤ nat 2 → abs q ≤ nat (2 ^ 1020)
+small q low high = ≤_trans _ _ _ (abs-≤ ℚ_algebra q (nat 2) high (lin low (reify atom) unfold follows in tt)) (nat_mono 2 (2 ^ 1020) omega)
+
+-- The number from minus one to one.
+turn-is : (x : Float) → Good x → nat 1 ≤ val x → val x ≤ nat 2
+    → let r = mul binary64 (sub binary64 x (of_bits binary64 0x3ff8000000000000)) (of_bits binary64 0x4000000000000000) in
+      Good r × (abs (val r) ≤ nat 1)
+turn-is x good low high =
+    let (m, m-is) = middle-is in
+    let (t, t-is) = two-is in
+    let below : Rat.neg (1 // 2) ≤ val x - val (of_bits binary64 0x3ff8000000000000) = lin (m-is & low) (reify atom) unfold follows in tt in
+    let above : val x - val (of_bits binary64 0x3ff8000000000000) ≤ 1 // 2 = lin (m-is & high) (reify atom) unfold follows in tt in
+    let (s, s-is) = sub_good x _ good m (small _ (lin below (reify atom) unfold follows in tt) (lin above (reify atom) unfold follows in tt)) in
+    let one = kept (1 // 2) _ half-held below above in
+    let d = sub binary64 x (of_bits binary64 0x3ff8000000000000) in
+    let from : Rat.neg (nat 1) ≤ val d * val (of_bits binary64 0x4000000000000000) =
+      subst (λ it. Rat.neg (nat 1) ≤ val d * it) (sym t-is) (lin (s-is & one.0) (reify atom) unfold follows in tt) in
+    let to : val d * val (of_bits binary64 0x4000000000000000) ≤ nat 1 =
+      subst (λ it. val d * it ≤ nat 1) (sym t-is) (lin (s-is & one.1) (reify atom) unfold follows in tt) in
+    let (r, r-is) = mul_good d _ s t (small _ (lin from (reify atom) unfold follows in tt) (lin to (reify atom) unfold follows in tt)) in
+    let two = kept (nat 1) _ one-held from to in
+    (r, abs-≤ ℚ_algebra _ _ (lin (r-is & two.1) (reify atom) unfold follows in tt) (lin (r-is & two.0) (reify atom) unfold follows in tt))
+
+Good-abs : (x : Float) → Good x → Good (with_sign false x)
+Good-abs (fin false m e) good = good
+Good-abs (fin true m e) good = (Good-neg (fin true m e) good).0
+Good-abs (inf _) good = absurd good.0
+Good-abs (nan _ _ _) good = absurd good.0
+
+-- A product with a number from minus one to one is no larger than the other factor.
+times-is : (r limit : Float) → Good r → abs (val r) ≤ nat 1 → Good limit
+    → IsFinite (mul binary64 r limit) × (abs (val (mul binary64 r limit)) ≤ abs (val limit))
+times-is r limit r-good short good =
+    let size = abs (val limit) in
+    let shrunk : abs (val r * val limit) ≤ size =
+      lin (abs-mul ℚ_algebra (val r) (val limit) & short ✕ abs_nonneg ℚ_algebra (val limit)) (reify atom) unfold follows in tt in
+    let low : Rat.neg size ≤ val r * val limit = lin (shrunk & neg-≤-abs ℚ_algebra (val r * val limit)) (reify atom) unfold follows in tt in
+    let high : val r * val limit ≤ size = lin (shrunk & ≤-abs ℚ_algebra (val r * val limit)) (reify atom) unfold follows in tt in
+    let (sized, value) = abs_val limit good.0 in
+    let whole = Good_in_range limit good in
+    let inside : InRange binary64 size = subst (InRange binary64) value (Good_in_range (with_sign false limit) (Good-abs limit good)) in
+    let range : InRange binary64 (val r * val limit) =
+      ( lin (inside.1 & low) (reify atom) unfold follows in tt , lin (inside.1 & high) (reify atom) unfold follows in tt ) in
+    let held : fl binary64 size ≡ size = subst (λ it. fl binary64 it ≡ it) value (Held-val (with_sign false limit) (Good-abs limit good)) in
+    let (fine, is) = mul_val binary64 r limit r-good.0 good.0 range in
+    let bounds = kept size _ held low high in
+    (fine, abs-≤ ℚ_algebra _ _ (lin (is & bounds.1) (reify atom) unfold follows in tt) (lin (is & bounds.0) (reify atom) unfold follows in tt))
+
+same-number : (x y : Float) → kernel_specs.number x ≡ y → IsFinite y → x ≡ y
+same-number (fin _ _ _) y is fine = is
+same-number (inf _) y is fine = absurd (subst IsFinite (sym is) fine)
+same-number (nan _ _ _) y is fine = absurd (subst IsFinite (sym is) fine)
+
+finite-is : (x : Float) → specs.finite x ≡ true → IsFinite x
+finite-is (fin _ _ _) is = tt
+finite-is (inf _) is = T_of_true false is
+finite-is (nan _ _ _) is = T_of_true false is
+
+pub inside-limit : (bits : ℕ) (limit x : Float) → N.◌<◌ bits (2 ^ 64) → T (fits binary64 limit) → kernel_specs.number x ≡ specs.scaled bits limit
+    → specs.finite limit ≡ true → specs.Inside_limit limit x
+inside-limit bits limit x short fit x-is fine =
+    let good : Good limit = (finite-is limit fine, fit) in
+    let near = near-is (N.◌/◌ bits (2 ^ 12)) ((div-lt_iff_lt-mul omega).1 (omega only short)) in
+    let first = of_bits binary64 (bit_or (N.◌/◌ bits (2 ^ 12)) 0x3ff0000000000000) in
+    let turn = turn-is first near.0 near.1 near.2 in
+    let r = mul binary64 (sub binary64 first (of_bits binary64 0x3ff8000000000000)) (of_bits binary64 0x4000000000000000) in
+    let (done, short) = times-is r limit turn.0 turn.1 good in
+    let same : specs.scaled bits limit ≡ mul binary64 r limit =
+      ap₂ (λ a b. mul binary64 (mul binary64 (sub binary64 a (of_bits binary64 0x3ff8000000000000)) (of_bits binary64 0x4000000000000000)) b)
+        (canonicalize_finite first near.0.0) (canonicalize_finite limit good.0) in
+    let value : x ≡ mul binary64 r limit = same-number x _ (x-is ∙ same) done in
+    let (one-fine, one) = abs_val (mul binary64 r limit) done in
+    let (two-fine, two) = abs_val limit good.0 in
+    subst (specs.Inside_limit limit) (sym value)
+      (true_of_T _ ((le_iff (with_sign false (mul binary64 r limit)) (with_sign false limit) one-fine two-fine).1
+        (subst₂ (λ a b. a ≤ b) (sym one) (sym two) short)))

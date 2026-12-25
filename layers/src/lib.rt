@@ -346,7 +346,8 @@ fn mix(state: u64) -> u64
 
 /// A number between `-limit` and `limit` from random bits.
 fn cell(bits: u64, limit: f64) -> f64
-    ensures { kernel_specs.number result ≡ specs.scaled bits limit }
+    ensures value { kernel_specs.number result ≡ specs.scaled bits limit }
+    ensures inside { specs.finite limit ≡ true → specs.Inside_limit limit result }
 {
     // Twelve bits make the number lie from one to two.
     let near = MaybeNan::new(f64::from_bits((bits >> 12) | 0x3FF0_0000_0000_0000));
@@ -354,12 +355,16 @@ fn cell(bits: u64, limit: f64) -> f64
     f64::from_bits(cell.to_bits())
 }
 
-/// Numbers between `-limit` and `limit` to start weights with. The same seed
-/// gives the same numbers.
+/// Numbers from `-limit` to `limit` to start weights with. The same seed gives
+/// the same numbers.
 pub fn random(shape: Vec<usize>, limit: f64, seed: u64) -> Result<Tensor, Error>
     ensures drawn {
         (it : _) → result ≡ Ok it
           → (it.shape ≡ «shape») × kernel_specs.Each (specs.cell seed limit) (shape_specs.cells «shape») it.values
+    }
+    ensures inside {
+        (it : _) → result ≡ Ok it → specs.finite limit ≡ true
+          → (k : ℕ) → k < length it.values → specs.Inside_limit limit (kernel_specs.item it.values k)
     }
     ensures told { tensor_specs.Told (tensor_specs.Unless (tensor_specs.Counts «shape») tensor_types.Shape tensor_specs.Passes) result }
 {
