@@ -236,6 +236,30 @@ impl Tensor {
         Ok(Self { shape, values })
     }
 
+    /// Each `size` neighbors along an axis, moving on by `step`. The axis counts
+    /// the windows, and a new last axis holds the cells of each.
+    pub fn windows(&self, axis: usize, size: usize, step: usize) -> Result<Self, Error>
+        ensures windowed {
+            (it : _) → result ≡ Ok it
+              → specs.Windowed axis size step self.now.shape self.now.values it.shape it.values
+        }
+        ensures told { specs.Told (specs.Unwindowed axis size step self.now.shape) result }
+    {
+        if axis >= self.shape.len() || size == 0 || step == 0 { return Err(Error::Mismatch); }
+        let len = self.shape[axis];
+        if size > len { return Err(Error::Mismatch); }
+        let count = count_steps(0, len - size + 1, step);
+        let Some(steps) = shapes::strides(&self.shape) else { return Err(Error::Shape); };
+        let next = steps[axis];
+        // With one window, the step isn't used and its product may overflow.
+        let wide = if count > 1 { step } else { 1 };
+        let Some(stride) = wide.checked_mul(next) else { return Err(Error::Shape); };
+        let shape = extended(&replaced(&self.shape, axis, count), size);
+        if shapes::count(&shape).is_none() { return Err(Error::Shape); }
+        let values = stretching::gather(&self.values, &shape, &extended(&replaced(&steps, axis, stride), next), 0);
+        Ok(Self { shape, values })
+    }
+
     /// Another array put after this one along an axis. Their other axes must agree.
     pub fn join(&self, other: &Tensor, axis: usize) -> Result<Self, Error>
         ensures joined {
@@ -383,6 +407,15 @@ fn count_steps(start: usize, end: usize, step: usize) -> usize
 {
     if start >= end { return 0; }
     (end - start - 1) / step + 1
+}
+
+/// A copy of a list with one more number.
+fn extended(list: &[usize], last: usize) -> Vec<usize>
+    ensures { result ≡ list.now ++ last ∷ [] }
+{
+    let mut out = list.to_vec();
+    out.push(last);
+    out
 }
 
 /// A copy of a list with one number replaced.

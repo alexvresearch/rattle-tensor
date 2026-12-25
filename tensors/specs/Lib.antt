@@ -83,6 +83,17 @@ Restored axis start end step from values to out =
       × ((index : List ℕ) → Inside to index → ((k : ℕ) → k < count → get_or index axis 0 ≡ start + k * step → ⊥)
           → item out (place to index) ≡ nothing)
 
+-- Window `i` along the axis holds the cells at `i * step`, `i * step + 1`, ... on
+-- a new last axis of length `size`. Every window that fits is there.
+abbrev pub Windowed : (axis size step : ℕ) (shape : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
+Windowed axis size step shape values to out =
+    (axis < length shape) × (0 < size) × (size ≤ get_or shape axis 0)
+      × (count : ℕ) × Steps 0 (get_or shape axis 0 - size + 1) step count × (to ≡ set shape axis count ++ size ∷ [])
+      × ((index : List ℕ) → Inside to index
+          → item out (place to index)
+              ≡ item values (place shape (set (take (length shape) index) axis
+                  (get_or index (length shape) 0 + get_or index axis 0 * step))))
+
 -- The shapes agree on the other axes. Along this one, `out` holds the cells of
 -- `a` and then the cells of `b`.
 abbrev pub Joined : (axis : ℕ) (a : List ℕ) (left : List Float) (b : List ℕ) (right : List Float) (to : List ℕ) (out : List Float) → Type 0
@@ -176,6 +187,14 @@ abbrev pub Unsliced : (axis start end step : ℕ) (shape : List ℕ) → Option 
 Unsliced axis start end step shape =
     Unless ((axis < length shape) × (0 < step) × (start ≤ end) × (end ≤ get_or shape axis 0)) Mismatch
       (Unless (CountsBack shape) Shape Passes)
+
+-- A window fits, and the windows can be counted.
+abbrev pub Unwindowed : (axis size step : ℕ) (shape : List ℕ) → Option Error → Type 0
+Unwindowed axis size step shape =
+    Unless ((axis < length shape) × (0 < size) × (0 < step) × (size ≤ get_or shape axis 0)) Mismatch
+      (Unless (CountsBack shape) Shape (λ fault.
+        (count : ℕ) × Steps 0 (get_or shape axis 0 - size + 1) step count
+          × Unless (Counts (set shape axis count ++ size ∷ [])) Shape Passes fault))
 
 -- The array has the shape that such a slice of `to` would have, and `to` can be counted.
 abbrev pub Unrestored : (axis start end step : ℕ) (from to : List ℕ) → Option Error → Type 0
