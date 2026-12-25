@@ -7,9 +7,9 @@ from Rattle.tapes.types use Along, Cells, Fixed, Pads, Pairs, Peaks, Product, Sh
 from Rattle.tensors.specs use After, Combined, Counts, Folded, Folds, Passes, Steps, Unfolded, Unless
 from Rattle.shapes.specs use cells, place
 from Rattle.tensors.types use Error, Mismatch, Shape, Tensor
-from RattleIeee.Arithmetic use mul, sub
+from RattleIeee.Arithmetic use div, mul, sub
 from RattleIeee.Bits use of_bits
-from Rattle.kernels.specs use Mapped, chain, item, number
+from Rattle.kernels.specs use Mapped, chain, item, listed, number, total
 from RattleGenerated.Prelude use None, Option, Some
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64, neg
@@ -399,6 +399,24 @@ MeanPool2d x size step old new at =
 abbrev pub Unmean_pooled : (x size step : ℕ) (old : Tape) → Option Error → Type 0
 Unmean_pooled x size step old =
     Reads x old.values (λ images. Unless (length images.shape ≡ 4) Mismatch (Unmean_of x (get_or images.shape 1 0) size step old))
+
+-- The sum of the cells of a list over how many there are.
+abbrev pub middle : (size : ℕ) (cells : List Float) → Float
+middle size cells = div binary64 (total Sum cells) (number (of_int binary64 (pos size)))
+
+-- Each cell is `op` over the rows of its window, where each row is `op` over its
+-- cells. `rows` has the number for row `i` of the window at `r`, `z`.
+abbrev pub Pooled : (op : List Float → Float) (x size step : ℕ) (old new : Tape) (at : ℕ) → Type 0
+Pooled op x size step old new at =
+    (images : Tensor) × (out : Tensor) × (down : ℕ) × (along : ℕ) × (rows : (n ch r z i : ℕ) → Float)
+      × (get_elem? old.values x ≡ Some images) × (get_elem? new.values at ≡ Some out)
+      × Steps 0 (get_or images.shape 2 0 - size + 1) step down × Steps 0 (get_or images.shape 3 0 - size + 1) step along
+      × (out.shape ≡ get_or images.shape 0 0 ∷ get_or images.shape 1 0 ∷ down ∷ along ∷ [])
+      × ((n ch r z i : ℕ) → n < get_or images.shape 0 0 → ch < get_or images.shape 1 0 → r < down → z < along → i < size
+          → number (rows n ch r z i)
+              ≡ op (listed (λ j. item images.values (place images.shape (n ∷ ch ∷ (i + r * step) ∷ (j + z * step) ∷ []))) size))
+      × ((n ch r z : ℕ) → n < get_or images.shape 0 0 → ch < get_or images.shape 1 0 → r < down → z < along
+          → number (item out.values (place out.shape (n ∷ ch ∷ r ∷ z ∷ []))) ≡ op (listed (rows n ch r z) size))
 
 -- ---- Random numbers
 

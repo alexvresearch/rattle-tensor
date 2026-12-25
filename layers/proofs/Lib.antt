@@ -3,7 +3,7 @@ mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 pub mod Images
 from Rattle.layers.specs use framed
 from Rattle.layers.crate.proofs.Images use
-    chain-same, columns-framed, four, framed-same, inside-2, inside-3, inside-4, one-less, parted, patch-cell, rows-framed, unpacked
+    chain-same, columns-framed, four, framed-same, inside-2, inside-3, inside-4, inside-6, one-less, parted, patch-cell, rows-framed, unpacked
 use Rattle.layers.crate.needs {𝓁} as goal
 use Rattle.layers.specs as specs
 use Rattle.kernels.specs as kernel_specs
@@ -11,11 +11,11 @@ use Rattle.shapes.specs as shape_specs
 use Rattle.tapes.specs as tape_specs
 use Rattle.tensors.specs as tensor_specs
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
-from Rattle.kernels.types use Add, Div, Exp, Largest, Ln, Mul, Sqrt, Sub
+from Rattle.kernels.types use Add, Div, Exp, fold-Fold as Fold, Largest, Ln, Mul, Sqrt, Sub, Sum
 from Rattle.tapes.types use Along, Cells, Fixed, Pads, Pairs, Peaks, Product, Shaped, Step, Tape, Turned, Views
 from Rattle.shapes.specs use cells, place
 from Rattle.shapes.specs.Places use place-inside
-from Rattle.tensors.specs use Restored, Steps, Swapped, Windowed
+from Rattle.tensors.specs use Folded, Restored, Steps, Swapped, Windowed
 from Rattle.tensors.specs.Faults use equal-at, folds, passed, told-err, told-map, told-ok, uncounted
 from Rattle.tensors.types use Error, Shape, Tensor
 from Rattle.core.specs.Lemmas.Auto use auto
@@ -26,7 +26,8 @@ from RattleOwnership.References use RefValue
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64
 from RattleIntegers.Integer use pos
-from native.Bool use ltb-eq-false_iff
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb-eq-false_iff, ltb-eq-true_iff
+from RattleIeee.Arithmetic use div
 from native.List use
     drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-set-ne, get_or-set_same, length, length-append, length-set, set, take
 from std.Bool use cond
@@ -1621,3 +1622,186 @@ conv2d-returns-clause-summed known at is =
             (subst (λ c. specs.Filtered known.args.x known.args.weights known.args.start known.element-shape.value known.element-shape-2.value c known.args.step known.args.edge known.args.tape.old known.args.tape.new at) columns-is (known.filtered.ensures.recorded at is)))) in
     filtered-sums known.args.x known.args.weights known.args.start known.args.step known.args.edge known.args.tape.old known.args.tape.new at
       done.0 done.1 done.2 done.3 done.4 done.5 done.6
+
+-- ---- Each cell of a pooling
+
+abbrev stretched : (from index : List ℕ) → List ℕ
+stretched [] index = []
+stretched (_ ∷ _) [] = []
+stretched (own ∷ from) (i ∷ index) = cond (eqb own 1) 0 i ∷ stretched from index
+
+any-other : (list : List ℕ) (k x y : ℕ) → k < length list → get_or list k x ≡ get_or list k y
+any-other [] k x y less = absurd (let no : ⊥ = omega only less in no)
+any-other (_ ∷ _) zero x y less = refl
+any-other (_ ∷ list) (suc k) x y less = any-other list k x y (omega only less)
+
+listed-same : (f g : ℕ → Float) (n : ℕ) → ((k : ℕ) → k < n → f k ≡ g k) → kernel_specs.listed f n ≡ kernel_specs.listed g n
+listed-same f g zero each = refl
+listed-same f g (suc n) each =
+    ap₂ (λ x y. x ++ y ∷ []) (listed-same f g n (λ k less. each k (omega only less))) (each n omega)
+
+-- Each cell is `op` over the cells along an axis, which then has length one.
+abbrev Lined : (op : List Float → Float) (axis : ℕ) (shape : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
+Lined op axis shape values to out =
+    (to ≡ set shape axis 1)
+      × ((index : List ℕ) → shape_specs.Inside to index
+          → kernel_specs.number (kernel_specs.item out (place to index)) ≡ op (tensor_specs.across shape values axis index))
+
+lined-fold : (op : Fold) (axis : ℕ) (shape : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Folded op axis shape values to out
+    → cells (drop (suc axis) shape) ≡ 1 → Lined (kernel_specs.total op) axis shape values to out
+lined-fold op axis shape values to out (less, to-is, each) one =
+    (to-is, λ index inside. each index inside ∙ ap (λ it. kernel_specs.along op it (tensor_specs.across shape values axis index)) one)
+
+highest-gives : (axis a : ℕ) (old new : Tape) (at : ℕ) (x : Tensor) → specs.Highest axis a old new at → get_elem? old.values a ≡ Some x
+    → cells (drop (suc axis) x.shape) ≡ 1
+    → (made : Tensor) × (get_elem? new.values at ≡ Some made) × Lined (kernel_specs.total Largest) axis x.shape x.values made.shape made.values
+highest-gives axis a old new at x is there one =
+    let made = made-from (λ x made. Folded Largest axis x.shape x.values made.shape made.values) (Peaks axis a) a old new at x is there in
+    (made.0, made.1, lined-fold Largest axis x.shape x.values made.0.shape made.0.values made.2 one)
+
+held-inside : (shape index : List ℕ) → shape_specs.Inside shape index → stretched shape index ≡ index
+held-inside [] [] inside = refl
+held-inside [] (_ ∷ _) inside = absurd (let long = inside.0 in let no : ⊥ = omega only long in no)
+held-inside (_ ∷ _) [] inside = absurd (let long = inside.0 in let no : ⊥ = omega only long in no)
+held-inside (size ∷ shape) (i ∷ index) inside =
+    let long = inside.0 in
+    let rest = held-inside shape index (omega only long, λ k less. inside.1 (suc k) (omega only less)) in
+    let first : i < size = inside.1 0 omega in
+    let cases : (size ≡ 1) ⊎ (size ≢ 1) = omega in
+    elim cases [
+      | inl one ↦
+          ap (λ it. cond it 0 i ∷ stretched shape index) ((eqb-eq-true_iff size 1).1 one)
+            ∙ ap₂ (λ x y. x ∷ y) (let it : 0 ≡ i = omega only (first, one) in it) rest
+      | inr other ↦ ap (λ it. cond it 0 i ∷ stretched shape index) ((eqb-eq-false_iff size 1).1 other) ∙ ap (λ it. i ∷ it) rest
+      ]
+
+-- An array without axes doesn't change the shape.
+broadcast-none : (a shape : List ℕ) → shape_specs.Broadcast a [] shape → shape ≡ a
+broadcast-none a shape (a-less, _, either, joined) =
+    let long : length shape ≡ length a = elim either [
+        | inl is ↦ is
+        | inr is ↦ (let none : length shape ≡ 0 = is in omega only (none, a-less))
+        ] in
+    equal-at shape a long (λ k less.
+      let own : shape_specs.extent a (length shape) k ≡ get_or a k 0 =
+        ap (λ it. cond it 1 (get_or a (k + length a - length shape) 1)) ((ltb-eq-false_iff (k + length a) (length shape)).1 (omega only long))
+          ∙ ap (λ it. get_or a it 1) (let it : k + length a - length shape ≡ k = omega only long in it)
+          ∙ any-other a k 1 0 (omega only (less, long)) in
+      let blanks : List ℕ = [] in
+      let none : shape_specs.extent [] (length shape) k ≡ 1 =
+        ap (λ it. cond it 1 (get_or blanks (k + 0 - length shape) 1)) ((ltb-eq-true_iff (k + 0) (length shape)).1 (omega only less)) in
+      elim (joined k less) [
+        | inl (x, y) ↦ sym x ∙ own
+        | inr (inl (x, y)) ↦ sym y ∙ none ∙ sym x ∙ own
+        | inr (inr (x, y)) ↦ sym y ∙ own
+        ])
+
+mean-gives : (a axis count : ℕ) (old new : Tape) (at : ℕ) (x : Tensor) → specs.MeanAlong a axis count old new at → get_elem? old.values a ≡ Some x
+    → cells (drop (suc axis) x.shape) ≡ 1
+    → (made : Tensor) × (get_elem? new.values at ≡ Some made) × Lined (specs.middle count) axis x.shape x.values made.shape made.values
+mean-gives a axis count old new at x (by, one, two, p1, p2, by-is, s1, s2, s3) there last =
+    let sums = made-from (λ x made. Folded Sum axis x.shape x.values made.shape made.values) (Along axis a) a old one p1 x s1 there in
+    let lined = lined-fold Sum axis x.shape x.values sums.0.shape sums.0.values sums.2 last in
+    let under = ended one two p2 s2.0 s2.2 s2.4 in
+    let still-there = keeps one two p1 sums.0 (grown Fixed (specs.Single by) one two p2 s2) sums.1 in
+    let made = s3.0 in
+    let from = s3.1 in
+    let left : from.0 ≡ sums.0 = one-only two.values p1 from.0 sums.0 from.2 still-there in
+    let right : from.1 ≡ s2.0 = one-only two.values p2 from.1 s2.0 from.3 under in
+    let whole : tensor_specs.Combined Div sums.0.shape sums.0.values [] (by ∷ []) made.shape made.values =
+      subst (λ s. tensor_specs.Combined Div sums.0.shape sums.0.values s (by ∷ []) made.shape made.values) (ap (λ it. it.shape) right ∙ s2.1.0)
+        (subst (λ v. tensor_specs.Combined Div sums.0.shape sums.0.values from.1.shape v made.shape made.values) (ap (λ it. it.values) right ∙ s2.1.1)
+          (subst (λ it. tensor_specs.Combined Div it.shape it.values from.1.shape from.1.values made.shape made.values) left from.4)) in
+    let shape-is : made.shape ≡ sums.0.shape = broadcast-none sums.0.shape made.shape whole.0 in
+    ( made, ended two new at made s3.2 s3.4
+    , ( shape-is ∙ lined.0
+      , λ index inside.
+          let inside-sums : shape_specs.Inside sums.0.shape index = subst (λ s. shape_specs.Inside s index) shape-is inside in
+          let long = inside-sums.0 in
+          let own : tensor_specs.cell sums.0.shape sums.0.values index ≡ kernel_specs.item sums.0.values (place sums.0.shape index) =
+            ap (λ it. kernel_specs.item sums.0.values (place sums.0.shape (stretched sums.0.shape (drop it index))))
+              (let it : length index - length sums.0.shape ≡ 0 = omega only long in it)
+              ∙ ap (λ it. kernel_specs.item sums.0.values (place sums.0.shape it)) (held-inside sums.0.shape index inside-sums) in
+          whole.1 index inside
+            ∙ ap₂ (λ x y. div binary64 x y) (ap kernel_specs.number own ∙ lined.1 index inside-sums) by-is ) )
+
+pooled-all : (op : List Float → Float) (x size step a c : ℕ) (old t3 new : Tape) (at : ℕ) (images : Tensor)
+    → length images.shape ≡ 4 → get_elem? old.values x ≡ Some images
+    → (parts : Tensor) (rows : Tensor) (tops : Tensor)
+    → Patched (get_or images.shape 0 0) (get_or images.shape 1 0) (get_or images.shape 2 0) (get_or images.shape 3 0) size size step images.values parts
+    → Lined op 5 parts.shape parts.values rows.shape rows.values → Lined op 4 rows.shape rows.values tops.shape tops.values
+    → get_elem? t3.values c ≡ Some tops → get_elem? t3.values a ≡ Some parts
+    → specs.Planes c a (get_or images.shape 1 0) t3 new at → specs.Pooled op x size step old new at
+pooled-all op x size step a c old t3 new at images long images-is parts rows tops cut first second tops-is parts-later last =
+    let b = get_or images.shape 0 0 in
+    let many = get_or images.shape 1 0 in
+    let h = get_or images.shape 2 0 in
+    let w = get_or images.shape 3 0 in
+    let images-four = four images.shape long in
+    let down = cut.0 in
+    let along = cut.1 in
+    let parts-is = cut.6 in
+    let rows-is : rows.shape ≡ b ∷ down ∷ along ∷ many ∷ size ∷ 1 ∷ [] = first.0 ∙ ap (λ s. set s 5 1) parts-is in
+    let tops-shape : tops.shape ≡ b ∷ down ∷ along ∷ many ∷ 1 ∷ 1 ∷ [] = second.0 ∙ ap (λ s. set s 4 1) rows-is in
+    let one : Lined op 5 (b ∷ down ∷ along ∷ many ∷ size ∷ size ∷ []) parts.values (b ∷ down ∷ along ∷ many ∷ size ∷ 1 ∷ []) rows.values =
+      fit (λ s t. Lined op 5 s parts.values t rows.values) parts.shape (b ∷ down ∷ along ∷ many ∷ size ∷ size ∷ []) rows.shape (b ∷ down ∷ along ∷ many ∷ size ∷ 1 ∷ []) parts-is rows-is first in
+    let two : Lined op 4 (b ∷ down ∷ along ∷ many ∷ size ∷ 1 ∷ []) rows.values (b ∷ down ∷ along ∷ many ∷ 1 ∷ 1 ∷ []) tops.values =
+      fit (λ s t. Lined op 4 s rows.values t tops.values) rows.shape (b ∷ down ∷ along ∷ many ∷ size ∷ 1 ∷ []) tops.shape (b ∷ down ∷ along ∷ many ∷ 1 ∷ 1 ∷ []) rows-is tops-shape second in
+    let out = planes-give c a many t3 new at tops parts b down along (many ∷ size ∷ size ∷ []) last tops-is parts-later parts-is in
+    let line : (n ch r z i : ℕ) → Float = λ n ch r z i.
+      kernel_specs.item rows.values (place (b ∷ down ∷ along ∷ many ∷ size ∷ 1 ∷ []) (n ∷ r ∷ z ∷ ch ∷ i ∷ 0 ∷ [])) in
+    ( images, out.0, down, along, line, images-is, out.1, cut.4, cut.5, out.2.0
+    , (λ n ch r z i nb cm rd za is.
+        one.1 (n ∷ r ∷ z ∷ ch ∷ i ∷ 0 ∷ []) (inside-6 b down along many size 1 n r z ch i 0 nb rd za cm is omega)
+          ∙ ap op (listed-same
+              (λ j. kernel_specs.item parts.values (place (b ∷ down ∷ along ∷ many ∷ size ∷ size ∷ []) (n ∷ r ∷ z ∷ ch ∷ i ∷ j ∷ [])))
+              (λ j. kernel_specs.item images.values (place (b ∷ many ∷ h ∷ w ∷ []) (n ∷ ch ∷ (i + r * step) ∷ (j + z * step) ∷ []))) size
+              (λ j js. (cut.7 n r z ch i j nb rd za cm is js).2))
+          ∙ ap (λ s. op (kernel_specs.listed (λ j. kernel_specs.item images.values (place s (n ∷ ch ∷ (i + r * step) ∷ (j + z * step) ∷ []))) size)) (sym images-four))
+    , λ n ch r z nb cm rd za.
+        let base = (((0 * b + n) * down + r) * along + z) * many + ch in
+        ap (λ s. kernel_specs.number (kernel_specs.item out.0.values (place s (n ∷ ch ∷ r ∷ z ∷ [])))) out.2.0
+          ∙ ap kernel_specs.number (out.2.1 n ch r z nb cm rd za
+              ∙ ap (kernel_specs.item tops.values) (let it : base ≡ (base * 1 + 0) * 1 + 0 = omega in it))
+          ∙ two.1 (n ∷ r ∷ z ∷ ch ∷ 0 ∷ 0 ∷ []) (inside-6 b down along many 1 1 n r z ch 0 0 nb rd za cm omega omega) )
+
+top-pooled : (x size step : ℕ) (old new : Tape) (at : ℕ) → specs.MaxPool2d x size step old new at → specs.Pooled (kernel_specs.total Largest) x size step old new at
+top-pooled x size step old new at (images, images-is, long, (t1, t2, t3, p1, p2, p3, s1, s2, s3, s4)) =
+    let cut = patches-give x size size step old t1 p1 images (get_or images.shape 0 0) (get_or images.shape 1 0) (get_or images.shape 2 0) (get_or images.shape 3 0)
+      s1 images-is (four images.shape long) in
+    let one = highest-gives 5 p1 t1 t2 p2 cut.0 s2 cut.1 (ap (λ s. cells (drop 6 s)) cut.2.6) in
+    let two = highest-gives 4 p2 t2 t3 p3 one.0 s3 one.1 (ap (λ s. cells (drop 5 s)) (one.2.0 ∙ ap (λ s. set s 5 1) cut.2.6)) in
+    let later = keeps t2 t3 p1 cut.0 (grown (Peaks 4 p2) (tape_specs.Picks Largest 4 p2 t2.values) t2 t3 p3 s3)
+      (keeps t1 t2 p1 cut.0 (grown (Peaks 5 p1) (tape_specs.Picks Largest 5 p1 t1.values) t1 t2 p2 s2) cut.1) in
+    pooled-all (kernel_specs.total Largest) x size step p1 p3 old t3 new at images long images-is cut.0 one.0 two.0 cut.2 one.2 two.2 two.1 later s4
+
+mean-pooled : (x size step : ℕ) (old new : Tape) (at : ℕ) → specs.MeanPool2d x size step old new at → specs.Pooled (specs.middle size) x size step old new at
+mean-pooled x size step old new at (images, images-is, long, (t1, t2, t3, p1, p2, p3, s1, s2, s3, s4)) =
+    let cut = patches-give x size size step old t1 p1 images (get_or images.shape 0 0) (get_or images.shape 1 0) (get_or images.shape 2 0) (get_or images.shape 3 0)
+      s1 images-is (four images.shape long) in
+    let one = mean-gives p1 5 size t1 t2 p2 cut.0 s2 cut.1 (ap (λ s. cells (drop 6 s)) cut.2.6) in
+    let two = mean-gives p2 4 size t2 t3 p3 one.0 s3 one.1 (ap (λ s. cells (drop 5 s)) (one.2.0 ∙ ap (λ s. set s 5 1) cut.2.6)) in
+    let later = keeps t2 t3 p1 cut.0 (mean-along-longer p2 4 size t2 t3 p3 s3) (keeps t1 t2 p1 cut.0 (mean-along-longer p1 5 size t1 t2 p2 s2) cut.1) in
+    pooled-all (specs.middle size) x size step p1 p3 old t3 new at images long images-is cut.0 one.0 two.0 cut.2 one.2 two.2 two.1 later s4
+
+pub max_pool2d-returns-clause-pooled : goal.max_pool2d-returns-clause-pooled-goal
+max_pool2d-returns-clause-pooled known at is =
+    let images = known.in-Some.field-0.now in
+    let images-is = found known.args.tape.old.values known.args.x known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let shape-is = known.shape-shape.ensures.value in
+    let four : length images.shape ≡ 4 = sym (known.len.ensures.value ∙ ap length shape-is) ∙ known.if-len-ne4.is in
+    let count-is : known.element-shape.value ≡ get_or images.shape 1 0 =
+      sym (read known.shape-shape.result.now 1 known.element-shape.value known.element-shape.is) ∙ ap (λ it. get_or it 1 0) shape-is in
+    top-pooled known.args.x known.args.size known.args.step known.args.tape.old known.args.tape.new at
+        (images, images-is, four, subst (λ c. specs.TopOf known.args.x c known.args.size known.args.step known.args.tape.old known.args.tape.new at) count-is (known.top_of.ensures.recorded at is))
+
+pub mean_pool2d-returns-clause-pooled : goal.mean_pool2d-returns-clause-pooled-goal
+mean_pool2d-returns-clause-pooled known at is =
+    let images = known.in-Some.field-0.now in
+    let images-is = found known.args.tape.old.values known.args.x known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let shape-is = known.shape-shape.ensures.value in
+    let four : length images.shape ≡ 4 = sym (known.len.ensures.value ∙ ap length shape-is) ∙ known.if-len-ne4.is in
+    let count-is : known.element-shape.value ≡ get_or images.shape 1 0 =
+      sym (read known.shape-shape.result.now 1 known.element-shape.value known.element-shape.is) ∙ ap (λ it. get_or it 1 0) shape-is in
+    mean-pooled known.args.x known.args.size known.args.step known.args.tape.old known.args.tape.new at
+        (images, images-is, four, subst (λ c. specs.MeanOf known.args.x c known.args.size known.args.step known.args.tape.old known.args.tape.new at) count-is (known.mean_of.ensures.recorded at is))

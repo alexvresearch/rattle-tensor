@@ -16,6 +16,7 @@ ghost { use Rattle.tensors.specs as tensor_specs };
 ghost { use Rattle.tensors.types as tensor_types };
 ghost { from RattleIntegers.Integer use pos };
 ghost { from RattleGenerated.Prelude use Err, Ok };
+ghost { from Rattle.kernels.types use Largest };
 ghost { from std.Bool use false, true };
 ghost { from RattleIeee.Convert use of_int };
 ghost { from RattleIeee.Float use binary64 };
@@ -274,6 +275,7 @@ fn mean_of(tape: &mut Tape, x: usize, count: usize, size: usize, step: usize) ->
 /// array at `x` has the axes image, channel, row and column.
 pub fn max_pool2d(tape: &mut Tape, x: usize, size: usize, step: usize) -> Result<usize, Error>
     ensures recorded { (at : _) → result ≡ Ok at → specs.MaxPool2d x size step tape.old tape.new at }
+    ensures pooled { (at : _) → result ≡ Ok at → specs.Pooled (kernel_specs.total Largest) x size step tape.old tape.new at }
     ensures told { tensor_specs.Told (specs.Unpooled x size step tape.old) result }
     ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
 {
@@ -287,6 +289,7 @@ pub fn max_pool2d(tape: &mut Tape, x: usize, size: usize, step: usize) -> Result
 /// array at `x` has the axes image, channel, row and column.
 pub fn mean_pool2d(tape: &mut Tape, x: usize, size: usize, step: usize) -> Result<usize, Error>
     ensures recorded { (at : _) → result ≡ Ok at → specs.MeanPool2d x size step tape.old tape.new at }
+    ensures pooled { (at : _) → result ≡ Ok at → specs.Pooled (specs.middle size) x size step tape.old tape.new at }
     ensures told { tensor_specs.Told (specs.Unmean_pooled x size step tape.old) result }
     ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
 {
