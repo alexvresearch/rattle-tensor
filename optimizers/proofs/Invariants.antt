@@ -14,26 +14,42 @@ descend = record {
   };
 }
 
-abbrev pub blend : goal.blend-given {0}
-blend = record {
-  loop-i = λ now. record {
-    inside : now.i ≤ length now.old.now;
-    each : kernel_specs.Each (specs.each_blend now.old.now now.g.now now.keep now.part) now.i now.out;
-  };
-}
-
-abbrev pub blend_squares : goal.blend_squares-given {0}
-blend_squares = record {
-  loop-i = λ now. record {
-    inside : now.i ≤ length now.old.now;
-    each : kernel_specs.Each (specs.each_blend_squares now.old.now now.g.now now.keep now.part) now.i now.out;
-  };
-}
-
 abbrev pub adapt : goal.adapt-given {0}
 adapt = record {
   loop-i = λ now. record {
     inside : now.i ≤ length now.w.now;
     each : kernel_specs.Each (specs.each_adapt now.w.now now.m.now now.s.now now.rate now.scale now.small) now.i now.out;
+  };
+}
+
+abbrev pub descend_in : goal.descend_in-given {0}
+descend_in = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.w.old;
+    over : kernel_specs.Over (specs.each_descend now.args.w.old now.g.now now.rate) now.args.w.old now.i now.w.old;
+  };
+}
+
+abbrev pub blend_in : goal.blend_in-given {0}
+blend_in = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.old.old;
+    over : kernel_specs.Over (specs.each_blend now.args.old.old now.g.now now.keep now.part) now.args.old.old now.i now.old.old;
+  };
+}
+
+abbrev pub blend_squares_in : goal.blend_squares_in-given {0}
+blend_squares_in = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.old.old;
+    over : kernel_specs.Over (specs.each_blend_squares now.args.old.old now.g.now now.keep now.part) now.args.old.old now.i now.old.old;
+  };
+}
+
+abbrev pub adapt_in : goal.adapt_in-given {0}
+adapt_in = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.w.old;
+    over : kernel_specs.Over (specs.each_adapt now.args.w.old now.m.now now.s.now now.rate now.scale now.small) now.args.w.old now.i now.w.old;
   };
 }

@@ -20,7 +20,7 @@ const LEAST: usize = 2_000_000;
 const LEAST_PACKED: usize = 150_000;
 
 /// The fewest cells that are worth waking threads for.
-const LEAST_CELLS: usize = 300_000;
+pub const LEAST_CELLS: usize = 300_000;
 
 /// Threads that sleep between products, so that a product needn't start any.
 struct Crew {
@@ -102,13 +102,14 @@ fn some_rows(left: &[f64], right: &[f64], panels: &[Panel], rows: usize, inner: 
     }
 }
 
-/// One operation on each pair of cells, written over the left ones, on up to
-/// `threads` threads. It is the same on any number.
-pub fn zip_in(op: Binary, a: &mut [f64], b: &[f64], threads: usize)
-    requires paired { length a.old ≡ length b.now }
-    ensures { kernel_specs.Each (kernel_specs.zipped op a.old b.now) (length a.old) a.new }
+/// Give `f` each part of the cells and the place of its first cell, on up to
+/// `threads` threads. Fewer than `least` cells stay on one.
+pub fn change<F: Drop + Fn<0>(usize, &mut [f64]) + Sync>(a: &mut [f64], least: usize, threads: usize, f: F)
+    requires accepts { (arguments : _) → F-Fn.pre f arguments }
+    requires never_panics { (call : _) (it : _) (arguments : _) → F-Fn.call-allows call it arguments panic → ⊥ }
+    ensures { specs.Changed (λ first before after. F-Fn.post f (first, record { old = before; new = after }) tt) a.old a.new }
 {
-    if threads < 2 || a.len() < LEAST_CELLS { return kernels::zip_in(op, a, b); }
+    if threads < 2 || a.len() < least || a.len() == 0 { f(0, a); return; }
     let threads = threads.min(256);
     let crew = crew_of(threads);
     // Each thread takes the same number of cells, and whole eights of them.
@@ -119,22 +120,43 @@ pub fn zip_in(op: Binary, a: &mut [f64], b: &[f64], threads: usize)
         a,
         width,
         |index, part|
-            ensures { specs.Zips op.now width.now b.now index part.old part.new }
-        { zip_part(op, b, width, index, part) },
+            requires accepts { (arguments : _) → F-Fn.pre f.now arguments }
+            ensures { index * width.now < 2 ^ 64 → F-Fn.post f.now (index * width.now, part) tt }
+            panics_only_if { (it : _) × (arguments : _) × F-Fn.call-allows this-call it arguments panic }
+        { f(index.saturating_mul(width), part) },
     );
 }
 
-/// Change part `index`, where each part has `width` cells. It does nothing to a
-/// part that isn't inside `b`.
-fn zip_part(op: Binary, b: &[f64], width: usize, index: usize, part: &mut [f64])
-    ensures { specs.Zips op width b.now index part.old part.new }
+/// The `count` cells from `first` on, or fewer if the list ends before.
+pub fn within(list: &[f64], first: usize, count: usize) -> &[f64]
+    ensures { first + count ≤ length list.now → result.now ≡ specs.within first count list.now }
 {
-    let few = part.len();
-    let first = index.saturating_mul(width);
-    if first <= b.len() && few <= b.len() - first {
-        let some = b.split_at(first).1.split_at(few).0;
-        kernels::zip_in(op, part, some);
-    }
+    let rest = list.split_at(first.min(list.len())).1;
+    rest.split_at(count.min(rest.len())).0
+}
+
+/// One operation on each pair of cells, written over the left ones, on up to
+/// `threads` threads. It is the same on any number.
+pub fn zip_in(op: Binary, a: &mut [f64], b: &[f64], threads: usize)
+    requires paired { length a.old ≡ length b.now }
+    ensures { kernel_specs.Each (kernel_specs.zipped op a.old b.now) (length a.old) a.new }
+{
+    change(
+        a,
+        LEAST_CELLS,
+        threads,
+        |first, part|
+            ensures { specs.Zips op.now b.now first part.old part.new }
+        { zip_part(op, b, first, part) },
+    );
+}
+
+/// Change the cells from `first` on. It does nothing if `b` has too few.
+fn zip_part(op: Binary, b: &[f64], first: usize, part: &mut [f64])
+    ensures { specs.Zips op b.now first part.old part.new }
+{
+    let right = within(b, first, part.len());
+    if right.len() == part.len() { kernels::zip_in(op, part, right); }
 }
 
 /// One operation on each cell and a number to its right, written over the cells,
@@ -142,17 +164,11 @@ fn zip_part(op: Binary, b: &[f64], width: usize, index: usize, part: &mut [f64])
 pub fn scale_in(op: Binary, a: &mut [f64], b: f64, threads: usize)
     ensures { kernel_specs.Each (kernel_specs.scaled op a.old b) (length a.old) a.new }
 {
-    if threads < 2 || a.len() < LEAST_CELLS { return kernels::scale_in(op, a, b); }
-    let threads = threads.min(256);
-    let crew = crew_of(threads);
-    // Each thread takes the same number of cells, and whole eights of them.
-    let width = ((a.len() - 1) / threads / 8 * 8).saturating_add(8);
-    pieces::for_each_chunk_mut(
-        &crew.pool,
-        false,
+    change(
         a,
-        width,
-        |_index, part|
+        LEAST_CELLS,
+        threads,
+        |_first, part|
             ensures { kernel_specs.Each (kernel_specs.scaled op.now part.old b.now) (length part.old) part.new }
         { kernels::scale_in(op, part, b) },
     );

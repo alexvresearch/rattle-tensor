@@ -47,7 +47,7 @@ finish.
 | `Tape` | Each operation adds one step and the array that it says, and changes nothing before them. `backward` starts with one at the given place. From there to the first array, each array that has a change passes it on as its step says, an array made by `constant` gets none, and changes that reach the same array are added in that order. |
 | `dense`, `mean_squares`, `cross_entropy`, `softmax` | The operations in `layers/specs`, in that order, each with its own contract. The two losses only succeed for tables of one shape. That softmax shares add up to about one is only tested. |
 | `random` | The shape is the one asked for. The range and the spread of the numbers are only tested. |
-| `descent`, `Momentum`, `Adam` | Each new cell and each cell that is remembered is the formula in `optimizers/specs`, with one rounding for each step. That the steps get closer to the lowest point is only tested. |
+| `descent`, `Momentum`, `Adam`, also in place | Each new cell and each cell that is remembered is the formula in `optimizers/specs`, with one rounding for each step. That the steps get closer to the lowest point is only tested. |
 | `broadcast` | Each axis agrees with both shapes, where missing axes count as one. |
 
 The contracts name the exact 64-bit floating-point operations and their order.
@@ -59,8 +59,7 @@ These have runtime tests only:
   returns, not when a call succeeds.
 - That `get` returns `None` only outside the shape.
 
-`matmul_on`, `combine_in_place` and `scale_in_place` run on the threads in
-[`crew`](crew). That is the worker pool of the
+`matmul_on` and the operations in place run on the threads in [`crew`](crew). That is the worker pool of the
 Rattle compiler, changed so that idle threads look for work before they sleep.
 Its contract says what a parallel map returns, and `./run prove` checks it. That
 a map ends, doesn't panic and calls its function once for each input is only

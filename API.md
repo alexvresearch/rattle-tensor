@@ -12,6 +12,7 @@ A shape and its cells in row-major order. A shape without axes has one cell.
 | `shape()` | The length of each axis |
 | `same_shape(&other)` | Whether both arrays have the same shape |
 | `data()` | All cells in row-major order |
+| `data_mut()` | The same cells, to change |
 | `get(index)` | The cell at an index, or `None` outside the shape |
 | `reshape(shape)` | The same cells in another shape, or `Error::Shape` |
 | `matmul(&other)` | The product of two matrices, or `Error::Mismatch` if the shapes don't fit |
@@ -76,15 +77,17 @@ Both losses give `Error::Mismatch` if the two tables have different shapes, even
 
 ## Optimizers
 
-Each takes an array and its gradient, and returns the changed array.
+Each takes an array and its gradient, and returns the changed array or writes over it.
 `Error::Mismatch` if the lengths differ.
 
 | Call | Result |
 | --- | --- |
 | `descent(&weights, &gradient, rate)` | Each cell less `rate` times its gradient |
+| `descent_in_place(&mut weights, &gradient, rate, threads)` | `descent`, written over the weights on up to `threads` threads |
 | `Momentum::new(&weights, rate, keep)` | Descent that keeps a part of its speed. `keep` is usually 0.9 |
 | `Adam::new(&weights, rate)` | Adam with 0.9, 0.999 and 0.00000001. `rate` is usually 0.001 |
 | `step(&weights, &gradient)` on either | The array after one step |
+| `step_in_place(&mut weights, &gradient, threads)` on either | `step`, written over the weights on up to `threads` threads |
 
 A `Momentum` or an `Adam` remembers earlier steps, so make one for each array.
 

@@ -28,9 +28,22 @@ Part rows height inner cols left right index before after =
     (few : ℕ) → length before ≡ few * cols → index * height + few ≤ rows
       → Product few inner cols (some inner (index * height) few left) right after
 
--- Part `index` of a list, which has the cells from `index * width` on. If `b` is
--- as long, each cell ends as one operation on it and the cell of `b` there.
-abbrev pub Zips : (op : Binary) (width : ℕ) (b : List Float) (index : ℕ) (before after : List Float) → Type 0
-Zips op width b index before after =
-    index * width + length before ≤ length b
-      → Each (λ r. apply op (item before r) (item b (index * width + r))) (length before) after
+-- The `count` cells from `first` on.
+abbrev pub within : (first count : ℕ) → List Float → List Float
+within first count list = take count (drop first list)
+
+-- If each part of a list that is changed gets a cell from its place and what it
+-- was, then all of the list does. `gives` is what is known of a part that starts
+-- at `first`.
+abbrev pub Changed : (gives : (first : ℕ) (before after : List Float) → Type 0) (before after : List Float) → Type 0
+Changed gives before after =
+    (cell : ℕ → Float → Float)
+      → ((first : ℕ) (old new : List Float) → first + length old ≤ length before → gives first old new
+          → Each (λ r. cell (first + r) (item old r)) (length old) new)
+      → Each (λ i. cell i (item before i)) (length before) after
+
+-- The cells of a list from `first` on, which `b` may have too.
+abbrev pub Zips : (op : Binary) (b : List Float) (first : ℕ) (before after : List Float) → Type 0
+Zips op b first before after =
+    first + length before ≤ length b
+      → Each (λ r. apply op (item before r) (item b (first + r))) (length before) after

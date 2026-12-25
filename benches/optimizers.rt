@@ -1,17 +1,18 @@
-//! Times one step of each optimizer. Prints the name, the cells and the best
+//! Times one step of each optimizer. Those that write over the weights
+//! have their number of threads in the name. Prints the name, the cells and the best
 //! time in nanoseconds.
 
 use std::hint::black_box;
 use std::time::Instant;
-use tensor::{descent, Adam, Momentum, Tensor};
+use tensor::{descent, descent_in_place, Adam, Momentum, Tensor};
 
-fn best(name: &str, cells: usize, mut run: impl FnMut() -> Tensor + Drop) {
+fn best(name: &str, cells: usize, mut run: impl FnMut() + Drop) {
     let start = Instant::now();
     let mut best = u128::MAX;
     let mut runs = 0usize;
-    while runs < 3 || (start.elapsed().as_millis() < 400 && runs < 20_000) {
+    while runs < 3 || (start.elapsed().as_millis() < 250 && runs < 20_000) {
         let one = Instant::now();
-        let _ = black_box(run());
+        run();
         best = best.min(one.elapsed().as_nanos());
         runs += 1;
     }
@@ -22,10 +23,19 @@ fn main() {
     for n in [1_000usize, 100_000, 1_000_000] {
         let numbers = |by: usize| Tensor::new(vec![n], (0..n).map(|i| ((i * by) % 1000 + 1) as f64 / 500.0).collect()).unwrap();
         let (w, g) = (numbers(7919), numbers(6011));
-        best("descent", n, || descent(black_box(&w), black_box(&g), 0.01).unwrap());
+        best("descent", n, || { black_box(descent(black_box(&w), black_box(&g), 0.01).unwrap()); });
         let mut momentum = Momentum::new(&w, 0.01, 0.9);
-        best("momentum", n, || momentum.step(black_box(&w), black_box(&g)).unwrap());
+        best("momentum", n, || { black_box(momentum.step(black_box(&w), black_box(&g)).unwrap()); });
         let mut adam = Adam::new(&w, 0.001);
-        best("adam", n, || adam.step(black_box(&w), black_box(&g)).unwrap());
+        best("adam", n, || { black_box(adam.step(black_box(&w), black_box(&g)).unwrap()); });
+        for threads in [1usize, 4, 8] {
+            // A rate of zero keeps the weights from growing over many steps.
+            let mut at = w.clone();
+            best(&format!("descent_in_place_{threads}"), n, || descent_in_place(black_box(&mut at), black_box(&g), black_box(0.0), threads).unwrap());
+            let mut momentum = Momentum::new(&w, 0.0, 0.9);
+            best(&format!("momentum_in_place_{threads}"), n, || momentum.step_in_place(black_box(&mut at), black_box(&g), threads).unwrap());
+            let mut adam = Adam::new(&w, 0.0);
+            best(&format!("adam_in_place_{threads}"), n, || adam.step_in_place(black_box(&mut at), black_box(&g), threads).unwrap());
+        }
     }
 }

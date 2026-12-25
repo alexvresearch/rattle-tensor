@@ -3,7 +3,7 @@ mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.workers.crate.needs {𝓁} as goal
 use Rattle.kernels.specs as specs
 use Rattle.workers.specs as stack_specs
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
 from Rattle.goal_lemmas.specs.Bridge {𝓁} use maps_each
@@ -238,68 +238,83 @@ each-of-parts gives width before after some same parts =
           (ap specs.number (sym (chunk-cell width q r after less))
             ∙ parts q r (omega only (is, inside)) less (in-chunk width q r before less (omega only (is, inside)))) )
 
+within-long : (first count : ℕ) (list : List Float) → first + count ≤ length list → length (stack_specs.within first count list) ≡ count
+within-long first count list fits =
+    let rest = length-drop first list in
+    length-take_of_le count (drop first list) (omega only (rest, fits))
+
+within-cell : (first count r : ℕ) (list : List Float) → r < count → specs.item (stack_specs.within first count list) r ≡ specs.item list (first + r)
+within-cell first count r list less = get_or-take count (drop first list) r specs.none less ∙ get_or-drop first list r specs.none
+
+pub change-closure-1-Fn-call-f-allowed : goal.change-closure-1-Fn-call-f-allowed-goal
+change-closure-1-Fn-call-f-allowed generics known = λ does. (_, _, does)
+
+pub change-returns : goal.change-returns-goal
+change-returns generics known = λ cell parts.
+    let start = known.args.a.old in
+    let width = known.saturating_add-width.result in
+    let enough = known.saturating_add-width.ensures.bounds.1 in
+    let each = known.for_each_chunk_mut.ensures.value in
+    let gives : ℕ → Float = λ i. cell i (specs.item start i) in
+    subst (specs.Each gives (length start)) (sym known.end-a)
+      (each-of-parts gives width start known.borrow-for_each_chunk_mut.new (omega only enough) each.0
+        (λ q r inside less small.
+          let room = chunk-long width q start inside in
+          let bits : q * width < 2 ^ 64 = (let top = known.ranges.a-length in let size = known.target-width in grind) in
+          (parts (q * width) (chunk width q start) (chunk width q known.borrow-for_each_chunk_mut.new) room ((each.1 q inside).lower bits)).1 r small
+            ∙ ap (cell (q * width + r)) (chunk-cell width q r start less)))
+
+pub within-returns : goal.within-returns-goal
+within-returns known fits =
+    let list = known.args.list.now in
+    let first = known.args.first in
+    let count = known.args.count in
+    let long = length-drop first list in
+    let at : known.min.result ≡ first = grind in
+    let from : known.split_at-rest.result.1.now ≡ drop first list =
+      known.split_at-rest.ensures.rest ∙ ap (λ n. drop n list) at in
+    let rest-long = ap length from in
+    let few : known.min-2.result ≡ count = grind in
+    known.split_at.ensures.front ∙ ap₂ take few from
+
 pub zip_part-returns : goal.zip_part-returns-goal
 zip_part-returns known inside =
     let op = known.args.op in
     let b = known.args.b.now in
-    let width = known.args.width in
-    let start = known.args.index * width in
+    let first = known.args.first in
     let before = known.args.part.old in
-    let few-is = known.len-few.ensures.value in
-    let first-is : known.saturating_mul-first.result ≡ start =
-      (let top = known.saturating_mul-first.ensures.value in
-       let bits = known.target-width in
-       let small = known.ranges.b-length in
-       grind) in
-    elim known.after-if-first-len.branch [
+    let few-is = known.len.ensures.value in
+    let right-is : known.within-right.result.now ≡ stack_specs.within first (length before) b =
+      subst (λ n. known.within-right.result.now ≡ stack_specs.within first n b) few-is
+        (known.within-right.ensures.value (omega only (few-is, inside))) in
+    let long = ap length right-is ∙ within-long first (length before) b inside in
+    elim known.if-len-len.branch [
     | inl way ↦
-        let some = way.split_at-some.result.0.now in
-        let cells : some ≡ take known.len-few.result (drop start b) =
-          way.split_at-some.ensures.front
-            ∙ ap (take known.len-few.result) (way.split_at.ensures.rest ∙ ap (λ n. drop n b) first-is) in
         let made = way.zip_in.ensures.value in
-        subst (specs.Each (λ r. specs.apply op (specs.item before r) (specs.item b (start + r))) (length before))
+        subst (specs.Each (λ r. specs.apply op (specs.item before r) (specs.item b (first + r))) (length before))
           (sym (known.end-part ∙ way.part-is))
           ( made.0
-          , λ r less.
-              made.1 r less ∙ ap (specs.apply op (specs.item before r))
-                (ap (λ it. specs.item it r) cells
-                  ∙ get_or-take known.len-few.result (drop start b) r specs.none (omega only (less, few-is))
-                  ∙ get_or-drop start b r specs.none) )
-    | inr way ↦ absurd (elim way.not-then-first-len.branch [
-        | inl gap ↦ let late = gap.if-first-len.is in let all = known.len.ensures.value in omega only (late, first-is, inside, all)
-        | inr gap ↦ let late = gap.if-few-len.is in let all = gap.len-then-first-len.ensures.value in omega only (late, first-is, few-is, inside, all)
-        ])
+          , λ r less. made.1 r less ∙ ap (specs.apply op (specs.item before r))
+              (ap (λ it. specs.item it r) right-is ∙ within-cell first (length before) r b less) )
+    | inr way ↦ absurd (way.if-len-len.is (known.len-2.ensures.value ∙ long ∙ sym known.len-3.ensures.value))
     ]
 
 pub scale_in-returns : goal.scale_in-returns-goal
 scale_in-returns known =
-    let op = known.args.op in
-    let by = known.args.b in
     let start = known.args.a.old in
-    let width = known.saturating_add-width.result in
-    let enough = known.saturating_add-width.ensures.bounds.1 in
-    let each = known.for_each_chunk_mut.ensures.value in
-    subst (specs.Each (specs.scaled op start by) (length start)) (sym known.end-a)
-      (each-of-parts (specs.scaled op start by) width start known.borrow-for_each_chunk_mut.new (omega only enough) each.0
-          (λ q r inside less small.
-            (each.1 q inside).lower.1 r small ∙ ap (λ it. specs.apply op it by) (chunk-cell width q r start less)))
+    let gives = specs.scaled known.args.op start known.args.b in
+    subst (specs.Each gives (length start)) (sym known.end-a)
+      (known.change.ensures.value (λ _ x. specs.apply known.args.op x known.args.b) (λ _ _ _ _ made. made.lower))
 
 pub zip_in-returns : goal.zip_in-returns-goal
 zip_in-returns known =
-    let op = known.args.op in
-    let b = known.args.b.now in
     let start = known.args.a.old in
-    let width = known.saturating_add-width.result in
-    let enough = known.saturating_add-width.ensures.bounds.1 in
-    let each = known.for_each_chunk_mut.ensures.value in
+    let b = known.args.b.now in
+    let gives = specs.zipped known.args.op start b in
     let paired = known.requires in
-    subst (specs.Each (specs.zipped op start b) (length start)) (sym known.end-a)
-      (each-of-parts (specs.zipped op start b) width start known.borrow-for_each_chunk_mut.new (omega only enough) each.0
-          (λ q r inside less small.
-            let room = chunk-long width q start inside in
-            ((each.1 q inside).lower (omega only (room, paired))).1 r small
-              ∙ ap (λ it. specs.apply op it (specs.item b (q * width + r))) (chunk-cell width q r start less)))
+    subst (specs.Each gives (length start)) (sym known.end-a)
+      (known.change.ensures.value (λ i x. specs.apply known.args.op x (specs.item b i))
+        (λ first old new inside made. made.lower (omega only (inside, paired))))
 
 -- ---- Stacks of matrices
 

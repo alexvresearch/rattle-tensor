@@ -60,6 +60,13 @@ impl Tensor {
         ensures { result.now ≡ self.now.values }
     { &self.values }
 
+    /// The cells in row-major order, to change.
+    pub fn data_mut(&mut self) -> &mut [f64]
+        ensures before { result.old ≡ self.old.values }
+        ensures after { self.new.values ≡ result.new }
+        ensures shape { self.new.shape ≡ self.old.shape }
+    { &mut self.values }
+
     /// The cell at an index, or none outside the shape.
     pub fn get(&self, index: &[usize]) -> Option<f64>
         ensures { (it : _) → result ≡ Some it → get_elem? self.now.values (shape_specs.place self.now.shape index.now) ≡ Some it }

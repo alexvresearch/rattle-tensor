@@ -46,6 +46,7 @@ operation is proved as it is added.
 | Record a dense layer or a loss | `dense`, `mean_squares`, `cross_entropy` |
 | Turn scores into shares, or make random weights | `softmax`, `random` |
 | Change weights along their gradients | `descent`, `Momentum`, `Adam` |
+| Do that without new memory, on several threads | `descent_in_place`, and `step_in_place` of `Momentum` and `Adam` |
 
 `combine` matches axes from the last one, and repeats an axis of length one.
 
@@ -240,8 +241,21 @@ One step of each optimizer, on one thread:
 | Step | 1,000 cells | NumPy | 100,000 cells | NumPy | 1,000,000 cells | NumPy |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `descent` | 0.1 µs | 1.3 µs | 18.5 µs | 33.5 µs | 0.26 ms | 0.42 ms |
-| `Momentum` | 0.3 µs | 2.4 µs | 36.7 µs | 55.2 µs | 0.82 ms | 1.02 ms |
-| `Adam` | 1.2 µs | 9.3 µs | 0.13 ms | 0.27 ms | 2.05 ms | 4.29 ms |
+| `Momentum` | 0.2 µs | 2.4 µs | 30.9 µs | 55.2 µs | 0.67 ms | 1.02 ms |
+| `Adam` | 1.1 µs | 9.3 µs | 0.12 ms | 0.27 ms | 1.70 ms | 4.29 ms |
+
+The same steps written over the weights. NumPy writes over them too, and always
+uses one thread. Threads are used from 300,000 cells on, and from 100,000 for the
+last part of `Adam`:
+
+| Step | Cells | One thread | Four threads | Eight threads | NumPy |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `descent_in_place` | 100,000 | 12.9 µs | 12.9 µs | 12.9 µs | 28.6 µs |
+| `descent_in_place` | 1,000,000 | 0.15 ms | 41.2 µs | 36.3 µs | 0.27 ms |
+| `Momentum` | 100,000 | 26.0 µs | 25.6 µs | 25.7 µs | 50.7 µs |
+| `Momentum` | 1,000,000 | 0.35 ms | 0.10 ms | 0.12 ms | 0.63 ms |
+| `Adam` | 100,000 | 0.12 ms | 69.8 µs | 89.0 µs | 0.27 ms |
+| `Adam` | 1,000,000 | 1.70 ms | 0.43 ms | 0.38 ms | 4.92 ms |
 
 Run `./run bench` with `matmul`, `elementwise`, `functions`, `axes`, `moves`, `in_place`, `stacks`, `gradients` or `optimizers` for this library's
 times, and the Python files in [`benches`](benches) for NumPy's.

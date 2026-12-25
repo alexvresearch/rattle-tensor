@@ -8,11 +8,16 @@ use tensors::{Error, Tensor};
 
 ghost { use Rattle.kernels.specs as kernel_specs };
 ghost { use Rattle.optimizers.specs as specs };
-ghost { from RattleGenerated.Prelude use Ok };
+ghost { use Rattle.workers.specs as worker_specs };
+ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Err, Ok };
 ghost { from RattleIeee.Arithmetic use div, mul, sqrt, sub };
 ghost { from RattleIeee.Float use binary64 };
 ghost { from native.List use length, replicate };
 ghost { from std.Path use ◌≡◌ };
+
+/// The fewest cells that are worth waking threads for to divide and take roots.
+const LEAST_ADAPTED: usize = 100_000;
 
 /// A plain float with the same value. Which NaN it gives isn't promised.
 #[inline(always)]
@@ -46,6 +51,45 @@ fn descend(w: &[f64], g: &[f64], rate: f64) -> Vec<f64>
     out
 }
 
+/// Each cell less `rate` times its gradient, written over the cells. It does
+/// nothing if the lengths differ.
+fn descend_in(w: &mut [f64], g: &[f64], rate: f64)
+    ensures {
+        length g.now ≡ length w.old
+          → kernel_specs.Each (specs.each_descend w.old g.now rate) (length w.old) w.new
+    }
+{
+    if g.len() != w.len() { return; }
+    let mut i = 0usize;
+    while i < w.len() {
+        w[i] = descend_cell(w[i], g[i], rate);
+        i += 1;
+    }
+}
+
+/// The same on up to `threads` threads.
+fn descend_on(w: &mut [f64], g: &[f64], rate: f64, threads: usize)
+    requires { (length g.now ≡ length w.old) }
+    ensures {
+        kernel_specs.Each (specs.each_descend w.old g.now rate) (length w.old) w.new
+    }
+{
+    workers::change(
+        w,
+        workers::LEAST_CELLS,
+        threads,
+        |first, cells|
+            ensures {
+                first + length cells.old ≤ length g.now
+                  → kernel_specs.Each (specs.each_descend cells.old (worker_specs.within first (length cells.old) g.now) rate.now) (length cells.old) cells.new
+            }
+        {
+            let g = workers::within(g, first, cells.len());
+            descend_in(cells, g, rate);
+        },
+    );
+}
+
 #[inline(always)]
 fn blend_cell(old: f64, g: f64, keep: f64, part: f64) -> f64
     ensures { kernel_specs.number result ≡ specs.blend old g keep part }
@@ -54,20 +98,43 @@ fn blend_cell(old: f64, g: f64, keep: f64, part: f64) -> f64
     plain(keep * old + part * g)
 }
 
-/// `keep` of each old cell and `part` of each new one.
-fn blend(old: &[f64], g: &[f64], keep: f64, part: f64) -> Vec<f64>
-    requires { (length g.now ≡ length old.now) }
+/// `keep` of each old cell and `part` of each new one, written over the cells. It does
+/// nothing if the lengths differ.
+fn blend_in(old: &mut [f64], g: &[f64], keep: f64, part: f64)
     ensures {
-        kernel_specs.Each (specs.each_blend old.now g.now keep part) (length old.now) result
+        length g.now ≡ length old.old
+          → kernel_specs.Each (specs.each_blend old.old g.now keep part) (length old.old) old.new
     }
 {
-    let mut out: Vec<f64> = Vec::with_capacity(old.len());
+    if g.len() != old.len() { return; }
     let mut i = 0usize;
     while i < old.len() {
-        out.push(blend_cell(old[i], g[i], keep, part));
+        old[i] = blend_cell(old[i], g[i], keep, part);
         i += 1;
     }
-    out
+}
+
+/// The same on up to `threads` threads.
+fn blend_on(old: &mut [f64], g: &[f64], keep: f64, part: f64, threads: usize)
+    requires { (length g.now ≡ length old.old) }
+    ensures {
+        kernel_specs.Each (specs.each_blend old.old g.now keep part) (length old.old) old.new
+    }
+{
+    workers::change(
+        old,
+        workers::LEAST_CELLS,
+        threads,
+        |first, cells|
+            ensures {
+                first + length cells.old ≤ length g.now
+                  → kernel_specs.Each (specs.each_blend cells.old (worker_specs.within first (length cells.old) g.now) keep.now part.now) (length cells.old) cells.new
+            }
+        {
+            let g = workers::within(g, first, cells.len());
+            blend_in(cells, g, keep, part);
+        },
+    );
 }
 
 #[inline(always)]
@@ -78,20 +145,43 @@ fn blend_squares_cell(old: f64, g: f64, keep: f64, part: f64) -> f64
     plain(keep * old + part * (g * g))
 }
 
-/// `keep` of each old cell and `part` of the square of each new one.
-fn blend_squares(old: &[f64], g: &[f64], keep: f64, part: f64) -> Vec<f64>
-    requires { (length g.now ≡ length old.now) }
+/// `keep` of each old cell and `part` of the square of each new one, written over the cells. It does
+/// nothing if the lengths differ.
+fn blend_squares_in(old: &mut [f64], g: &[f64], keep: f64, part: f64)
     ensures {
-        kernel_specs.Each (specs.each_blend_squares old.now g.now keep part) (length old.now) result
+        length g.now ≡ length old.old
+          → kernel_specs.Each (specs.each_blend_squares old.old g.now keep part) (length old.old) old.new
     }
 {
-    let mut out: Vec<f64> = Vec::with_capacity(old.len());
+    if g.len() != old.len() { return; }
     let mut i = 0usize;
     while i < old.len() {
-        out.push(blend_squares_cell(old[i], g[i], keep, part));
+        old[i] = blend_squares_cell(old[i], g[i], keep, part);
         i += 1;
     }
-    out
+}
+
+/// The same on up to `threads` threads.
+fn blend_squares_on(old: &mut [f64], g: &[f64], keep: f64, part: f64, threads: usize)
+    requires { (length g.now ≡ length old.old) }
+    ensures {
+        kernel_specs.Each (specs.each_blend_squares old.old g.now keep part) (length old.old) old.new
+    }
+{
+    workers::change(
+        old,
+        workers::LEAST_CELLS,
+        threads,
+        |first, cells|
+            ensures {
+                first + length cells.old ≤ length g.now
+                  → kernel_specs.Each (specs.each_blend_squares cells.old (worker_specs.within first (length cells.old) g.now) keep.now part.now) (length cells.old) cells.new
+            }
+        {
+            let g = workers::within(g, first, cells.len());
+            blend_squares_in(cells, g, keep, part);
+        },
+    );
 }
 
 #[inline(always)]
@@ -118,6 +208,46 @@ fn adapt(w: &[f64], m: &[f64], s: &[f64], rate: f64, scale: f64, small: f64) -> 
     out
 }
 
+/// Each cell less `rate` times its mean change, over the usual size of a change, written over the cells. It does
+/// nothing if the lengths differ.
+fn adapt_in(w: &mut [f64], m: &[f64], s: &[f64], rate: f64, scale: f64, small: f64)
+    ensures {
+        length m.now ≡ length w.old → length s.now ≡ length w.old
+          → kernel_specs.Each (specs.each_adapt w.old m.now s.now rate scale small) (length w.old) w.new
+    }
+{
+    if m.len() != w.len() || s.len() != w.len() { return; }
+    let mut i = 0usize;
+    while i < w.len() {
+        w[i] = adapt_cell(w[i], m[i], s[i], rate, scale, small);
+        i += 1;
+    }
+}
+
+/// The same on up to `threads` threads.
+fn adapt_on(w: &mut [f64], m: &[f64], s: &[f64], rate: f64, scale: f64, small: f64, threads: usize)
+    requires { (length m.now ≡ length w.old) × (length s.now ≡ length w.old) }
+    ensures {
+        kernel_specs.Each (specs.each_adapt w.old m.now s.now rate scale small) (length w.old) w.new
+    }
+{
+    workers::change(
+        w,
+        LEAST_ADAPTED,
+        threads,
+        |first, cells|
+            ensures {
+                first + length cells.old ≤ length m.now → first + length cells.old ≤ length s.now
+                  → kernel_specs.Each (specs.each_adapt cells.old (worker_specs.within first (length cells.old) m.now) (worker_specs.within first (length cells.old) s.now) rate.now scale.now small.now) (length cells.old) cells.new
+            }
+        {
+            let m = workers::within(m, first, cells.len());
+            let s = workers::within(s, first, cells.len());
+            adapt_in(cells, m, s, rate, scale, small);
+        },
+    );
+}
+
 /// Each cell less `rate` times its gradient.
 pub fn descent(weights: &Tensor, gradient: &Tensor, rate: f64) -> Result<Tensor, Error>
     ensures moved {
@@ -128,6 +258,20 @@ pub fn descent(weights: &Tensor, gradient: &Tensor, rate: f64) -> Result<Tensor,
 {
     if gradient.data().len() != weights.data().len() { return Err(Error::Mismatch); }
     Tensor::new(weights.shape().to_vec(), descend(weights.data(), gradient.data(), rate))
+}
+
+/// `descent`, written over the weights, on up to `threads` threads.
+pub fn descent_in_place(weights: &mut Tensor, gradient: &Tensor, rate: f64, threads: usize) -> Result<(), Error>
+    ensures shape { weights.new.shape ≡ weights.old.shape }
+    ensures moved {
+        (it : _) → result ≡ Ok it
+          → kernel_specs.Each (specs.each_descend weights.old.values gradient.now.values rate) (length weights.old.values) weights.new.values
+    }
+    ensures kept { (error : _) → result ≡ Err error → weights.new.values ≡ weights.old.values }
+{
+    if gradient.data().len() != weights.data().len() { return Err(Error::Mismatch); }
+    descend_on(weights.data_mut(), gradient.data(), rate, threads);
+    Ok(())
 }
 
 /// Descent that keeps a part of its speed from one step to the next. One value
@@ -161,10 +305,28 @@ impl Momentum {
     {
         let count = weights.data().len();
         if gradient.data().len() != count || self.speed.len() != count { return Err(Error::Mismatch); }
-        let speed = blend(&self.speed, gradient.data(), self.keep, 1.0);
-        let made = descend(weights.data(), &speed, self.rate);
-        self.speed = speed;
-        Tensor::new(weights.shape().to_vec(), made)
+        blend_on(&mut self.speed, gradient.data(), self.keep, 1.0, 1);
+        Tensor::new(weights.shape().to_vec(), descend(weights.data(), &self.speed, self.rate))
+    }
+
+    /// `step`, written over the weights, on up to `threads` threads.
+    pub fn step_in_place(&mut self, weights: &mut Tensor, gradient: &Tensor, threads: usize) -> Result<(), Error>
+        ensures shape { weights.new.shape ≡ weights.old.shape }
+        ensures moved {
+            (it : _) → result ≡ Ok it
+              → (self.new.rate ≡ self.old.rate) × (self.new.keep ≡ self.old.keep)
+                × kernel_specs.Each (specs.each_blend self.old.speed gradient.now.values self.old.keep kernel_specs.one)
+                    (length self.old.speed) self.new.speed
+                × kernel_specs.Each (specs.each_descend weights.old.values self.new.speed self.old.rate)
+                    (length weights.old.values) weights.new.values
+        }
+        ensures kept { (error : _) → result ≡ Err error → (weights.new.values ≡ weights.old.values) × (self.new ≡ self.old) }
+    {
+        let count = weights.data().len();
+        if gradient.data().len() != count || self.speed.len() != count { return Err(Error::Mismatch); }
+        blend_on(&mut self.speed, gradient.data(), self.keep, 1.0, threads);
+        descend_on(weights.data_mut(), &self.speed, self.rate, threads);
+        Ok(())
     }
 }
 
@@ -182,6 +344,7 @@ pub struct Adam {
 
 const KEEP: f64 = 0.9;
 const KEEP_SQUARES: f64 = 0.999;
+const SMALL: f64 = 1e-8;
 
 impl Adam {
     /// Start without any changes. `rate` is usually 0.001.
@@ -205,6 +368,30 @@ impl Adam {
     {
         let count = weights.data().len();
         if gradient.data().len() != count || self.means.len() != count || self.squares.len() != count { return Err(Error::Mismatch); }
+        let (rate, scale) = self.learn(gradient.data(), 1);
+        Tensor::new(weights.shape().to_vec(), adapt(weights.data(), &self.means, &self.squares, rate, scale, SMALL))
+    }
+
+    /// `step`, written over the weights, on up to `threads` threads.
+    pub fn step_in_place(&mut self, weights: &mut Tensor, gradient: &Tensor, threads: usize) -> Result<(), Error>
+        ensures shape { weights.new.shape ≡ weights.old.shape }
+        ensures moved {
+            (it : _) → result ≡ Ok it → specs.Adapted weights.old.values gradient.now.values self.old self.new weights.new.values
+        }
+        ensures kept { (error : _) → result ≡ Err error → (weights.new.values ≡ weights.old.values) × (self.new ≡ self.old) }
+    {
+        let count = weights.data().len();
+        if gradient.data().len() != count || self.means.len() != count || self.squares.len() != count { return Err(Error::Mismatch); }
+        let (rate, scale) = self.learn(gradient.data(), threads);
+        adapt_on(weights.data_mut(), &self.means, &self.squares, rate, scale, SMALL, threads);
+        Ok(())
+    }
+
+    /// Take in a gradient. Returns the rate and the scale for this step.
+    fn learn(&mut self, gradient: &[f64], threads: usize) -> (f64, f64)
+        requires { (length gradient.now ≡ length self.old.means) × (length gradient.now ≡ length self.old.squares) }
+        ensures { specs.Learned gradient.now self.old self.new result.0 result.1 }
+    {
         let one = MaybeNan::new(1.0);
         let kept = plain(MaybeNan::new(self.kept) * MaybeNan::new(KEEP));
         let kept_squares = plain(MaybeNan::new(self.kept_squares) * MaybeNan::new(KEEP_SQUARES));
@@ -212,13 +399,10 @@ impl Adam {
         let part_squares = plain(one - MaybeNan::new(KEEP_SQUARES));
         let rate = plain(MaybeNan::new(self.rate) / (one - MaybeNan::new(kept)));
         let scale = plain((one - MaybeNan::new(kept_squares)).sqrt());
-        let means = blend(&self.means, gradient.data(), KEEP, part);
-        let squares = blend_squares(&self.squares, gradient.data(), KEEP_SQUARES, part_squares);
-        let made = adapt(weights.data(), &means, &squares, rate, scale, 1e-8);
+        blend_on(&mut self.means, gradient, KEEP, part, threads);
+        blend_squares_on(&mut self.squares, gradient, KEEP_SQUARES, part_squares, threads);
         self.kept = kept;
         self.kept_squares = kept_squares;
-        self.means = means;
-        self.squares = squares;
-        Tensor::new(weights.shape().to_vec(), made)
+        (rate, scale)
     }
 }

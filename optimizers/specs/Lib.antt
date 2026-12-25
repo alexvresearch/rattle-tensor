@@ -46,10 +46,10 @@ keep-squares = of_bits binary64 4607173411600762667
 abbrev pub small : Float
 small = of_bits binary64 4487126258331716666
 
--- One step of Adam, from the state `old` to `new`.
-abbrev pub Adapted : (weights gradient : List Float) (old new : Adam) (out : List Float) → Type 0
-Adapted weights gradient old new out =
-    (part : Float) × (part-squares : Float) × (rate : Float) × (scale : Float)
+-- What Adam keeps after a gradient, and the rate and the scale of that step.
+abbrev pub Learned : (gradient : List Float) (old new : Adam) (rate scale : Float) → Type 0
+Learned gradient old new rate scale =
+    (part : Float) × (part-squares : Float)
       × (new.rate ≡ old.rate)
       × (number new.kept ≡ mul binary64 (number old.kept) (number keep))
       × (number new.kept_squares ≡ mul binary64 (number old.kept_squares) (number keep-squares))
@@ -59,4 +59,10 @@ Adapted weights gradient old new out =
       × (number scale ≡ sqrt binary64 (sub binary64 one (number new.kept_squares)))
       × Each (each_blend old.means gradient keep part) (length old.means) new.means
       × Each (each_blend_squares old.squares gradient keep-squares part-squares) (length old.squares) new.squares
+
+-- One step of Adam, from the state `old` to `new`.
+abbrev pub Adapted : (weights gradient : List Float) (old new : Adam) (out : List Float) → Type 0
+Adapted weights gradient old new out =
+    (rate : Float) × (scale : Float)
+      × Learned gradient old new rate scale
       × Each (each_adapt weights new.means new.squares rate scale small) (length weights) out

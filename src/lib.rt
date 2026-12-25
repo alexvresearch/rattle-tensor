@@ -4,7 +4,7 @@
 #![never_panics]
 
 pub use layers::{cross_entropy, dense, mean_squares, random, softmax};
-pub use optimizers::{descent, Adam, Momentum};
+pub use optimizers::{descent, descent_in_place, Adam, Momentum};
 pub use shapes::broadcast;
 pub use tapes::Tape;
 pub use tensors::{Binary, Error, Fold, Tensor, Unary};

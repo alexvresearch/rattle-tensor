@@ -1,4 +1,4 @@
-use optimizers::{descent, Adam, Momentum};
+use optimizers::{descent, descent_in_place, Adam, Momentum};
 use tensors::{Error, Tensor};
 
 fn array(values: Vec<f64>) -> Tensor {
@@ -18,7 +18,53 @@ fn near(got: &Tensor, want: &[f64], by: f64) {
     }
 }
 
+fn same(a: &[f64], b: &[f64]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()))
+}
+
+/// Writing over the weights gives the same bits as making new ones, for several
+/// steps, on any number of threads.
+fn in_place() {
+    let hard = [1.5, -0.0, 0.0, f64::INFINITY, -2.5, 1e300, f64::NAN, 1e-310, -7.0, 0.1, 3.0];
+    // The last two are large enough to use several threads.
+    for n in [0usize, 1, 13, 100_003, 300_007] {
+        let start = array((0..n).map(|i| hard[i % 11]).collect());
+        let gradients = [7usize, 121].map(|by| array((0..n).map(|i| hard[i / by % 11] * 0.5).collect()));
+        for threads in [0usize, 1, 2, 7, 300] {
+            let (mut a, mut b) = (start.clone(), start.clone());
+            let (mut c, mut d) = (Momentum::new(&start, 0.02, 0.9), Momentum::new(&start, 0.02, 0.9));
+            let (mut e, mut f) = (start.clone(), start.clone());
+            let (mut g, mut h) = (Adam::new(&start, 0.05), Adam::new(&start, 0.05));
+            let (mut p, mut q) = (start.clone(), start.clone());
+            for gradient in &gradients {
+                a = descent(&a, gradient, 0.1).unwrap();
+                assert_eq!(descent_in_place(&mut b, gradient, 0.1, threads), Ok(()));
+                e = c.step(&e, gradient).unwrap();
+                assert_eq!(d.step_in_place(&mut f, gradient, threads), Ok(()));
+                p = g.step(&p, gradient).unwrap();
+                assert_eq!(h.step_in_place(&mut q, gradient, threads), Ok(()));
+                assert!(same(a.data(), b.data()) && same(e.data(), f.data()) && same(p.data(), q.data()));
+            }
+        }
+    }
+    // Nothing changes if the lengths differ, and the next step is as before.
+    let (start, short) = (array(vec![1.0, 2.0]), array(vec![1.0]));
+    let mut at = start.clone();
+    let (mut momentum, mut adam) = (Momentum::new(&start, 0.1, 0.9), Adam::new(&start, 0.1));
+    assert_eq!(descent_in_place(&mut at, &short, 0.1, 4), Err(Error::Mismatch));
+    assert_eq!(momentum.step_in_place(&mut at, &short, 4), Err(Error::Mismatch));
+    assert_eq!(adam.step_in_place(&mut at, &short, 4), Err(Error::Mismatch));
+    assert_eq!(at.data(), start.data());
+    let mut other = short.clone();
+    assert_eq!(momentum.step_in_place(&mut other, &short, 4), Err(Error::Mismatch));
+    assert_eq!(adam.step_in_place(&mut other, &short, 4), Err(Error::Mismatch));
+    assert_eq!(other.data(), short.data());
+    assert_eq!(momentum.step(&start, &start), Momentum::new(&start, 0.1, 0.9).step(&start, &start));
+    assert_eq!(adam.step(&start, &start), Adam::new(&start, 0.1).step(&start, &start));
+}
+
 fn main() {
+    in_place();
     let start = array(vec![5.0, -3.0, 0.5]);
     let goal = [1.0, 2.0, 3.0];
 
