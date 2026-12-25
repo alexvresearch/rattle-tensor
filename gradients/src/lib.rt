@@ -20,6 +20,7 @@ pub fn through_map(op: Unary, x: &Tensor, y: &Tensor, g: &Tensor) -> Result<Tens
           → (it.shape ≡ x.now.shape)
             × kernel_specs.Each (slope_specs.backs op x.now.values y.now.values g.now.values) (length x.now.values) it.values
     }
+    ensures told { tensor_specs.Told (specs.UnpassedMap x.now.shape (length x.now.values) (length y.now.values) (length g.now.values)) result }
 {
     if y.data().len() != x.data().len() || g.data().len() != x.data().len() { return Err(Error::Mismatch); }
     Tensor::new(x.shape().to_vec(), slopes::back(op, x.data(), y.data(), g.data()))
@@ -32,6 +33,7 @@ pub fn through_left(op: Binary, a: &Tensor, b: &Tensor, y: &Tensor, g: &Tensor) 
           → (it.shape ≡ a.now.shape)
             × specs.Left op a.now.shape a.now.values b.now.shape b.now.values y.now.shape g.now.values it.values
     }
+    ensures told { tensor_specs.Told (specs.UnpassedPair a.now.shape b.now.shape y.now.shape (length g.now.values) a.now.shape) result }
 {
     let left = match a.broadcast_to(y.shape().to_vec()) { Ok(it) => it, Err(error) => return Err(error) };
     let right = match b.broadcast_to(y.shape().to_vec()) { Ok(it) => it, Err(error) => return Err(error) };
@@ -49,6 +51,7 @@ pub fn through_right(op: Binary, a: &Tensor, b: &Tensor, y: &Tensor, g: &Tensor)
           → (it.shape ≡ b.now.shape)
             × specs.Right op a.now.shape a.now.values b.now.shape b.now.values y.now.shape y.now.values g.now.values it.values
     }
+    ensures told { tensor_specs.Told (specs.UnpassedPair a.now.shape b.now.shape y.now.shape (length g.now.values) b.now.shape) result }
 {
     let left = match a.broadcast_to(y.shape().to_vec()) { Ok(it) => it, Err(error) => return Err(error) };
     let right = match b.broadcast_to(y.shape().to_vec()) { Ok(it) => it, Err(error) => return Err(error) };
@@ -65,6 +68,7 @@ pub fn through_rows(b: &Tensor, g: &Tensor, threads: usize) -> Result<Tensor, Er
     ensures passed {
         (it : _) → result ≡ Ok it → specs.Rows b.now.shape b.now.values g.now.shape g.now.values it.shape it.values
     }
+    ensures told { tensor_specs.Told (specs.UnpassedRows b.now.shape g.now.shape) result }
 {
     match b.swap_axes(0, 1) {
         Ok(turned) => g.matmul_on(&turned, threads),
@@ -78,6 +82,7 @@ pub fn through_columns(a: &Tensor, g: &Tensor, threads: usize) -> Result<Tensor,
     ensures passed {
         (it : _) → result ≡ Ok it → specs.Columns a.now.shape a.now.values g.now.shape g.now.values it.shape it.values
     }
+    ensures told { tensor_specs.Told (specs.UnpassedColumns a.now.shape g.now.shape) result }
 {
     match a.swap_axes(0, 1) {
         Ok(turned) => turned.matmul_on(g, threads),
@@ -92,4 +97,5 @@ pub fn through_sum(x: &Tensor, g: &Tensor) -> Result<Tensor, Error>
         (it : _) → result ≡ Ok it
           → (it.shape ≡ x.now.shape) × tensor_specs.Spread g.now.shape g.now.values it.shape it.values
     }
+    ensures told { tensor_specs.Told (tensor_specs.Unspread g.now.shape x.now.shape) result }
 { g.broadcast_to(x.shape().to_vec()) }
