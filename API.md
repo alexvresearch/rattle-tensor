@@ -27,6 +27,8 @@ A shape and its cells in row-major order. A shape without axes has one cell.
 | `swap_axes(a, b)` | A copy with two axes exchanged. For a matrix, `swap_axes(0, 1)` is its transpose. `Error::Mismatch` if there is no such axis |
 | `slice(axis, start, end, step)` | A copy of the cells at `start`, `start + step` and so on before `end` on one axis. `Error::Mismatch` if there is no such axis, the range doesn't fit it, or the step is zero |
 | `unslice(axis, start, end, step, shape)` | The reverse of `slice`: an array of shape `shape` with these cells where `slice` would take them from, and zeros everywhere else. `Error::Mismatch` if such a slice of `shape` would have another shape |
+| `windows(axis, size, step)` | Each `size` neighbors along an axis, moving on by `step`. The axis counts the windows, and a new last axis holds the cells of each. `Error::Mismatch` if there is no such axis, `size` is zero or more than its length, or the step is zero |
+| `unwindow(axis, step, shape)` | The reverse of `windows`: an array of shape `shape` where each place holds the sum of the window cells that lie on it. `Error::Mismatch` if such windows of `shape` would have another shape |
 | `join(other, axis)` | This array and then the other along one axis. `Error::Mismatch` if there is no such axis or another axis differs |
 | `fold(op, axis)` | The cells along an axis folded into one. The axis stays, with length one, so the result broadcasts against the array. `Error::Mismatch` if there is no such axis |
 | `mean(axis)` | The sum along an axis over its length. The axis stays, with length one |
@@ -61,6 +63,8 @@ operations take and return places.
 | `swap_axes(x, a, b)` | The place of a copy with two axes exchanged |
 | `join(a, b, axis)` | The place of one array and then another along an axis |
 | `slice(x, axis, start, end, step)` | The place of a range of an axis, with a step |
+| `unslice(x, axis, start, end, step, shape)` | The place of an array of zeros with the cells of `x` where `slice` would take them from |
+| `windows(x, axis, size, step)` | The place of each `size` neighbors along an axis |
 | `matmul_each(a, b, threads)` | The place of the products of each two matrices at the same place |
 | `value(place)` | The array at a place, or `None` |
 | `backward(place, threads)` | How the array at `place` changes with each array on the tape. It must have one cell, or the result is `Error::Shape`. A constant has `None`, and so does an array that it doesn't depend on |
@@ -80,6 +84,11 @@ After an error, the tape may hold some arrays that the result didn't get to use.
 | --- | --- |
 | `dense(&mut tape, x, weights, start, threads)` | `x` times `weights`, plus `start` |
 | `layer_norm(&mut tape, x, gain, start, small)` | `x` less its mean along the last axis, over the square root of its variance there plus `small`, usually 0.00001. Then that times `gain`, plus `start`. `Error::Mismatch` if `x` has no axes |
+| `conv2d(&mut tape, x, weights, start, step, edge, threads)` | A convolution. `x` has the axes image, channel, row and column, and `weights` has filter, channel, row and column. The filters move by `step` cells over the images with `edge` zeros on each side. The result has the axes image, filter, row and column. `start` is added to it, so `[filters, 1, 1]` is one number for each filter |
+| `max_pool2d(&mut tape, x, size, step)` | The largest cell of each window of `size` by `size` cells, moving on by `step`. `x` has four axes, as for `conv2d` |
+| `mean_pool2d(&mut tape, x, size, step)` | The mean of each such window |
+| `pad(&mut tape, x, axis, before, after)` | Zeros before and after the cells along an axis |
+| `flatten(&mut tape, x, split)` | A table with a row for each place of the axes before `split`, and the other axes in its rows |
 | `mean_squares(&mut tape, guess, want)` | The mean squared difference between two tables of the same shape |
 | `cross_entropy(&mut tape, scores, want)` | The mean over rows of the cross-entropy between scores and wanted shares. Each row of `want` should add up to one. Large scores don't overflow |
 | `softmax(&scores)` | Each row of a table as shares that add up to about one |

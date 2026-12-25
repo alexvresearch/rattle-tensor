@@ -33,6 +33,7 @@ operation is proved as it is added.
 | Apply `exp`, `ln`, `tanh`, `sqrt`, `sigmoid` or `relu` to each cell | `map` |
 | Exchange two axes, or transpose a matrix | `swap_axes` |
 | Take a range of an axis, with a step, or put it back | `slice`, `unslice` |
+| Take windows along an axis, or add them back up | `windows`, `unwindow` |
 | Join two arrays along an axis | `join` |
 | Take sums, extremes or means along an axis | `fold`, `mean` |
 | Fold all cells into one | `fold_all`, `sum` |
@@ -44,6 +45,7 @@ operation is proved as it is added.
 | Find the shape that two shapes broadcast to | `broadcast` |
 | Record operations and find the gradient of each input | `Tape` |
 | Record a dense layer, layer normalization or a loss | `dense`, `layer_norm`, `mean_squares`, `cross_entropy` |
+| Record a convolution or pooling over images | `conv2d`, `max_pool2d`, `mean_pool2d`, `pad`, `flatten` |
 | Turn scores into shares, or make random weights | `softmax`, `random` |
 | Change weights along their gradients | `descent`, `Momentum`, `Adam` |
 | Do that without new memory, on several threads | `descent_in_place`, and `step_in_place` of `Momentum` and `Adam` |

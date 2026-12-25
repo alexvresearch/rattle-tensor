@@ -1,4 +1,4 @@
-use layers::{cross_entropy, dense, layer_norm, mean_squares, random, softmax};
+use layers::{conv2d, cross_entropy, dense, flatten, layer_norm, max_pool2d, mean_pool2d, mean_squares, pad, random, softmax};
 use tapes::Tape;
 use tensors::{Binary, Error, Tensor, Unary};
 
@@ -62,8 +62,162 @@ fn layer_norms() {
     assert_eq!(layer_norm(&mut tape, row, row, 99, 0.1), Err(Error::Mismatch));
 }
 
+/// The sum of squares of all cells.
+fn squares(tape: &mut Tape, x: usize) -> usize {
+    let mut total = tape.combine(Binary::Mul, x, x).unwrap();
+    for axis in 0..tape.value(x).unwrap().shape().len() {
+        total = tape.sum(total, axis).unwrap();
+    }
+    total
+}
+
+/// Each gradient is near the slope that small steps give.
+fn slopes(inputs: &[Tensor], build: &dyn Fn(&mut Tape, &[usize]) -> usize) {
+    let run = |inputs: &[Tensor]| {
+        let mut tape = Tape::new();
+        let at: Vec<usize> = inputs.iter().map(|it| tape.input(it.clone())).collect();
+        let out = build(&mut tape, &at);
+        let total = squares(&mut tape, out);
+        (tape, total)
+    };
+    let (tape, total) = run(inputs);
+    let grads = tape.backward(total, 1).unwrap();
+    for (place, input) in inputs.iter().enumerate() {
+        let grad = grads[place].as_ref().unwrap();
+        assert_eq!(grad.shape(), input.shape());
+        for i in 0..input.data().len() {
+            let moved = |by: f64| {
+                let mut inputs = inputs.to_vec();
+                inputs[place].data_mut()[i] += by;
+                let (tape, total) = run(&inputs);
+                tape.value(total).unwrap().data()[0]
+            };
+            let slope = (moved(1e-6) - moved(-1e-6)) / 2e-6;
+            assert!((slope - grad.data()[i]).abs() < 1e-6, "input {place}, cell {i}: {} against {slope}", grad.data()[i]);
+        }
+    }
+}
+
+/// Convolutions beside a slow version that adds up one cell at a time.
+fn convolutions() {
+    let (images, channels, filters) = (2, 3, 4);
+    for (high, wide) in [(5, 6), (4, 4)] {
+        for (rows, columns) in [(1, 1), (3, 2), (2, 3), (4, 4)] {
+            for (step, edge) in [(1, 0), (2, 1), (3, 2), (1, 3)] {
+                let x = random(vec![images, channels, high, wide], 1.0, 1).unwrap();
+                let w = random(vec![filters, channels, rows, columns], 1.0, 2).unwrap();
+                let b = random(vec![filters, 1, 1], 1.0, 3).unwrap();
+                let (down, along) = ((high + 2 * edge - rows) / step + 1, (wide + 2 * edge - columns) / step + 1);
+                let mut want = Vec::new();
+                for image in 0..images {
+                    for f in 0..filters {
+                        for r in 0..down {
+                            for c in 0..along {
+                                let mut sum = b.data()[f];
+                                for channel in 0..channels {
+                                    for i in 0..rows {
+                                        for j in 0..columns {
+                                            let (y, z) = (r * step + i, c * step + j);
+                                            if y < edge || z < edge || y >= edge + high || z >= edge + wide { continue; }
+                                            let cell = x.data()[((image * channels + channel) * high + y - edge) * wide + z - edge];
+                                            sum += cell * w.data()[((f * channels + channel) * rows + i) * columns + j];
+                                        }
+                                    }
+                                }
+                                want.push(sum);
+                            }
+                        }
+                    }
+                }
+                for threads in [1, 4] {
+                    let mut tape = Tape::new();
+                    let at = [&x, &w, &b].map(|it| tape.input(it.clone()));
+                    let out = conv2d(&mut tape, at[0], at[1], at[2], step, edge, threads).unwrap();
+                    assert_eq!(tape.value(out).unwrap().shape(), [images, filters, down, along]);
+                    near(tape.value(out).unwrap().data(), &want, 1e-12);
+                }
+            }
+        }
+    }
+    let inputs = [vec![2, 2, 4, 3], vec![2, 2, 2, 3], vec![2, 1, 1]].map(|shape| random(shape, 1.0, 9).unwrap());
+    slopes(&inputs, &|tape, at| conv2d(tape, at[0], at[1], at[2], 2, 1, 1).unwrap());
+
+    let mut tape = Tape::new();
+    let x = tape.input(random(vec![1, 2, 4, 4], 1.0, 1).unwrap());
+    let w = tape.input(random(vec![3, 2, 2, 2], 1.0, 1).unwrap());
+    let other = tape.input(random(vec![3, 1, 2, 2], 1.0, 1).unwrap());
+    let large = tape.input(random(vec![3, 2, 5, 2], 1.0, 1).unwrap());
+    let b = tape.input(random(vec![3, 1, 1], 1.0, 1).unwrap());
+    for (x, w, b, step, edge, error) in [
+        (x, other, b, 1, 0, Error::Mismatch), (x, large, b, 1, 0, Error::Mismatch), (x, w, b, 0, 0, Error::Mismatch), (b, w, b, 1, 0, Error::Mismatch),
+        (x, b, b, 1, 0, Error::Mismatch), (x, w, w, 1, 0, Error::Mismatch), (9, w, b, 1, 0, Error::Mismatch), (x, 9, b, 1, 0, Error::Mismatch),
+        (x, w, 99, 1, 0, Error::Mismatch), (x, w, b, 1, usize::MAX, Error::Shape), (x, w, b, 1, usize::MAX / 2, Error::Shape),
+    ] {
+        assert_eq!(conv2d(&mut tape, x, w, b, step, edge, 1), Err(error));
+    }
+    assert!(conv2d(&mut tape, x, w, b, 1, 0, 1).is_ok());
+}
+
+/// Pooling beside a slow version, and zeros around an array.
+fn pools() {
+    let (images, channels, high, wide) = (2, 3, 5, 4);
+    let x = random(vec![images, channels, high, wide], 1.0, 4).unwrap();
+    for size in 1..=4 {
+        for step in 1..=3 {
+            let (down, along) = ((high - size) / step + 1, (wide - size) / step + 1);
+            let (mut tops, mut means) = (Vec::new(), Vec::new());
+            for plane in 0..images * channels {
+                for r in 0..down {
+                    for c in 0..along {
+                        let cells: Vec<f64> = (0..size * size)
+                            .map(|k| x.data()[(plane * high + r * step + k / size) * wide + c * step + k % size]).collect();
+                        tops.push(cells.iter().fold(f64::NEG_INFINITY, |a, b| a.max(*b)));
+                        means.push(cells.iter().sum::<f64>() / (size * size) as f64);
+                    }
+                }
+            }
+            let mut tape = Tape::new();
+            let at = tape.input(x.clone());
+            let top = max_pool2d(&mut tape, at, size, step).unwrap();
+            let mean = mean_pool2d(&mut tape, at, size, step).unwrap();
+            assert_eq!(tape.value(top).unwrap().shape(), [images, channels, down, along]);
+            assert_eq!(tape.value(mean).unwrap().shape(), [images, channels, down, along]);
+            assert_eq!(tape.value(top).unwrap().data(), tops);
+            near(tape.value(mean).unwrap().data(), &means, 1e-14);
+        }
+    }
+    slopes(&[x.clone()], &|tape, at| max_pool2d(tape, at[0], 2, 1).unwrap());
+    slopes(&[x.clone()], &|tape, at| mean_pool2d(tape, at[0], 3, 1).unwrap());
+    slopes(&[x.clone()], &|tape, at| {
+        let more = pad(tape, at[0], 1, 1, 2).unwrap();
+        flatten(tape, more, 2).unwrap()
+    });
+    let mut tape = Tape::new();
+    let at = tape.input(x);
+    let flat = tape.input(table(2, 2, vec![1.0, 2.0, 3.0, 4.0]));
+    let more = pad(&mut tape, flat, 1, 1, 2).unwrap();
+    assert_eq!(tape.value(more).unwrap().shape(), [2, 5]);
+    assert_eq!(tape.value(more).unwrap().data(), [0.0, 1.0, 2.0, 0.0, 0.0, 0.0, 3.0, 4.0, 0.0, 0.0]);
+    for (split, shape) in [(0, [1, 120]), (1, [2, 60]), (2, [6, 20]), (4, [120, 1])] {
+        let it = flatten(&mut tape, at, split).unwrap();
+        assert_eq!(tape.value(it).unwrap().shape(), shape);
+    }
+    assert_eq!(flatten(&mut tape, at, 5), Err(Error::Mismatch));
+    assert_eq!(flatten(&mut tape, 99, 1), Err(Error::Mismatch));
+    assert_eq!(pad(&mut tape, flat, 2, 1, 1), Err(Error::Mismatch));
+    assert_eq!(pad(&mut tape, 99, 0, 1, 1), Err(Error::Mismatch));
+    assert_eq!(pad(&mut tape, flat, 1, usize::MAX, 0), Err(Error::Shape));
+    assert_eq!(pad(&mut tape, flat, 1, 0, usize::MAX), Err(Error::Shape));
+    for (x, size, step) in [(at, 0, 1), (at, 5, 1), (at, 2, 0), (flat, 1, 1), (99, 1, 1)] {
+        assert_eq!(max_pool2d(&mut tape, x, size, step), Err(Error::Mismatch));
+        assert_eq!(mean_pool2d(&mut tape, x, size, step), Err(Error::Mismatch));
+    }
+}
+
 fn main() {
     layer_norms();
+    convolutions();
+    pools();
     // One dense layer with known numbers.
     let mut tape = Tape::new();
     let x = tape.input(table(2, 2, vec![1.0, 2.0, 3.0, 4.0]));
