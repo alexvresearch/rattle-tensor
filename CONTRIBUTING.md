@@ -76,7 +76,12 @@ Rattle compiler, changed so that idle threads look for work before they sleep.
 Its contract says what a parallel map returns, whatever order the threads run in.
 The steps that change the queue under its lock have contracts for everything
 that they do. A lock or an atomic counter tells a proof nothing about what it
-holds, so what one thread sees of another's work can't be stated. That
+holds, so what one thread sees of another's work can't be stated. For that
+reason 18 functions inside `crew` say nothing about their effect. Seven of them
+give something back: `Started::new`, `Queue::new`, `Queue::open`, `Queue::close`,
+`Queue::next_helper`, `Workers::len` and `Indices::look`. The others only change
+a lock or a counter, run a helper, or drop a value. What a map returns doesn't
+rest on them: if no output has arrived for a task, the caller runs it itself. That
 a map ends, doesn't panic and calls its function once for each input is only
 tested. [`pieces`](pieces) is a copy of the `inplace` crate in
 [Rattle Parallel](https://github.com/alexvresearch/rattle-parallel). Both have
