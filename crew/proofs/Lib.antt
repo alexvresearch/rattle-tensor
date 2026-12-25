@@ -16,7 +16,9 @@ pub from Rattle.crew.crate.proofs.Task {𝓁} use
     task-collect_outputs, task-run_aside, task-run_aside_as_of, task-run_known_aside
 pub from Rattle.crew.crate.proofs.Workers {𝓁} use
     queue-impl-Helper-new, queue-impl-Helper-run, queue-impl-Drop-for-Helper-drop,
-    workers-impl-Workers-start
+    workers-impl-Workers-grow-returns-else-queue-clause-threads, workers-impl-Workers-grow-loop-self-init,
+    workers-impl-Workers-grow-loop-self-preserved, workers-impl-Workers-start-loop-started-init,
+    workers-impl-Workers-start-loop-started-preserved
 pub from Rattle.crew.crate.proofs.Queue {𝓁} use
     queue-impl-State-close-loop-position-preserved,
     queue-impl-State-close-returns-then-eq-clause-closed,

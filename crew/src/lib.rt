@@ -74,7 +74,9 @@ impl Pool {
     /// The caller of `map` is one of the `threads`, so with one thread it starts no other.
     #[partial]
     #[never_panics]
-    pub fn noting(threads: usize, started: &Started) -> Self {
+    pub fn noting(threads: usize, started: &Started) -> Self
+        ensures { result.workers.queue ≡ None → ⊥ }
+    {
         Pool {
             workers: Workers::start(threads.saturating_sub(1), &mut *started.threads.lock()),
         }

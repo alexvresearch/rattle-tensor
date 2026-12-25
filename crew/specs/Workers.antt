@@ -1,0 +1,9 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+-- `after` keeps every item of `before`, in order, and may have more at its end.
+abbrev pub Extends : {T : Type 0} (before after : List T) → Type 0
+Extends {T} before after = (more : List T) × (after ≡ before ++ more)

@@ -4,7 +4,12 @@
 -- `queue.rt` and `workers.rt`.
 from RattleGenerated.Prelude use ThisTarget
 mod Workers {𝓁} ⦃this_target : ThisTarget⦄ where
-from std.Path use refl
+from Rattle.crew.specs.Workers use Extends
+from RattleGenerated.Prelude use Err, Ok, Result
+from Rattle.crew.crate.proofs.Lists use no_more
+from std.Bool use false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use refl, sym, ◌≡◌
 use Rattle.crew.crate.needs {𝓁} as needs
 
 pub queue-impl-Helper-new : needs.queue-impl-Helper-new-needs
@@ -23,7 +28,37 @@ queue-impl-Drop-for-Helper-drop = record {
   drop-value-work-allowed = λ it does. absurd (cc only (does, it.invariant_of-value.never_panics));
 }
 
-pub workers-impl-Workers-start : needs.workers-impl-Workers-start-needs
-workers-impl-Workers-start = record {
-  overflow_add-started = λ it. omega only (it.if-started-all.is, it.saturating_add-all.range);
-}
+mod _ {Thread : Type 0} where
+  same : (threads : List Thread) → Extends threads threads
+  same threads = ([], sym (no_more threads))
+
+  grown : {Done Fault : Type 0} (result : Result Done Fault) (first before after : List Thread)
+      → Extends first before
+      → ((it : Done) → result ≡ Ok it → (thread : Thread) × (after ≡ before ++ thread ∷ []))
+      → elim result [ Ok _ ↦ true | Err _ ↦ false ] ≡ true
+      → Extends first after
+  grown (Ok it) first before after kept told _ =
+      let new = told it refl in
+      (kept.0 ++ new.0 ∷ [], simp (new.1, kept.1, append_assoc) refl)
+  grown (Err _) _ _ _ _ _ is = absurd (cc only is)
+
+pub workers-impl-Workers-grow-returns-else-queue-clause-threads :
+    needs.workers-impl-Workers-grow-returns-else-queue-clause-threads-goal
+workers-impl-Workers-grow-returns-else-queue-clause-threads it = rw it.end-threads (same it.args.threads.old)
+
+pub workers-impl-Workers-grow-loop-self-init : needs.workers-impl-Workers-grow-loop-self-init-goal
+workers-impl-Workers-grow-loop-self-init it = same it.args.threads.old
+
+pub workers-impl-Workers-grow-loop-self-preserved : needs.workers-impl-Workers-grow-loop-self-preserved-goal
+workers-impl-Workers-grow-loop-self-preserved it =
+    grown it.spawn.result it.args.threads.old it.loop-self.threads it.borrow-spawn.new it.loop-self.invariant
+      it.spawn.ensures.started (cc only (it.is_ok.ensures.value, it.if-is_ok.is))
+
+pub workers-impl-Workers-start-loop-started-init : needs.workers-impl-Workers-start-loop-started-init-goal
+workers-impl-Workers-start-loop-started-init it = same it.args.threads.old
+
+pub workers-impl-Workers-start-loop-started-preserved :
+    needs.workers-impl-Workers-start-loop-started-preserved-goal
+workers-impl-Workers-start-loop-started-preserved it =
+    grown it.spawn.result it.args.threads.old it.loop-started.threads it.borrow-spawn.new
+      it.loop-started.invariant it.spawn.ensures.started (cc only (it.is_ok.ensures.value, it.if-is_ok.is))

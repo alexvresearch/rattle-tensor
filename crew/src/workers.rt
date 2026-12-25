@@ -8,7 +8,11 @@
 //! A worker knows nothing of the loops that it helps with. A `Deferred` hides a closure's type
 //! and what it borrows, and its scope doesn't end until the closure has run.
 
+ghost { from Rattle.crew.specs.Workers use Extends };
 ghost { from Rattle.crew.specs.Waiting use MayWait };
+ghost { from RattleGenerated.Prelude use Err, None, Ok };
+ghost { from std.List use [], ◌++◌, ◌∷◌ };
+ghost { from std.Path use ◌≡◌ };
 
 use crate::queue::Queue;
 use std::io;
@@ -29,7 +33,10 @@ impl Workers {
     /// Starts `wanted` threads and their spares, or as many as the system allows.
     #[partial]
     #[never_panics]
-    pub fn start(wanted: usize, threads: &mut Vec<JoinHandle<()>>) -> Self {
+    pub fn start(wanted: usize, threads: &mut Vec<JoinHandle<()>>) -> Self
+        ensures queue { result.queue ≡ None → ⊥ }
+        ensures threads { Extends threads.old threads.new }
+    {
         let queue = Arc::new(Queue::new(wanted));
         let spares = if wanted == 0 { 0 } else { SPARE_WORKERS };
         let all = wanted.saturating_add(spares);
@@ -47,7 +54,10 @@ impl Workers {
 
     #[partial]
     #[never_panics]
-    pub fn grow(&self, wanted: usize, threads: &mut Vec<JoinHandle<()>>) {
+    pub fn grow(&self, wanted: usize, threads: &mut Vec<JoinHandle<()>>)
+        ensures none { self.now.queue ≡ None → threads.new ≡ threads.old }
+        ensures threads { Extends threads.old threads.new }
+    {
         let Some(queue) = &self.queue else {
             return;
         };
@@ -97,7 +107,10 @@ impl Drop for Workers {
 
 #[partial]
 #[never_panics]
-fn spawn(queue: Arc<Queue>, threads: &mut Vec<JoinHandle<()>>) -> io::Result<()> {
+fn spawn(queue: Arc<Queue>, threads: &mut Vec<JoinHandle<()>>) -> io::Result<()>
+    ensures started { (it : _) → result ≡ Ok it → (thread : _) × (threads.new ≡ threads.old ++ thread ∷ []) }
+    ensures failed { (error : _) → result ≡ Err error → threads.new ≡ threads.old }
+{
     let thread = Builder::new()
         .stack_size(WORKER_STACK_BYTES)
         .spawn(move || serve(&queue))?;
