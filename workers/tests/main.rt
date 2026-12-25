@@ -1,5 +1,4 @@
 use std::thread;
-use std::time::Duration;
 use workers::matmul;
 
 fn numbers(count: usize, seed: usize) -> Vec<f64> {
@@ -16,7 +15,7 @@ fn main() {
             }
         }
     }
-    // These are large enough to use several threads. The last two also pack on
+    // These are large enough to use several threads. The last one also packs on
     // several, and no number of rows is a multiple of four.
     for (rows, inner, cols) in [(190usize, 170usize, 173usize), (45, 390, 385), (9, 1000, 700)] {
         let (a, b) = (numbers(rows * inner, 3), numbers(inner * cols, 11));
@@ -25,8 +24,7 @@ fn main() {
             assert_eq!(matmul(&a, &b, rows, inner, cols, threads), one);
         }
     }
-    // Idle threads look for work before they sleep. The pauses end before, about
-    // when and after they do, while several callers share them.
+    // Several callers start threads of their own at once.
     thread::scope(|scope| {
         for caller in 0..6usize {
             scope.spawn(move || {
@@ -35,7 +33,6 @@ fn main() {
                 let one = kernels::matmul(&a, &b, rows, inner, cols);
                 for turn in 0..200usize {
                     assert_eq!(matmul(&a, &b, rows, inner, cols, 2 + turn % 9), one);
-                    thread::sleep(Duration::from_micros((turn * 37 % 800) as u64));
                 }
             });
         }

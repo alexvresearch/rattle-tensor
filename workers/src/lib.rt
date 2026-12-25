@@ -15,8 +15,11 @@ ghost { from std.Path use ◌≡◌ };
 /// The fewest steps that are worth starting threads for.
 const LEAST: usize = 2_000_000;
 
+/// About the fewest steps that each thread gets.
+const LEAST_EACH: usize = 1_000_000;
+
 /// The fewest cells that are worth packing on several threads.
-const LEAST_PACKED: usize = 150_000;
+const LEAST_PACKED: usize = 600_000;
 
 /// The fewest cells that are worth starting threads for.
 pub const LEAST_CELLS: usize = 300_000;
@@ -29,10 +32,12 @@ pub fn matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usiz
     requires fits { rows * cols < 2 ^ 64 }
     ensures { kernel_specs.Product rows inner cols left.now right.now result }
 {
-    if threads < 2 || rows < 8 || cols == 0 || rows.saturating_mul(inner).saturating_mul(cols) < LEAST {
+    let steps = rows.saturating_mul(inner).saturating_mul(cols);
+    if threads < 2 || rows < 8 || cols == 0 || steps < LEAST {
         return kernels::matmul(left, right, rows, inner, cols);
     }
-    let threads = threads.min(256);
+    // Starting a thread takes time, so each one gets a fair amount of steps.
+    let threads = threads.min(256).min(steps / LEAST_EACH + 1);
     let packers = if right.len() < LEAST_PACKED { 1 } else { threads };
     let cuts = kernels::cuts(cols);
     let panels = pieces::map(
@@ -87,7 +92,8 @@ pub fn change<F: Drop + Fn<0>(usize, &mut [f64]) + Sync>(a: &mut [f64], least: u
     ensures { specs.Changed (λ first before after. F-Fn.post f (first, record { old = before; new = after }) tt) a.old a.new }
 {
     if threads < 2 || a.len() < least || a.len() == 0 { f(0, a); return; }
-    let threads = threads.min(256);
+    // Starting a thread takes time, so each one gets a fair amount of cells.
+    let threads = threads.min(256).min(a.len() / least.max(1) + 1);
     // Each thread takes the same number of cells, and whole eights of them.
     let width = ((a.len() - 1) / threads / 8 * 8).saturating_add(8);
     pieces::each_chunk(

@@ -21,7 +21,7 @@ an explicit expected result in the crate's `tests/main.rt`.
 `./run prove` checks every crate and the public [tensor target](BUILD.bazel).
 When a call meets a function's requirements, the library is proved to stay
 inside its slices, not to overflow an integer and not to panic. `shapes`,
-`kernels`, `slopes`, `stretching` and most of `crew` use `#![total]`, so they are also proved to
+`kernels`, `slopes` and `stretching` use `#![total]`, so they are also proved to
 finish.
 
 | Function | What its contract covers |
@@ -71,26 +71,16 @@ may have more arrays, but those from before don't change.
 
 ### The threads
 
-`matmul_on` and the operations in place run on the threads in [`crew`](crew). That is the worker pool of the
-Rattle compiler, changed so that idle threads look for work before they sleep.
-Its contract says what a parallel map returns, whatever order the threads run in.
-The steps that change the queue under its lock have contracts for everything
-that they do. A lock or an atomic counter tells a proof nothing about what it
-holds, so what one thread sees of another's work can't be stated. For that
-reason 18 functions inside `crew` say nothing about their effect. Seven of them
-give something back: `Started::new`, `Queue::new`, `Queue::open`, `Queue::close`,
-`Queue::next_helper`, `Workers::len` and `Indices::look`. The others only change
-a lock or a counter, run a helper, or drop a value. What a map returns doesn't
-rest on them: if no output has arrived for a task, the caller runs it itself. That
-a map ends, doesn't panic and calls its function once for each input is only
-tested.
+`matmul_on` and the operations in place split their work with `std::thread::join`,
+which has a full contract in Rattle's standard library. So their results are
+proved like all others, whatever order the threads run in. [`pieces`](pieces) does
+the splitting. It has two functions: `each_chunk` changes each part of a slice, and
+`map` gives one result for each item, in order. Every public function in every
+crate has a contract for what it returns.
 
-The only `unsafe` in the library is four `unsafe impl` lines in
-[`crew/src/snapshot.rt`](crew/src/snapshot.rt), for two empty types that only
-the proofs use. They come from the compiler's pool too, and `./run prove` checks
-what they claim. `crew` also imports `std::io` to name the error of a thread that
-can't start. The library does no IO.
+That a call on several threads ends is only tested. If the system refuses to
+start a thread, the program stops.
 
-[`pieces`](pieces) is a copy of the `inplace` crate in
-[Rattle Parallel](https://github.com/alexvresearch/rattle-parallel). Both have
-names of their own here, so that a program can use the originals too.
+`each_chunk` and its proof come from the `chunks` example of
+[Rattle](https://github.com/anthropics/rattle). The library has no `unsafe` code and
+does no IO.

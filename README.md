@@ -140,11 +140,10 @@ against small numeric steps.
 
 `matmul` works on twelve columns and four rows at a time with vector
 instructions. `matmul_on` packs the right matrix once and splits the rows over
-threads, which write straight into the result. The threads stay
-between products. An idle one looks for work for a moment, about 0.4 ms, before
-it sleeps, so that products in a row needn't wake it. A product after a longer
-pause has to, and takes about 0.1 ms more. Small matrices, such as
-96 x 96, stay on one thread, because waking threads would cost more than it saves.
+threads, which write straight into the result. Starting a thread takes tens of
+microseconds, so each call starts only as many as its work is worth, and small
+matrices stay on one thread. The [last tables](#several-threads) show
+what threads save.
 
 These are the best times for square matrices on an AMD Ryzen 9 5900XT with
 Debian 13 under WSL 2. Other machines will differ. NumPy is version 2.2.4 with
@@ -152,13 +151,13 @@ OpenBLAS. Each of its times is the better of two setups: as it comes, and with
 `MALLOC_MMAP_THRESHOLD_`, `MALLOC_TRIM_THRESHOLD_` and `MALLOC_TOP_PAD_` raised so
 that it keeps its memory between runs.
 
-| Size | One thread | NumPy, one thread | Eight threads | NumPy, eight threads |
-| --- | ---: | ---: | ---: | ---: |
-| 8 x 8 | 0.1 µs | 0.9 µs | 0.1 µs | 1.0 µs |
-| 64 x 64 | 7.7 µs | 10.4 µs | 7.8 µs | 10.4 µs |
-| 256 x 256 | 0.48 ms | 0.51 ms | 0.10 ms | 85.1 µs |
-| 512 x 512 | 3.87 ms | 4.13 ms | 0.63 ms | 0.64 ms |
-| 1024 x 1024 | 32 ms | 33 ms | 5.59 ms | 5.22 ms |
+| Size | One thread | NumPy, one thread |
+| --- | ---: | ---: |
+| 8 x 8 | 0.1 µs | 0.9 µs |
+| 64 x 64 | 7.7 µs | 10.4 µs |
+| 256 x 256 | 0.48 ms | 0.51 ms |
+| 512 x 512 | 3.87 ms | 4.13 ms |
+| 1024 x 1024 | 32 ms | 33 ms |
 
 `matmul_each` on stacks of square matrices, on one thread:
 
@@ -178,16 +177,15 @@ Operations on every cell, on one thread:
 | `scale` | 0.1 µs | 0.8 µs | 12.7 µs | 13.9 µs | 0.15 ms | 0.14 ms |
 | `sum` | 0.1 µs | 1.1 µs | 7.6 µs | 14.7 µs | 76.9 µs | 0.14 ms |
 
-The same written over the left array, which needs no new memory. NumPy, with
-`out=`, always uses one thread. Fewer than 300,000 cells stay on one thread here
-too. With 4,000,000 cells, threads gain little, because memory is the limit:
+The same written over the left array, which needs no new memory, on one thread.
+NumPy uses `out=`:
 
-| Operation | Cells | One thread | Four threads | Eight threads | NumPy |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `combine_in_place`, add | 100,000 | 12.8 µs | 12.5 µs | 12.4 µs | 13.0 µs |
-| `combine_in_place`, add | 1,000,000 | 0.16 ms | 47.8 µs | 39.3 µs | 0.14 ms |
-| `scale_in_place` | 100,000 | 7.7 µs | 7.6 µs | 7.7 µs | 9.5 µs |
-| `scale_in_place` | 1,000,000 | 94.2 µs | 25.8 µs | 28.7 µs | 80.6 µs |
+| Operation | Cells | One thread | NumPy |
+| --- | ---: | ---: | ---: |
+| `combine_in_place`, add | 100,000 | 12.8 µs | 13.0 µs |
+| `combine_in_place`, add | 1,000,000 | 0.16 ms | 0.14 ms |
+| `scale_in_place` | 100,000 | 7.7 µs | 9.5 µs |
+| `scale_in_place` | 1,000,000 | 94.2 µs | 80.6 µs |
 
 Broadcasting, for a square result, on one thread:
 
@@ -265,18 +263,42 @@ One step of each optimizer, on one thread:
 | `Momentum` | 0.2 µs | 2.4 µs | 30.9 µs | 55.2 µs | 0.67 ms | 1.02 ms |
 | `Adam` | 1.1 µs | 9.3 µs | 0.12 ms | 0.27 ms | 1.70 ms | 4.29 ms |
 
-The same steps written over the weights. NumPy writes over them too, and always
-uses one thread. Threads are used from 300,000 cells on, and from 100,000 for the
-last part of `Adam`:
+The same steps written over the weights, on one thread. NumPy writes over them too:
 
-| Step | Cells | One thread | Four threads | Eight threads | NumPy |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `descent_in_place` | 100,000 | 12.9 µs | 12.9 µs | 12.9 µs | 28.6 µs |
-| `descent_in_place` | 1,000,000 | 0.15 ms | 41.2 µs | 36.3 µs | 0.27 ms |
-| `Momentum` | 100,000 | 26.0 µs | 25.6 µs | 25.7 µs | 50.7 µs |
-| `Momentum` | 1,000,000 | 0.35 ms | 0.10 ms | 0.12 ms | 0.63 ms |
-| `Adam` | 100,000 | 0.12 ms | 69.8 µs | 89.0 µs | 0.27 ms |
-| `Adam` | 1,000,000 | 1.70 ms | 0.43 ms | 0.38 ms | 4.92 ms |
+| Step | Cells | One thread | NumPy |
+| --- | ---: | ---: | ---: |
+| `descent_in_place` | 100,000 | 12.9 µs | 28.6 µs |
+| `descent_in_place` | 1,000,000 | 0.15 ms | 0.27 ms |
+| `Momentum` | 100,000 | 26.0 µs | 50.7 µs |
+| `Momentum` | 1,000,000 | 0.35 ms | 0.63 ms |
+| `Adam` | 100,000 | 0.12 ms | 0.27 ms |
+| `Adam` | 1,000,000 | 1.70 ms | 4.92 ms |
+
+### Several threads
+
+These are from another machine, an Apple M4 Pro that runs Linux for x86-64 in
+Docker, so compare them only with each other.
+
+| `matmul_on` | One thread | Up to eight threads |
+| --- | ---: | ---: |
+| 128 x 128 | 0.20 ms | 0.12 ms |
+| 256 x 256 | 1.60 ms | 0.51 ms |
+| 512 x 512 | 12.8 ms | 2.18 ms |
+| 1024 x 1024 | 113 ms | 17.3 ms |
+
+Operations in place use several threads from 300,000 cells on. For 1,000,000 cells:
+
+| In place | One thread | Up to four threads |
+| --- | ---: | ---: |
+| `combine_in_place`, add | 0.20 ms | 0.13 ms |
+| `scale_in_place` | 0.15 ms | 0.11 ms |
+| `descent_in_place` | 0.23 ms | 0.13 ms |
+| `Momentum` | 0.46 ms | 0.29 ms |
+| `Adam` | 1.15 ms | 0.56 ms |
+
+0.2.1 kept its threads between calls. It was up to 1.8x as fast for products
+below 512 x 512, about 1.1x above, and about 2x for operations in place. Its
+thread pool couldn't be proved in full, so 0.3.0 starts threads for each call.
 
 Run `./run bench` with `matmul`, `elementwise`, `functions`, `axes`, `moves`, `in_place`, `stacks`, `gradients`, `images` or `optimizers` for this library's
 times, and the Python files in [`benches`](benches) for NumPy's.

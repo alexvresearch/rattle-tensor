@@ -18,9 +18,6 @@ ghost { from RattleIeee.Float use binary64 };
 ghost { from native.List use length, replicate };
 ghost { from std.Path use ◌≡◌ };
 
-/// The fewest cells that are worth waking threads for to divide and take roots.
-const LEAST_ADAPTED: usize = 100_000;
-
 /// A plain float with the same value. Which NaN it gives isn't promised.
 #[inline(always)]
 fn plain(value: MaybeNan<f64>) -> f64
@@ -203,7 +200,7 @@ fn adapt_on(w: &mut [f64], m: &[f64], s: &[f64], rate: f64, scale: f64, small: f
 {
     workers::change(
         w,
-        LEAST_ADAPTED,
+        workers::LEAST_CELLS,
         threads,
         |first, cells|
             ensures {
