@@ -11,6 +11,70 @@ ghost { from std.List use ◌++◌ };
 ghost { from std.Logic use ◌⊎◌ };
 ghost { from std.Path use ◌≡◌ };
 
+/// Some columns of a table, packed so that each row's cells lie together. A
+/// row takes twelve places if all twelve are used, and eight if not.
+#[derive(Drop)]
+pub struct Panel {
+    wide: usize,
+    cells: Vec<f64>,
+}
+
+/// Where each panel of a table with `cols` columns starts, and its width.
+pub fn cuts(cols: usize) -> Vec<(usize, usize)>
+    ensures { specs.Tiled 0 cols result }
+{
+    let mut out = Vec::new();
+    // Four columns that are left would waste half a pass, so sixteen are kept
+    // for two passes of eight.
+    let last = if cols >= 16 && cols % 12 == 4 { cols - 16 } else { cols };
+    let mut j = 0usize;
+    while last - j >= 12 {
+        out.push((j, 12));
+        j += 12;
+    }
+    while j < cols {
+        let wide = if cols - j < 8 { cols - j } else { 8 };
+        out.push((j, wide));
+        j += wide;
+    }
+    out
+}
+
+/// Pack `wide` columns from `from` on.
+pub fn panel(right: &[f64], inner: usize, cols: usize, from: usize, wide: usize) -> Panel
+    requires long { length right.now ≡ inner * cols }
+    requires inside { from + wide ≤ cols }
+    requires small { (wide ≡ 12) ⊎ (wide ≤ 8) }
+    ensures wide { result.wide ≡ wide }
+    ensures cells { specs.Holds inner cols from right.now result }
+{
+    let size = if wide == 12 { 12 } else { 8 };
+    let mut cells = Vec::with_capacity(inner.saturating_mul(size));
+    pack(right, inner, cols, from, wide, size, &mut cells);
+    Panel { wide, cells }
+}
+
+/// Write the product of some rows and a packed table. Only the contract uses
+/// `right`, the table before it was packed.
+pub fn fill(left: &[f64], right: &[f64], panels: &[Panel], rows: usize, inner: usize, cols: usize, out: &mut [f64])
+    requires left { length left.now ≡ rows * inner }
+    requires panels { specs.Packs inner cols right.now 0 panels.now }
+    requires out { length out.old ≡ rows * cols }
+    ensures { specs.Product rows inner cols left.now right.now out.new }
+{
+    let mut j = 0usize;
+    let mut rest = panels;
+    while let Some((it, more)) = rest.split_first() {
+        if it.wide == 12 {
+            by_twelve(left, right, &it.cells, rows, inner, cols, j, out);
+        } else {
+            by_eight(left, right, &it.cells, rows, inner, cols, j, it.wide, out);
+        }
+        j += it.wide;
+        rest = more;
+    }
+}
+
 /// The matrix product of `rows` x `inner` and `inner` x `cols` cells.
 pub fn matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usize) -> Vec<f64>
     requires left { length left.now ≡ rows * inner }
@@ -19,62 +83,83 @@ pub fn matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usiz
     ensures { specs.Product rows inner cols left.now right.now result }
 {
     let mut out = vec![0.0; rows * cols];
-    // Room for twelve columns, but never more than the right side holds.
     let mut panel = Vec::with_capacity(right.len().min(inner.saturating_mul(12)));
-    // Four columns that are left would waste half a pass, so sixteen are kept
-    // for two passes of eight.
     let last = if cols >= 16 && cols % 12 == 4 { cols - 16 } else { cols };
     let mut j = 0usize;
     while last - j >= 12 {
         pack(right, inner, cols, j, 12, 12, &mut panel);
-        let mut i = 0usize;
-        while rows - i >= 4 {
-            let (a, b, c, d) = four_by_twelve(
-                row(left, rows, inner, i),
-                row(left, rows, inner, i + 1),
-                row(left, rows, inner, i + 2),
-                row(left, rows, inner, i + 3),
-                &panel,
-            );
-            put_twelve(&mut out, rows, cols, i, j, a);
-            put_twelve(&mut out, rows, cols, i + 1, j, b);
-            put_twelve(&mut out, rows, cols, i + 2, j, c);
-            put_twelve(&mut out, rows, cols, i + 3, j, d);
-            i += 4;
-        }
-        while i < rows {
-            let a = one_by_twelve(row(left, rows, inner, i), &panel);
-            put_twelve(&mut out, rows, cols, i, j, a);
-            i += 1;
-        }
+        by_twelve(left, right, &panel, rows, inner, cols, j, &mut out);
         j += 12;
     }
     while j < cols {
         let wide = if cols - j < 8 { cols - j } else { 8 };
         pack(right, inner, cols, j, wide, 8, &mut panel);
-        let mut i = 0usize;
-        while rows - i >= 4 {
-            let (a, b, c, d) = four(
-                row(left, rows, inner, i),
-                row(left, rows, inner, i + 1),
-                row(left, rows, inner, i + 2),
-                row(left, rows, inner, i + 3),
-                &panel,
-            );
-            put(&mut out, rows, cols, i, j, wide, a);
-            put(&mut out, rows, cols, i + 1, j, wide, b);
-            put(&mut out, rows, cols, i + 2, j, wide, c);
-            put(&mut out, rows, cols, i + 3, j, wide, d);
-            i += 4;
-        }
-        while i < rows {
-            let a = one(row(left, rows, inner, i), &panel);
-            put(&mut out, rows, cols, i, j, wide, a);
-            i += 1;
-        }
+        by_eight(left, right, &panel, rows, inner, cols, j, wide, &mut out);
         j += wide;
     }
     out
+}
+
+/// Every row times the twelve columns of a panel.
+fn by_twelve(left: &[f64], right: &[f64], panel: &[f64], rows: usize, inner: usize, cols: usize, j: usize, out: &mut [f64])
+    requires left { length left.now ≡ rows * inner }
+    requires panel { length panel.now ≡ inner * 12 }
+    requires inside { j + 12 ≤ cols }
+    requires cells { specs.Packed 12 inner cols j 12 right.now panel.now }
+    requires before { specs.Filled (specs.Until j 12 0) rows inner cols left.now right.now out.old }
+    ensures { specs.Filled (specs.Until j 12 rows) rows inner cols left.now right.now out.new }
+{
+    let mut i = 0usize;
+    while rows - i >= 4 {
+        let (a, b, c, d) = four_by_twelve(
+            row(left, rows, inner, i),
+            row(left, rows, inner, i + 1),
+            row(left, rows, inner, i + 2),
+            row(left, rows, inner, i + 3),
+            panel,
+        );
+        put_twelve(out, rows, cols, i, j, a);
+        put_twelve(out, rows, cols, i + 1, j, b);
+        put_twelve(out, rows, cols, i + 2, j, c);
+        put_twelve(out, rows, cols, i + 3, j, d);
+        i += 4;
+    }
+    while i < rows {
+        let a = one_by_twelve(row(left, rows, inner, i), panel);
+        put_twelve(out, rows, cols, i, j, a);
+        i += 1;
+    }
+}
+
+/// Every row times the `wide` columns of a panel, which are at most eight.
+fn by_eight(left: &[f64], right: &[f64], panel: &[f64], rows: usize, inner: usize, cols: usize, j: usize, wide: usize, out: &mut [f64])
+    requires left { length left.now ≡ rows * inner }
+    requires panel { length panel.now ≡ inner * 8 }
+    requires inside { (j + wide ≤ cols) × (wide ≤ 8) }
+    requires cells { specs.Packed 8 inner cols j wide right.now panel.now }
+    requires before { specs.Filled (specs.Until j wide 0) rows inner cols left.now right.now out.old }
+    ensures { specs.Filled (specs.Until j wide rows) rows inner cols left.now right.now out.new }
+{
+    let mut i = 0usize;
+    while rows - i >= 4 {
+        let (a, b, c, d) = four(
+            row(left, rows, inner, i),
+            row(left, rows, inner, i + 1),
+            row(left, rows, inner, i + 2),
+            row(left, rows, inner, i + 3),
+            panel,
+        );
+        put(out, rows, cols, i, j, wide, a);
+        put(out, rows, cols, i + 1, j, wide, b);
+        put(out, rows, cols, i + 2, j, wide, c);
+        put(out, rows, cols, i + 3, j, wide, d);
+        i += 4;
+    }
+    while i < rows {
+        let a = one(row(left, rows, inner, i), panel);
+        put(out, rows, cols, i, j, wide, a);
+        i += 1;
+    }
 }
 
 /// One row of a table.

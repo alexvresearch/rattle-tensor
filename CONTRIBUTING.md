@@ -58,3 +58,11 @@ These have runtime tests only:
 - That valid calls are accepted. A contract says what a successful call
   returns, not when a call succeeds.
 - That `get` returns `None` only outside the shape.
+
+`matmul_on` runs on the worker pool that comes with the Rattle compiler. Its
+contract says what a parallel map returns. That the map ends, doesn't panic and
+calls its function once for each input is only tested there. `./run prove`
+relies on the pool's contract and doesn't check the pool's own proofs.
+[`inplace`](inplace) is a copy of the crate in
+[Rattle Parallel](https://github.com/alexvresearch/rattle-parallel), and its
+proofs are checked here.

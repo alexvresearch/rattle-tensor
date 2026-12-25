@@ -7,7 +7,7 @@ mod fold;
 mod product;
 
 pub use fold::{Fold, fold, line};
-pub use product::matmul;
+pub use product::{Panel, cuts, fill, matmul, panel};
 use std::num::MaybeNan;
 
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };

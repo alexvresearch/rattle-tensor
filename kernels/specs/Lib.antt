@@ -1,6 +1,6 @@
 pub mod Sums
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌/◌, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
 from RattleIeee.Arithmetic use add, div, mul, mul_add, sub
 from RattleIeee.Compare use eq, le, lt
 from RattleIeee.Float use Float, binary64, canonicalize, fin, inf, neg
@@ -19,7 +19,7 @@ from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 from Rattle.kernels.types use
     Abs, Add, AtMost, Binary, Div, Equal, Exp, Less, Ln, Max, Min, Mul, Negate, Relu, Sigmoid, Sqrt, Sub, Tanh, Unary,
-    fold-Fold as Fold, Sum, Largest, Smallest, product-Twelve as Twelve
+    fold-Fold as Fold, Sum, Largest, Smallest, product-Panel as Panel, product-Twelve as Twelve
 
 -- The same number. Every NaN becomes one NaN.
 abbrev pub number : Float → Float
@@ -69,6 +69,25 @@ Filled done rows inner cols left right out =
 -- The columns before `j`, and `wide` more in the rows before `i`.
 abbrev pub Until : (j wide i : ℕ) → ℕ → ℕ → Type 0
 Until j wide i r c = (c < j) ⊎ ((c < j + wide) × (r < i))
+
+-- The spans follow one another from `from` to `cols`. Each is one that a panel
+-- can hold.
+abbrev pub Tiled : (from cols : ℕ) → List (ℕ × ℕ) → Type 0
+Tiled from cols [] = from ≡ cols
+Tiled from cols (it ∷ rest) =
+    (it.0 ≡ from) × (from + it.1 ≤ cols) × ((it.1 ≡ 12) ⊎ (it.1 ≤ 8)) × Tiled (from + it.1) cols rest
+
+-- A panel holds the columns of `right` from `from` on.
+abbrev pub Holds : (inner cols from : ℕ) (right : List Float) → Panel → Type 0
+Holds inner cols from right it =
+    ((it.wide ≡ 12) × (length it.cells ≡ inner * 12) × Packed 12 inner cols from 12 right it.cells)
+      ⊎ ((it.wide ≤ 8) × (length it.cells ≡ inner * 8) × Packed 8 inner cols from it.wide right it.cells)
+
+-- The panels hold all columns from `from` on, one after the other.
+abbrev pub Packs : (inner cols : ℕ) (right : List Float) (from : ℕ) → List Panel → Type 0
+Packs inner cols right from [] = from ≡ cols
+Packs inner cols right from (it ∷ rest) =
+    (from + it.wide ≤ cols) × Holds inner cols from right it × Packs inner cols right (from + it.wide) rest
 
 abbrev pub one : Float
 one = fin false 1 (pos 0)

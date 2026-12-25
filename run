@@ -44,7 +44,19 @@ case "${1-example}" in
                 tar --no-same-owner --warning=no-unknown-keyword -xf -
                 . ./crates.sh
                 cp "$RATTLE_HOME/cache/MODULE.bazel.lock" .
-                exec bazel --batch build --override_module=rattle="$RATTLE_HOME/rattle" \
+                # The worker pool loads a test rule from a package that the
+                # image omits. Give a copy of the toolchain an empty one.
+                mkdir -p "$work/toolchain"
+                for entry in "$RATTLE_HOME"/*; do
+                    test "${entry##*/}" = rattle || ln -s "$entry" "$work/toolchain/"
+                done
+                cp -r "$RATTLE_HOME/rattle" "$work/toolchain/rattle"
+                chmod -R u+w "$work/toolchain/rattle"
+                mkdir -p "$work/toolchain/rattle/tests"
+                : > "$work/toolchain/rattle/tests/BUILD.bazel"
+                printf "def theorem_test(**kwargs):\n    pass\n" > "$work/toolchain/rattle/tests/defs.bzl"
+                echo toolchain > .bazelignore
+                exec bazel --batch build --override_module=rattle="$work/toolchain/rattle" \
                     $(for name in $names; do echo "//$name:$name"; done) //:tensor
             '
         ;;

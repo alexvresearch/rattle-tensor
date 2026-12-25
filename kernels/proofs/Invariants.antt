@@ -5,9 +5,62 @@ use Rattle.kernels.specs as specs
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
 from RattleIeee.Float use Float
 from native.List use drop, length
-from std.List use List
+from std.List use List, ◌++◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
+
+abbrev pub product-by_twelve : goal.product-by_twelve-given {0}
+product-by_twelve = record {
+  loop-rows = λ now. record {
+    inside : now.i ≤ now.rows;
+    filled : specs.Filled (specs.Until now.j 12 now.i) now.rows now.inner now.cols now.left.now now.right.now now.out.old;
+  };
+  loop-rows-measure = λ now. now.rows - now.i;
+  loop-i = λ now. record {
+    inside : now.i ≤ now.rows;
+    filled : specs.Filled (specs.Until now.j 12 now.i) now.rows now.inner now.cols now.left.now now.right.now now.out.old;
+  };
+  loop-i-measure = λ now. now.rows - now.i;
+}
+
+abbrev pub product-by_eight : goal.product-by_eight-given {0}
+product-by_eight = record {
+  loop-rows = λ now. record {
+    inside : now.i ≤ now.rows;
+    filled : specs.Filled (specs.Until now.j now.wide now.i) now.rows now.inner now.cols now.left.now now.right.now now.out.old;
+  };
+  loop-rows-measure = λ now. now.rows - now.i;
+  loop-i = λ now. record {
+    inside : now.i ≤ now.rows;
+    filled : specs.Filled (specs.Until now.j now.wide now.i) now.rows now.inner now.cols now.left.now now.right.now now.out.old;
+  };
+  loop-i-measure = λ now. now.rows - now.i;
+}
+
+abbrev pub product-cuts : goal.product-cuts-given {0}
+product-cuts = record {
+  loop-last = λ now. record {
+    bound : now.last ≤ now.cols;
+    inside : now.j ≤ now.last;
+    tiled : (rest : List (ℕ × ℕ)) → specs.Tiled now.j now.cols rest → specs.Tiled 0 now.cols (now.out ++ rest);
+  };
+  loop-last-measure = λ now. now.cols - now.j;
+  loop-j = λ now. record {
+    inside : now.j ≤ now.cols;
+    tiled : (rest : List (ℕ × ℕ)) → specs.Tiled now.j now.cols rest → specs.Tiled 0 now.cols (now.out ++ rest);
+  };
+  loop-j-measure = λ now. now.cols - now.j;
+}
+
+abbrev pub product-fill : goal.product-fill-given {0}
+product-fill = record {
+  loop-rest = λ now. record {
+    inside : now.j ≤ now.cols;
+    packs : specs.Packs now.inner now.cols now.right.now now.j now.rest.now;
+    filled : specs.Filled (λ r c. c < now.j) now.rows now.inner now.cols now.left.now now.right.now now.out.old;
+  };
+  loop-rest-measure = λ now. length now.rest;
+}
 
 abbrev pub product-matmul : goal.product-matmul-given {0}
 product-matmul = record {
@@ -17,31 +70,11 @@ product-matmul = record {
     filled : specs.Filled (λ r c. c < now.j) now.rows now.inner now.cols now.left.now now.right.now now.out;
   };
   loop-last-measure = λ now. now.cols - now.j;
-  loop-rows = λ now. record {
-    inside : now.i ≤ now.rows;
-    filled : specs.Filled (specs.Until now.j 12 now.i) now.rows now.inner now.cols now.left.now now.right.now now.out;
-  };
-  loop-rows-measure = λ now. now.rows - now.i;
-  loop-i = λ now. record {
-    inside : now.i ≤ now.rows;
-    filled : specs.Filled (specs.Until now.j 12 now.i) now.rows now.inner now.cols now.left.now now.right.now now.out;
-  };
-  loop-i-measure = λ now. now.rows - now.i;
   loop-j = λ now. record {
     inside : now.j ≤ now.cols;
     filled : specs.Filled (λ r c. c < now.j) now.rows now.inner now.cols now.left.now now.right.now now.out;
   };
   loop-j-measure = λ now. now.cols - now.j;
-  loop-rows-2 = λ now. record {
-    inside : now.i ≤ now.rows;
-    filled : specs.Filled (specs.Until now.j now.wide now.i) now.rows now.inner now.cols now.left.now now.right.now now.out;
-  };
-  loop-rows-2-measure = λ now. now.rows - now.i;
-  loop-i-2 = λ now. record {
-    inside : now.i ≤ now.rows;
-    filled : specs.Filled (specs.Until now.j now.wide now.i) now.rows now.inner now.cols now.left.now now.right.now now.out;
-  };
-  loop-i-2-measure = λ now. now.rows - now.i;
 }
 
 abbrev pub product-pack : goal.product-pack-given {0}

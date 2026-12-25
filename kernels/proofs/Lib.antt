@@ -21,7 +21,7 @@ from native.List use
     get_or-replicate, get_or-set-ne, get_or-set_same, get_or-take, length, length-append, length-replicate, length-take_of_le,
     length-drop, length-set, replicate, set, take
 from native.Nat use mul-le-mul_right
-from std.List use List, [], ◌∷◌, ◌++◌
+from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
 
@@ -665,133 +665,192 @@ row-done size rows inner cols j wide i next n left right panel row sums old new 
             stays (inr (omega only (far, fits))) (inl (omega only (done, is, more)))
         ] )
 
-pub product-matmul-loop-i-preserved : goal.product-matmul-loop-i-preserved-goal
-product-matmul-loop-i-preserved known =
-    let i = known.loop-i.i in
-    let next = known.i.is in
-    let test = known.loop-i-test.is in
-    let small : 12 ≤ 12 = omega in
-    let fits : known.loop-last.j + 12 ≤ known.args.cols = let it = known.loop-last-test.is in let most = known.loop-last.invariant.bound in omega only (it, most) in
-    record {
-      inside = omega only (test, next);
-      filled = row-done 12 known.args.rows known.args.inner known.args.cols known.loop-last.j 12 i known.i.result
-        (length known.row-5.result.now) known.args.left.now known.args.right.now known.deref-2.result.now known.row-5.result.now
-        (specs.twelve known.one_by_twelve-a.result) known.loop-i.out known.borrow-deref_mut-5.new known.deref_mut-5.result.old known.deref_mut-5.result.new
-        known.loop-i.invariant.filled known.deref_mut-5.ensures.before known.deref_mut-5.ensures.after
-        known.put_twelve-5.ensures.long known.put_twelve-5.ensures.wrote known.put_twelve-5.ensures.kept known.one_by_twelve-a.ensures.value
-        known.row-5.ensures.long known.row-5.ensures.cells
-        (subst (specs.Packed 12 known.args.inner known.args.cols known.loop-last.j 12 known.args.right.now)
-          (sym known.deref-2.ensures.value) known.pack.ensures.cells)
-        small fits next;
-    }
-
-pub product-matmul-loop-rows-preserved : goal.product-matmul-loop-rows-preserved-goal
-product-matmul-loop-rows-preserved known =
+pub product-by_twelve-loop-rows-preserved : goal.product-by_twelve-loop-rows-preserved-goal
+product-by_twelve-loop-rows-preserved known =
     let i = known.loop-rows.i in
     let next = known.i.is in
     let test = known.loop-rows-test.is in
-    let small : 12 ≤ 12 = omega in
-    let fits : known.loop-last.j + 12 ≤ known.args.cols = let it = known.loop-last-test.is in let most = known.loop-last.invariant.bound in omega only (it, most) in
-    let packed = subst (specs.Packed 12 known.args.inner known.args.cols known.loop-last.j 12 known.args.right.now)
-      (sym known.deref.ensures.value) known.pack.ensures.cells in
-    let first = row-done 12 known.args.rows known.args.inner known.args.cols known.loop-last.j 12 i (i + 1)
-        (length known.row.result.now) known.args.left.now known.args.right.now known.deref.result.now known.row.result.now
-        (specs.twelve known.four_by_twelve-a.result.0) known.loop-rows.out known.borrow-deref_mut.new known.deref_mut.result.old known.deref_mut.result.new
-        known.loop-rows.invariant.filled known.deref_mut.ensures.before known.deref_mut.ensures.after
-        known.put_twelve.ensures.long known.put_twelve.ensures.wrote known.put_twelve.ensures.kept known.four_by_twelve-a.ensures.a
+    let small : 12 ≤ 12 = (let it : 12 ≤ 12 = omega in it) in
+    let fits : known.args.j + 12 ≤ known.args.cols = known.requires.inside in
+    let packed = known.requires.cells in
+    let first = row-done 12 known.args.rows known.args.inner known.args.cols known.args.j 12 i (i + 1)
+        (length known.row.result.now) known.args.left.now known.args.right.now known.args.panel.now known.row.result.now
+        (specs.twelve known.four_by_twelve-a.result.0) known.loop-rows.out known.borrow-put_twelve.new known.loop-rows.out known.borrow-put_twelve.new
+        known.loop-rows.invariant.filled refl refl known.put_twelve.ensures.long known.put_twelve.ensures.wrote known.put_twelve.ensures.kept known.four_by_twelve-a.ensures.a
         known.row.ensures.long known.row.ensures.cells packed small fits refl in
-    let second = row-done 12 known.args.rows known.args.inner known.args.cols known.loop-last.j 12 (i + 1) (i + 2)
-        (length known.row.result.now) known.args.left.now known.args.right.now known.deref.result.now known.row-2.result.now
-        (specs.twelve known.four_by_twelve-a.result.1) known.borrow-deref_mut.new known.borrow-deref_mut-2.new known.deref_mut-2.result.old known.deref_mut-2.result.new
-        first known.deref_mut-2.ensures.before known.deref_mut-2.ensures.after
-        known.put_twelve-2.ensures.long known.put_twelve-2.ensures.wrote known.put_twelve-2.ensures.kept known.four_by_twelve-a.ensures.b
+    let second = row-done 12 known.args.rows known.args.inner known.args.cols known.args.j 12 (i + 1) (i + 2)
+        (length known.row.result.now) known.args.left.now known.args.right.now known.args.panel.now known.row-2.result.now
+        (specs.twelve known.four_by_twelve-a.result.1) known.borrow-put_twelve.new known.borrow-put_twelve-2.new known.borrow-put_twelve.new known.borrow-put_twelve-2.new
+        first refl refl known.put_twelve-2.ensures.long known.put_twelve-2.ensures.wrote known.put_twelve-2.ensures.kept known.four_by_twelve-a.ensures.b
         known.row.ensures.long known.row-2.ensures.cells packed small fits omega in
-    let third = row-done 12 known.args.rows known.args.inner known.args.cols known.loop-last.j 12 (i + 2) (i + 3)
-        (length known.row.result.now) known.args.left.now known.args.right.now known.deref.result.now known.row-3.result.now
-        (specs.twelve known.four_by_twelve-a.result.2) known.borrow-deref_mut-2.new known.borrow-deref_mut-3.new known.deref_mut-3.result.old known.deref_mut-3.result.new
-        second known.deref_mut-3.ensures.before known.deref_mut-3.ensures.after
-        known.put_twelve-3.ensures.long known.put_twelve-3.ensures.wrote known.put_twelve-3.ensures.kept known.four_by_twelve-a.ensures.c
+    let third = row-done 12 known.args.rows known.args.inner known.args.cols known.args.j 12 (i + 2) (i + 3)
+        (length known.row.result.now) known.args.left.now known.args.right.now known.args.panel.now known.row-3.result.now
+        (specs.twelve known.four_by_twelve-a.result.2) known.borrow-put_twelve-2.new known.borrow-put_twelve-3.new known.borrow-put_twelve-2.new known.borrow-put_twelve-3.new
+        second refl refl known.put_twelve-3.ensures.long known.put_twelve-3.ensures.wrote known.put_twelve-3.ensures.kept known.four_by_twelve-a.ensures.c
         known.row.ensures.long known.row-3.ensures.cells packed small fits omega in
-    let fourth = row-done 12 known.args.rows known.args.inner known.args.cols known.loop-last.j 12 (i + 3) known.i.result
-        (length known.row.result.now) known.args.left.now known.args.right.now known.deref.result.now known.row-4.result.now
-        (specs.twelve known.four_by_twelve-a.result.3) known.borrow-deref_mut-3.new known.borrow-deref_mut-4.new known.deref_mut-4.result.old known.deref_mut-4.result.new
-        third known.deref_mut-4.ensures.before known.deref_mut-4.ensures.after
-        known.put_twelve-4.ensures.long known.put_twelve-4.ensures.wrote known.put_twelve-4.ensures.kept known.four_by_twelve-a.ensures.d
+    let fourth = row-done 12 known.args.rows known.args.inner known.args.cols known.args.j 12 (i + 3) known.i.result
+        (length known.row.result.now) known.args.left.now known.args.right.now known.args.panel.now known.row-4.result.now
+        (specs.twelve known.four_by_twelve-a.result.3) known.borrow-put_twelve-3.new known.borrow-put_twelve-4.new known.borrow-put_twelve-3.new known.borrow-put_twelve-4.new
+        third refl refl known.put_twelve-4.ensures.long known.put_twelve-4.ensures.wrote known.put_twelve-4.ensures.kept known.four_by_twelve-a.ensures.d
         known.row.ensures.long known.row-4.ensures.cells packed small fits (omega only next) in
     record {
       inside = omega only (test, next);
       filled = fourth;
     }
 
-pub product-matmul-loop-i-2-preserved : goal.product-matmul-loop-i-2-preserved-goal
-product-matmul-loop-i-2-preserved known =
-    let i = known.loop-i-2.i in
+pub product-by_twelve-loop-i-preserved : goal.product-by_twelve-loop-i-preserved-goal
+product-by_twelve-loop-i-preserved known =
+    let i = known.loop-i.i in
     let next = known.i.is in
-    let test = known.loop-i-2-test.is in
-    let small : known.if-cols-lt8.wide ≤ 8 = elim known.if-cols-lt8.branch [
-        | inl way ↦ let a = way.if-cols-lt8.is in let b = way.wide.is in let c = way.wide-is in let d = known.loop-j-test.is in omega only (a, b, c, d)
-        | inr way ↦ let a = way.if-cols-lt8.is in let c = way.wide-is in let d = known.loop-j-test.is in omega only (a, c, d)
-        ] in
-    let fits : known.loop-j.j + known.if-cols-lt8.wide ≤ known.args.cols = elim known.if-cols-lt8.branch [
-        | inl way ↦ let a = way.if-cols-lt8.is in let b = way.wide.is in let c = way.wide-is in let d = known.loop-j-test.is in omega only (a, b, c, d)
-        | inr way ↦ let a = way.if-cols-lt8.is in let c = way.wide-is in let d = known.loop-j-test.is in omega only (a, c, d)
-        ] in
+    let test = known.loop-i-test.is in
+    let small : 12 ≤ 12 = (let it : 12 ≤ 12 = omega in it) in
+    let fits : known.args.j + 12 ≤ known.args.cols = known.requires.inside in
     record {
       inside = omega only (test, next);
-      filled = row-done 8 known.args.rows known.args.inner known.args.cols known.loop-j.j known.if-cols-lt8.wide i known.i.result
-        (length known.row-10.result.now) known.args.left.now known.args.right.now known.deref-4.result.now known.row-10.result.now
-        known.one-a.result known.loop-i-2.out known.borrow-deref_mut-10.new known.deref_mut-10.result.old known.deref_mut-10.result.new
-        known.loop-i-2.invariant.filled known.deref_mut-10.ensures.before known.deref_mut-10.ensures.after
-        known.put-5.ensures.long known.put-5.ensures.wrote known.put-5.ensures.kept known.one-a.ensures.value
-        known.row-10.ensures.long known.row-10.ensures.cells
-        (subst (specs.Packed 8 known.args.inner known.args.cols known.loop-j.j known.if-cols-lt8.wide known.args.right.now)
-          (sym known.deref-4.ensures.value) known.pack-2.ensures.cells)
-        small fits next;
+      filled = row-done 12 known.args.rows known.args.inner known.args.cols known.args.j 12 i known.i.result
+        (length known.row-5.result.now) known.args.left.now known.args.right.now known.args.panel.now known.row-5.result.now
+        (specs.twelve known.one_by_twelve-a.result) known.loop-i.out known.borrow-put_twelve-5.new known.loop-i.out known.borrow-put_twelve-5.new
+        known.loop-i.invariant.filled refl refl known.put_twelve-5.ensures.long known.put_twelve-5.ensures.wrote known.put_twelve-5.ensures.kept
+        known.one_by_twelve-a.ensures.value known.row-5.ensures.long known.row-5.ensures.cells known.requires.cells small fits next;
     }
 
-pub product-matmul-loop-rows-2-preserved : goal.product-matmul-loop-rows-2-preserved-goal
-product-matmul-loop-rows-2-preserved known =
-    let i = known.loop-rows-2.i in
+pub product-by_twelve-returns : goal.product-by_twelve-returns-goal
+product-by_twelve-returns known =
+    let most = known.loop-i.invariant.inside in
+    let test = known.loop-i-test.is in
+    let last : known.loop-i.i ≡ known.args.rows = omega only (most, test) in
+    subst (specs.Filled (specs.Until known.args.j 12 known.args.rows) known.args.rows known.args.inner known.args.cols
+        known.args.left.now known.args.right.now) (sym known.end-out)
+      (subst (λ it. specs.Filled (specs.Until known.args.j 12 it) known.args.rows known.args.inner known.args.cols
+        known.args.left.now known.args.right.now known.loop-i.out) last known.loop-i.invariant.filled)
+
+pub product-by_eight-loop-rows-preserved : goal.product-by_eight-loop-rows-preserved-goal
+product-by_eight-loop-rows-preserved known =
+    let i = known.loop-rows.i in
     let next = known.i.is in
-    let test = known.loop-rows-2-test.is in
-    let small : known.if-cols-lt8.wide ≤ 8 = elim known.if-cols-lt8.branch [
-        | inl way ↦ let a = way.if-cols-lt8.is in let b = way.wide.is in let c = way.wide-is in let d = known.loop-j-test.is in omega only (a, b, c, d)
-        | inr way ↦ let a = way.if-cols-lt8.is in let c = way.wide-is in let d = known.loop-j-test.is in omega only (a, c, d)
-        ] in
-    let fits : known.loop-j.j + known.if-cols-lt8.wide ≤ known.args.cols = elim known.if-cols-lt8.branch [
-        | inl way ↦ let a = way.if-cols-lt8.is in let b = way.wide.is in let c = way.wide-is in let d = known.loop-j-test.is in omega only (a, b, c, d)
-        | inr way ↦ let a = way.if-cols-lt8.is in let c = way.wide-is in let d = known.loop-j-test.is in omega only (a, c, d)
-        ] in
-    let packed = subst (specs.Packed 8 known.args.inner known.args.cols known.loop-j.j known.if-cols-lt8.wide known.args.right.now)
-      (sym known.deref-3.ensures.value) known.pack-2.ensures.cells in
-    let first = row-done 8 known.args.rows known.args.inner known.args.cols known.loop-j.j known.if-cols-lt8.wide i (i + 1)
-        (length known.row-6.result.now) known.args.left.now known.args.right.now known.deref-3.result.now known.row-6.result.now
-        known.four-a.result.0 known.loop-rows-2.out known.borrow-deref_mut-6.new known.deref_mut-6.result.old known.deref_mut-6.result.new
-        known.loop-rows-2.invariant.filled known.deref_mut-6.ensures.before known.deref_mut-6.ensures.after
-        known.put.ensures.long known.put.ensures.wrote known.put.ensures.kept known.four-a.ensures.a
-        known.row-6.ensures.long known.row-6.ensures.cells packed small fits refl in
-    let second = row-done 8 known.args.rows known.args.inner known.args.cols known.loop-j.j known.if-cols-lt8.wide (i + 1) (i + 2)
-        (length known.row-6.result.now) known.args.left.now known.args.right.now known.deref-3.result.now known.row-7.result.now
-        known.four-a.result.1 known.borrow-deref_mut-6.new known.borrow-deref_mut-7.new known.deref_mut-7.result.old known.deref_mut-7.result.new
-        first known.deref_mut-7.ensures.before known.deref_mut-7.ensures.after
-        known.put-2.ensures.long known.put-2.ensures.wrote known.put-2.ensures.kept known.four-a.ensures.b
-        known.row-6.ensures.long known.row-7.ensures.cells packed small fits omega in
-    let third = row-done 8 known.args.rows known.args.inner known.args.cols known.loop-j.j known.if-cols-lt8.wide (i + 2) (i + 3)
-        (length known.row-6.result.now) known.args.left.now known.args.right.now known.deref-3.result.now known.row-8.result.now
-        known.four-a.result.2 known.borrow-deref_mut-7.new known.borrow-deref_mut-8.new known.deref_mut-8.result.old known.deref_mut-8.result.new
-        second known.deref_mut-8.ensures.before known.deref_mut-8.ensures.after
-        known.put-3.ensures.long known.put-3.ensures.wrote known.put-3.ensures.kept known.four-a.ensures.c
-        known.row-6.ensures.long known.row-8.ensures.cells packed small fits omega in
-    let fourth = row-done 8 known.args.rows known.args.inner known.args.cols known.loop-j.j known.if-cols-lt8.wide (i + 3) known.i.result
-        (length known.row-6.result.now) known.args.left.now known.args.right.now known.deref-3.result.now known.row-9.result.now
-        known.four-a.result.3 known.borrow-deref_mut-8.new known.borrow-deref_mut-9.new known.deref_mut-9.result.old known.deref_mut-9.result.new
-        third known.deref_mut-9.ensures.before known.deref_mut-9.ensures.after
-        known.put-4.ensures.long known.put-4.ensures.wrote known.put-4.ensures.kept known.four-a.ensures.d
-        known.row-6.ensures.long known.row-9.ensures.cells packed small fits (omega only next) in
+    let test = known.loop-rows-test.is in
+    let small : known.args.wide ≤ 8 = known.requires.inside.1 in
+    let fits : known.args.j + known.args.wide ≤ known.args.cols = known.requires.inside.0 in
+    let packed = known.requires.cells in
+    let first = row-done 8 known.args.rows known.args.inner known.args.cols known.args.j known.args.wide i (i + 1)
+        (length known.row.result.now) known.args.left.now known.args.right.now known.args.panel.now known.row.result.now
+        known.four-a.result.0 known.loop-rows.out known.borrow-put.new known.loop-rows.out known.borrow-put.new
+        known.loop-rows.invariant.filled refl refl known.put.ensures.long known.put.ensures.wrote known.put.ensures.kept known.four-a.ensures.a
+        known.row.ensures.long known.row.ensures.cells packed small fits refl in
+    let second = row-done 8 known.args.rows known.args.inner known.args.cols known.args.j known.args.wide (i + 1) (i + 2)
+        (length known.row.result.now) known.args.left.now known.args.right.now known.args.panel.now known.row-2.result.now
+        known.four-a.result.1 known.borrow-put.new known.borrow-put-2.new known.borrow-put.new known.borrow-put-2.new
+        first refl refl known.put-2.ensures.long known.put-2.ensures.wrote known.put-2.ensures.kept known.four-a.ensures.b
+        known.row.ensures.long known.row-2.ensures.cells packed small fits omega in
+    let third = row-done 8 known.args.rows known.args.inner known.args.cols known.args.j known.args.wide (i + 2) (i + 3)
+        (length known.row.result.now) known.args.left.now known.args.right.now known.args.panel.now known.row-3.result.now
+        known.four-a.result.2 known.borrow-put-2.new known.borrow-put-3.new known.borrow-put-2.new known.borrow-put-3.new
+        second refl refl known.put-3.ensures.long known.put-3.ensures.wrote known.put-3.ensures.kept known.four-a.ensures.c
+        known.row.ensures.long known.row-3.ensures.cells packed small fits omega in
+    let fourth = row-done 8 known.args.rows known.args.inner known.args.cols known.args.j known.args.wide (i + 3) known.i.result
+        (length known.row.result.now) known.args.left.now known.args.right.now known.args.panel.now known.row-4.result.now
+        known.four-a.result.3 known.borrow-put-3.new known.borrow-put-4.new known.borrow-put-3.new known.borrow-put-4.new
+        third refl refl known.put-4.ensures.long known.put-4.ensures.wrote known.put-4.ensures.kept known.four-a.ensures.d
+        known.row.ensures.long known.row-4.ensures.cells packed small fits (omega only next) in
     record {
       inside = omega only (test, next);
       filled = fourth;
     }
+
+pub product-by_eight-loop-i-preserved : goal.product-by_eight-loop-i-preserved-goal
+product-by_eight-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let next = known.i.is in
+    let test = known.loop-i-test.is in
+    let small : known.args.wide ≤ 8 = known.requires.inside.1 in
+    let fits : known.args.j + known.args.wide ≤ known.args.cols = known.requires.inside.0 in
+    record {
+      inside = omega only (test, next);
+      filled = row-done 8 known.args.rows known.args.inner known.args.cols known.args.j known.args.wide i known.i.result
+        (length known.row-5.result.now) known.args.left.now known.args.right.now known.args.panel.now known.row-5.result.now
+        known.one-a.result known.loop-i.out known.borrow-put-5.new known.loop-i.out known.borrow-put-5.new
+        known.loop-i.invariant.filled refl refl known.put-5.ensures.long known.put-5.ensures.wrote known.put-5.ensures.kept
+        known.one-a.ensures.value known.row-5.ensures.long known.row-5.ensures.cells known.requires.cells small fits next;
+    }
+
+pub product-by_eight-returns : goal.product-by_eight-returns-goal
+product-by_eight-returns known =
+    let most = known.loop-i.invariant.inside in
+    let test = known.loop-i-test.is in
+    let last : known.loop-i.i ≡ known.args.rows = omega only (most, test) in
+    subst (specs.Filled (specs.Until known.args.j known.args.wide known.args.rows) known.args.rows known.args.inner known.args.cols
+        known.args.left.now known.args.right.now) (sym known.end-out)
+      (subst (λ it. specs.Filled (specs.Until known.args.j known.args.wide it) known.args.rows known.args.inner known.args.cols
+        known.args.left.now known.args.right.now known.loop-i.out) last known.loop-i.invariant.filled)
+
+-- Fewer cells may be done.
+refilled : (done fewer : ℕ → ℕ → Type 0) (rows inner cols : ℕ) (left right out : List Float)
+    → specs.Filled done rows inner cols left right out
+    → ((r c : ℕ) → r < rows → c < cols → fewer r c → done r c)
+    → specs.Filled fewer rows inner cols left right out
+refilled done fewer rows inner cols left right out filled less =
+    (filled.0, λ r c in-rows in-cols it. filled.1 r c in-rows in-cols (less r c in-rows in-cols it))
+
+-- No row of the next columns is done yet.
+starts : (j wide rows inner cols : ℕ) (left right out : List Float)
+    → specs.Filled (λ r c. c < j) rows inner cols left right out
+    → specs.Filled (specs.Until j wide 0) rows inner cols left right out
+starts j wide rows inner cols left right out filled =
+    refilled (λ r c. c < j) (specs.Until j wide 0) rows inner cols left right out filled
+      (λ r c _ _ it. elim it [ | inl early ↦ early | inr late ↦ let no = late.1 in absurd (omega only no) ])
+
+-- All rows of the columns are done.
+ends : (j wide next rows inner cols : ℕ) (left right out : List Float)
+    → specs.Filled (specs.Until j wide rows) rows inner cols left right out
+    → next ≡ j + wide
+    → specs.Filled (λ r c. c < next) rows inner cols left right out
+ends j wide next rows inner cols left right out filled is =
+    refilled (specs.Until j wide rows) (λ r c. c < next) rows inner cols left right out filled
+      (λ r c in-rows _ it. inr ((let near : c < j + wide = omega only (it, is) in near), in-rows))
+
+-- One more span at the end.
+tiled-next : (from next cols wide : ℕ) (out new : List (ℕ × ℕ))
+    → ((rest : List (ℕ × ℕ)) → specs.Tiled from cols rest → specs.Tiled 0 cols (out ++ rest))
+    → new ≡ out ++ [ (from, wide) ]
+    → next ≡ from + wide → from + wide ≤ cols → (wide ≡ 12) ⊎ (wide ≤ 8)
+    → (rest : List (ℕ × ℕ)) → specs.Tiled next cols rest → specs.Tiled 0 cols (new ++ rest)
+tiled-next from next cols wide out new before grown is fits small rest after =
+    subst (specs.Tiled 0 cols) (sym (ap (λ it. it ++ rest) grown ∙ append_assoc out [ (from, wide) ] rest))
+      (before ((from, wide) ∷ rest) (refl, fits, small, subst (λ it. specs.Tiled it cols rest) is after))
+
+pub product-cuts-loop-last-preserved : goal.product-cuts-loop-last-preserved-goal
+product-cuts-loop-last-preserved known =
+    let test = known.loop-last-test.is in
+    let next = known.j.is in
+    let bound = known.loop-last.invariant.bound in
+    record {
+      bound = bound;
+      inside = omega only (test, next);
+      tiled = tiled-next known.loop-last.j known.j.result known.args.cols 12 known.loop-last.out known.borrow-push.new
+        known.loop-last.invariant.tiled known.push.ensures.value next (omega only (test, bound)) (inl refl);
+    }
+
+pub product-cuts-loop-j-preserved : goal.product-cuts-loop-j-preserved-goal
+product-cuts-loop-j-preserved known =
+    let next = known.j.is in
+    let test = known.loop-j-test.is in
+    let both : (known.if-cols-lt8.wide ≤ 8) × (known.loop-j.j + known.if-cols-lt8.wide ≤ known.args.cols) = elim known.if-cols-lt8.branch [
+        | inl way ↦ let a = way.if-cols-lt8.is in let b = way.wide.is in let c = way.wide-is in omega only (a, b, c, test)
+        | inr way ↦ let a = way.if-cols-lt8.is in let c = way.wide-is in omega only (a, c, test)
+        ] in
+    let fits = both.1 in
+    record {
+      inside = omega only (next, fits);
+      tiled = tiled-next known.loop-j.j known.j.result known.args.cols known.if-cols-lt8.wide known.loop-j.out known.borrow-push-2.new
+        known.loop-j.invariant.tiled known.push-2.ensures.value next fits (inr both.0);
+    }
+
+pub product-cuts-returns : goal.product-cuts-returns-goal
+product-cuts-returns known =
+    let most = known.loop-j.invariant.inside in
+    let test = known.loop-j-test.is in
+    subst (specs.Tiled 0 known.args.cols) (append-nil known.loop-j.out)
+      (known.loop-j.invariant.tiled [] (omega only (most, test)))
 
 -- One more cell.
 each-next : (gives : ℕ → Float) (i : ℕ) (out : List Float) (x : Float)

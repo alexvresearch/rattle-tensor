@@ -14,5 +14,14 @@ fn main() {
             }
         }
     }
+    // These are large enough to use several threads. The last two also pack on
+    // several, and no number of rows is a multiple of four.
+    for (rows, inner, cols) in [(190usize, 170usize, 173usize), (45, 390, 385), (9, 1000, 700)] {
+        let (a, b) = (numbers(rows * inner, 3), numbers(inner * cols, 11));
+        let one = kernels::matmul(&a, &b, rows, inner, cols);
+        for threads in [2usize, 3, 8, 100, 2] {
+            assert_eq!(matmul(&a, &b, rows, inner, cols, threads), one);
+        }
+    }
     println!("workers ok");
 }

@@ -3,44 +3,94 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
-use std::thread::join;
+use kernels::Panel;
+use std::sync::OnceLock;
 
 ghost { use Rattle.kernels.specs as kernel_specs };
 ghost { use Rattle.workers.specs as specs };
-ghost { from Prim.Native.Nat use ◌*◌, ◌<◌, ◌^◌ };
+ghost { from Prim.Native.Nat use ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌ };
 ghost { from native.List use length };
+ghost { from std.Logic use ◌⊎◌ };
 ghost { from std.Path use ◌≡◌ };
 
+/// The fewest steps that are worth waking threads for.
+const LEAST: usize = 5_000_000;
+
+/// The fewest cells that are worth packing on several threads.
+const LEAST_PACKED: usize = 150_000;
+
+/// Threads that sleep between products, so that a product needn't start any.
+struct Crew {
+    pool: pool::Pool,
+    started: pool::Started,
+}
+
+static CREW: OnceLock<Crew> = OnceLock::new();
+
 /// The matrix product on up to `threads` threads. It is the same on any number.
+/// The threads stay for later products. Packing `right` may use all of them.
 pub fn matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usize, threads: usize) -> Vec<f64>
     requires left { length left.now ≡ rows * inner }
     requires right { length right.now ≡ inner * cols }
     requires fits { rows * cols < 2 ^ 64 }
     ensures { kernel_specs.Product rows inner cols left.now right.now result }
 {
-    // Starting a thread takes longer than a small product.
-    if threads < 2 || rows < 8 || left.len() < 16_384 { return kernels::matmul(left, right, rows, inner, cols); }
-    let half = rows / 8 * 4;
-    let rest = rows - half;
-    let few = threads / 2;
-    let others = threads - few;
-    let (above, below) = left.split_at(half * inner);
-    let (mut top, bottom) = join(
-        ||
-            requires {
-                (length above.now ≡ half.now * inner.now) × (length right.now ≡ inner.now * cols.now) × (half.now * cols.now < 2 ^ 64)
-            }
-            ensures { kernel_specs.Product half.now inner.now cols.now above.now right.now result }
-            { matmul(above, right, half, inner, cols, few) },
-        ||
-            requires {
-                (length below.now ≡ rest.now * inner.now) × (length right.now ≡ inner.now * cols.now) × (rest.now * cols.now < 2 ^ 64)
-            }
-            ensures { kernel_specs.Product rest.now inner.now cols.now below.now right.now result }
-            { matmul(below, right, rest, inner, cols, others) },
+    if threads < 2 || rows < 8 || cols == 0 || rows.saturating_mul(inner).saturating_mul(cols) < LEAST {
+        return kernels::matmul(left, right, rows, inner, cols);
+    }
+    let threads = threads.min(256);
+    let crew = CREW.get_or_init(|| {
+        let started = pool::Started::new();
+        Crew { pool: pool::Pool::noting(threads, &started), started }
+    });
+    if crew.pool.threads() < threads { crew.pool.grow(threads, &crew.started); }
+
+    let alone = crew.pool.alone();
+    let packers = if right.len() < LEAST_PACKED { &alone } else { &crew.pool };
+    let cuts = kernels::cuts(cols);
+    let panels = packers.map(
+        &cuts,
+        |cut|
+            requires long { length right.now ≡ inner.now * cols.now }
+            requires inside { cut.now.0 + cut.now.1 ≤ cols.now }
+            requires small { (cut.now.1 ≡ 12) ⊎ (cut.now.1 ≤ 8) }
+            ensures wide { result.wide ≡ cut.now.1 }
+            ensures cells { kernel_specs.Holds inner.now cols.now cut.now.0 right.now result }
+        { kernels::panel(right, inner, cols, cut.0, cut.1) },
     );
-    top.extend_from_slice(&bottom);
-    top
+
+    // Each thread takes the same number of rows, and whole fours of them.
+    let height = ((rows - 1) / threads / 4 * 4).saturating_add(4).min(rows);
+    let mut out = vec![0.0; rows * cols];
+    inplace::for_each_chunk_mut(
+        &crew.pool,
+        false,
+        &mut out,
+        height * cols,
+        |index, part|
+            requires left { length left.now ≡ rows.now * inner.now }
+            requires panels { kernel_specs.Packs inner.now cols.now right.now 0 panels.now }
+            requires cols { 0 < cols.now }
+            ensures { specs.Part rows.now height.now inner.now cols.now left.now right.now index part.old part.new }
+        { some_rows(left, right, &panels, rows, inner, cols, height, index, part) },
+    );
+    out
+}
+
+/// Fill part `index` of the product, where each part has `height` rows. It does
+/// nothing to a part that isn't inside the product.
+fn some_rows(left: &[f64], right: &[f64], panels: &[Panel], rows: usize, inner: usize, cols: usize, height: usize, index: usize, part: &mut [f64])
+    requires left { length left.now ≡ rows * inner }
+    requires panels { kernel_specs.Packs inner cols right.now 0 panels.now }
+    requires cols { 0 < cols }
+    ensures { specs.Part rows height inner cols left.now right.now index part.old part.new }
+{
+    let few = part.len() / cols;
+    let first = index.saturating_mul(height);
+    if few * cols == part.len() && first <= rows && few <= rows - first {
+        let some = left.split_at(first * inner).1.split_at(few * inner).0;
+        kernels::fill(some, right, panels, few, inner, cols, part);
+    }
 }
 
 /// The products of two stacks of `count` matrices, one after the other. Each

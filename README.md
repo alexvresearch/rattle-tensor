@@ -132,9 +132,10 @@ against small numeric steps.
 ## Speed
 
 `matmul` works on twelve columns and four rows at a time with vector
-instructions. `matmul_on` also splits the rows over threads. Small matrices,
-such as 64 x 64, stay on one thread, because starting threads costs more than it
-saves.
+instructions. `matmul_on` packs the right matrix once and splits the rows over
+threads, which write straight into the result. The threads sleep between
+products, so later calls don't start them again. Small matrices, such as
+128 x 128, stay on one thread, because waking threads costs more than it saves.
 
 These are the best times for square matrices in an x86-64 container with eight
 cores on an Apple M4 Pro. That processor emulates x86-64, so other machines

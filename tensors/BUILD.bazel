@@ -2,6 +2,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library")
 
 rattle_library(
     name = "tensors",
+    logic = "@rattle//compiler:front_logic",
     visibility = ["//visibility:public"],
     deps = [
         "//shapes:shapes",
