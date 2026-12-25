@@ -3,10 +3,12 @@
 
 -- What it means to work on each chunk of a list.
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use Option, Some
 from RattleOwnership.References use MutValue
-from native.List use drop, length, take
+from native.List use drop, get_elem?, length, take
 from std.List use List, [], ◌∷◌
 from std.Logic use Lift
+from std.Path use ◌≡◌
 
 
 mod _ {A : Type 0} where
@@ -46,3 +48,22 @@ Paired P [] [] = Unit
 Paired P [] (_ ∷ _) = Lift ⊥
 Paired P (_ ∷ _) [] = Lift ⊥
 Paired P (item ∷ items) (output ∷ outputs) = P item output × Paired P items outputs
+
+-- It holds of each part of `size` items. The first has the number `first`.
+abbrev pub Waits : {A : Type 0} → (ℕ → List A → Type 0) → (size first : ℕ) → List A → Type 0
+Waits P size first items =
+    (place : ℕ) → place * size < length items → P (first + place) (chunk size place items)
+
+-- The numbered pieces are the slice cut every `size` items, with none left out.
+abbrev pub Cuts : {A : Type 0} → (size first : ℕ) → List (ℕ × MutValue (List A)) → (before after : List A) → Type 0
+Cuts _ _ [] before after = (before ≡ []) × (after ≡ [])
+Cuts size first (piece ∷ rest) before after =
+    (piece.0 ≡ first) × (0 < length before)
+    × (piece.1.old ≡ take size before) × (piece.1.new ≡ take size after)
+    × Cuts size (first + 1) rest (drop size before) (drop size after)
+
+-- The cells hold just one output, and it holds of the item at this place and that output.
+abbrev pub Filled : {A B : Type 0} → (A → B → Type 0) → List A → ℕ → List (Option B) → Type 0
+Filled {A} {B} P items place cells =
+    (output : B) × (cells ≡ Some output ∷ [])
+    × ((item : A) → get_elem? items place ≡ Some item → P item output)

@@ -1,0 +1,257 @@
+//! Threads that wait between calls, so that a short call needn't start any.
+//!
+//! `together` is the only way in. Its caller does the work itself, and each waiting thread may do it
+//! too. A result never rests on their help: what no thread took, the caller runs.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+ghost { use Rattle.crew.specs as specs };
+ghost { from Prim.Native.Nat use ◌+◌, ◌%◌, ◌^◌ };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from std.List use [], ◌++◌, ◌∷◌ };
+ghost { from std.Path use ◌≡◌ };
+
+use std::hint;
+use std::mem;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering::{Acquire, Release};
+use std::sync::{Condvar, Mutex};
+use std::thread::{self, Builder, Deferred};
+
+/// How often a thread looks for a change before it sleeps.
+const LOOKS: usize = 20_000;
+
+/// Calls `work` on this thread, and on up to `threads - 1` others at the same time. It returns once
+/// they are all done. If the system refuses a thread, fewer help.
+pub fn together<F: Fn() + Sync>(threads: usize, work: &F)
+    requires accepts { F-Fn.pre work.now tt }
+    requires never_panics { (call : _) (it : _) → F-Fn.call-allows call it tt panic → ⊥ }
+    ensures { F-Fn.post work.now tt tt }
+{
+    if threads < 2 {
+        return work();
+    }
+    let count = threads - 1;
+    staff(count);
+    let done = &AtomicUsize::new(0);
+    thread::scope(
+        move |scope|
+            requires accepts { F-Fn.pre work.now tt }
+            requires never_panics { (call : _) (it : _) → F-Fn.call-allows call it tt panic → ⊥ }
+            ensures { F-Fn.post work.now tt tt }
+            panics_only_if { ⊥ }
+        {
+            let mut helpers = Vec::with_capacity(count);
+            for _ in 0..count {
+                let help = scope.defer_without_panics(
+                    move ||
+                        requires accepts { F-Fn.pre work.now tt }
+                        requires never_panics { (call : _) (it : _) → F-Fn.call-allows call it tt panic → ⊥ }
+                        panics_only_if { ⊥ }
+                    {
+                        work();
+                        done.fetch_add(1, Release);
+                    },
+                );
+                helpers.push(Helper::new(help));
+            }
+
+            let mut board = BOARD.lock();
+            let id = board.open(helpers);
+            let looking = board.looking;
+            board.unlock();
+            wake(count.saturating_sub(looking));
+
+            work();
+
+            // These would find nothing left to do, but the scope waits until they ran.
+            let rest = BOARD.lock().close(id);
+            for helper in rest {
+                helper.run();
+            }
+            // The scope waits for the others too, but it sleeps at once.
+            linger(done, count);
+        },
+    )
+}
+
+/// Waits a moment for `done` to reach `count`.
+fn linger(done: &AtomicUsize, count: usize) {
+    for _ in 0..LOOKS {
+        if done.load(Acquire) >= count {
+            return;
+        }
+        hint::spin_loop();
+    }
+}
+
+/// Work that a thread runs to help a caller.
+struct Helper {
+    work: Deferred,
+    // A clause sees a `Deferred` as whether it may panic.
+    ghost never_panics: { work ≡ false },
+}
+
+impl Helper {
+    fn new(work: Deferred) -> Self
+        requires { work ≡ false }
+        ensures { result.work ≡ work }
+    {
+        Helper { work }
+    }
+
+    fn run(self) {
+        let Helper { work } = self;
+        work.run()
+    }
+}
+
+/// Dropping a helper runs it.
+impl Drop for Helper {
+    fn drop(&mut self);
+}
+
+/// Work on offer, and the call that it belongs to.
+struct Offer {
+    id: u64,
+    helper: Helper,
+}
+
+impl Drop for Offer {
+    fn drop(&mut self);
+}
+
+/// What callers offer, and who waits for it.
+struct Board {
+    offers: Vec<Offer>,
+    next_id: u64,
+    /// The threads that look for work, and needn't be woken.
+    looking: usize,
+    /// The threads that were started.
+    threads: usize,
+}
+
+impl Drop for Board {
+    fn drop(&mut self);
+}
+
+static BOARD: Mutex<Board> = Mutex::new(Board {
+    offers: Vec::new(),
+    next_id: 0,
+    looking: 0,
+    threads: 0,
+});
+
+/// A sleeping thread waits for this.
+static CHANGED: Condvar = Condvar::new();
+
+/// It goes up whenever there is new work.
+static NEWS: AtomicUsize = AtomicUsize::new(0);
+
+impl Board {
+    /// Puts the helpers on offer. The answer names them for `close`.
+    fn open(&mut self, helpers: Vec<Helper>) -> u64
+        ensures id { result ≡ self.old.next_id }
+        ensures next { self.new.next_id ≡ (self.old.next_id + 1) % 2 ^ 64 }
+        ensures offers { self.new.offers ≡ self.old.offers ++ specs.offered result helpers }
+        ensures rest { (self.new.looking ≡ self.old.looking) × (self.new.threads ≡ self.old.threads) }
+    {
+        let id = self.next_id;
+        self.next_id = id.wrapping_add(1);
+        for helper in helpers {
+            self.offers.push(Offer { id, helper });
+        }
+        id
+    }
+
+    /// Takes back the helpers of one call that no thread has taken.
+    fn close(&mut self, id: u64) -> Vec<Helper>
+        ensures split { specs.Closed id self.old.offers result self.new.offers }
+        ensures rest { (self.new.next_id ≡ self.old.next_id) × (self.new.looking ≡ self.old.looking) × (self.new.threads ≡ self.old.threads) }
+    {
+        let mut found = Vec::new();
+        let mut others = Vec::new();
+        for offer in mem::replace(&mut self.offers, Vec::new()) {
+            if offer.id == id {
+                let Offer { id: _, helper } = offer;
+                found.push(helper);
+            } else {
+                others.push(offer);
+            }
+        }
+        self.offers = others;
+        found
+    }
+
+    /// Takes the newest helper. A caller takes back its own, so none waits for long.
+    fn take(&mut self) -> Option<Helper>
+        ensures none { result ≡ None → (self.old.offers ≡ []) × (self.new.offers ≡ []) }
+        ensures some { (helper : _) → result ≡ Some helper → (offer : _) × (offer.helper ≡ helper) × (self.old.offers ≡ self.new.offers ++ offer ∷ []) }
+        ensures rest { (self.new.next_id ≡ self.old.next_id) × (self.new.looking ≡ self.old.looking) × (self.new.threads ≡ self.old.threads) }
+    {
+        match self.offers.pop() {
+            Some(Offer { id: _, helper }) => Some(helper),
+            None => None,
+        }
+    }
+}
+
+/// Makes sure that `count` threads wait for work, if the system allows that many.
+fn staff(count: usize) {
+    loop {
+        let mut board = BOARD.lock();
+        if board.threads >= count {
+            return;
+        }
+        board.threads += 1;
+        board.unlock();
+        if Builder::new().spawn(|| serve()).is_err() {
+            let mut board = BOARD.lock();
+            board.threads = board.threads.saturating_sub(1);
+            return;
+        }
+    }
+}
+
+/// Tells the threads that look, and wakes up to `count` that sleep.
+fn wake(count: usize) {
+    NEWS.fetch_add(1, Release);
+    for _ in 0..count {
+        CHANGED.notify_one();
+    }
+}
+
+/// Runs work for as long as the program lives.
+fn serve() {
+    let mut may_look = true;
+    loop {
+        let seen = NEWS.load(Acquire);
+        let mut board = BOARD.lock();
+        if let Some(helper) = board.take() {
+            board.unlock();
+            helper.run();
+            may_look = true;
+        } else if may_look {
+            board.looking = board.looking.saturating_add(1);
+            board.unlock();
+            // If nothing comes in this time, it sleeps next.
+            may_look = false;
+            for _ in 0..LOOKS {
+                if NEWS.load(Acquire) != seen {
+                    may_look = true;
+                    break;
+                }
+                hint::spin_loop();
+            }
+            let mut board = BOARD.lock();
+            board.looking = board.looking.saturating_sub(1);
+            board.unlock();
+        } else {
+            let listener = CHANGED.listen();
+            board.unlock();
+            listener.wait();
+            may_look = true;
+        }
+    }
+}

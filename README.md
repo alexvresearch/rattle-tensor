@@ -140,9 +140,9 @@ against small numeric steps.
 
 `matmul` works on twelve columns and four rows at a time with vector
 instructions. `matmul_on` packs the right matrix once and splits the rows over
-threads, which write straight into the result. Starting a thread takes tens of
-microseconds, so each call starts only as many as its work is worth, and small
-matrices stay on one thread. The [last tables](#several-threads) show
+threads, which write straight into the result. The threads stay between calls,
+so a call that uses them needn't start any, and small matrices stay on one
+thread. The [last tables](#several-threads) show
 what threads save.
 
 These are the best times for square matrices on an AMD Ryzen 9 5900XT with
@@ -281,24 +281,23 @@ Docker, so compare them only with each other.
 
 | `matmul_on` | One thread | Up to eight threads |
 | --- | ---: | ---: |
-| 128 x 128 | 0.20 ms | 0.12 ms |
-| 256 x 256 | 1.60 ms | 0.51 ms |
-| 512 x 512 | 12.8 ms | 2.18 ms |
-| 1024 x 1024 | 113 ms | 17.3 ms |
+| 128 x 128 | 0.18 ms | 0.07 ms |
+| 256 x 256 | 1.58 ms | 0.30 ms |
+| 512 x 512 | 12.5 ms | 1.91 ms |
+| 1024 x 1024 | 111 ms | 15.4 ms |
 
 Operations in place use several threads from 300,000 cells on. For 1,000,000 cells:
 
 | In place | One thread | Up to four threads |
 | --- | ---: | ---: |
-| `combine_in_place`, add | 0.20 ms | 0.13 ms |
-| `scale_in_place` | 0.15 ms | 0.11 ms |
-| `descent_in_place` | 0.23 ms | 0.13 ms |
-| `Momentum` | 0.46 ms | 0.29 ms |
-| `Adam` | 1.15 ms | 0.56 ms |
+| `combine_in_place`, add | 0.18 ms | 0.05 ms |
+| `scale_in_place` | 0.15 ms | 0.04 ms |
+| `descent_in_place` | 0.21 ms | 0.06 ms |
+| `Momentum` | 0.42 ms | 0.12 ms |
+| `Adam` | 1.05 ms | 0.31 ms |
 
-0.2.1 kept its threads between calls. It was up to 1.8x as fast for products
-below 512 x 512, about 1.1x above, and about 2x for operations in place. Its
-thread pool couldn't be proved in full, so 0.3.0 starts threads for each call.
+This is as fast as the thread pool of 0.2.1, which couldn't be proved in full, and
+up to three times as fast as 0.3.0, which started its threads for each call.
 
 Run `./run bench` with `matmul`, `elementwise`, `functions`, `axes`, `moves`, `in_place`, `stacks`, `gradients`, `images` or `optimizers` for this library's
 times, and the Python files in [`benches`](benches) for NumPy's.

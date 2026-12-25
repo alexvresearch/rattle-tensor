@@ -29,7 +29,7 @@ before-row width row rows at less inside =
 -- ---- Packing
 
 -- Each span of a table can be packed.
-all-fit : (Fits : ℕ × ℕ → Type 𝓁) (cols from : ℕ) (cuts : List (ℕ × ℕ)) → specs.Tiled from cols cuts
+all-fit : (Fits : ℕ × ℕ → Type 0) (cols from : ℕ) (cuts : List (ℕ × ℕ)) → specs.Tiled from cols cuts
     → ((cut : ℕ × ℕ) → cut.0 + cut.1 ≤ cols → (cut.1 ≡ 12) ⊎ (cut.1 ≤ 8) → Fits cut)
     → Every Fits cuts
 all-fit Fits cols from [] _ fit = tt
@@ -37,7 +37,7 @@ all-fit Fits cols from (cut ∷ cuts) (start, inside, small, later) fit =
     (fit cut (omega only (start, inside)) small, all-fit Fits cols (from + cut.1) cuts later fit)
 
 -- What follows for each two follows for all.
-each-so : {A B : Type 0} (P : A → B → Type 𝓁) (Q : A → B → Type 0) (items : List A) (outputs : List B)
+each-so : {A B : Type 0} (P : A → B → Type 0) (Q : A → B → Type 0) (items : List A) (outputs : List B)
     → ((item : A) (output : B) → P item output → Q item output) → Paired P items outputs → Paired Q items outputs
 each-so P Q [] [] _ _ = tt
 each-so P Q [] (_ ∷ _) _ none = absurd none.lower
@@ -59,8 +59,8 @@ all-packed inner cols right from (cut ∷ cuts) (it ∷ panels) (start, inside, 
     , all-packed inner cols right (from + it.wide) cuts panels
         (subst (λ w. specs.Tiled (from + w) cols cuts) (sym wide) later) more )
 
-pub matmul-map-panels-requires : goal.matmul-map-panels-requires-goal
-matmul-map-panels-requires known =
+pub matmul-map-panels-requires-clause-accepts : goal.matmul-map-panels-requires-clause-accepts-goal
+matmul-map-panels-requires-clause-accepts known =
     let cols = known.args.cols in
     all-fit _ cols 0 known.deref.result.now
       (subst (specs.Tiled 0 cols) (sym known.deref.ensures.value) known.cuts-cuts.ensures.value)

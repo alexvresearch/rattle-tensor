@@ -1,0 +1,17 @@
+from Prim.Native.Nat use ℕ
+from Rattle.crew.types use Helper, Offer
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- The helpers, each on offer for the call that has this number.
+abbrev pub offered : ℕ → List Helper → List Offer
+offered id [] = []
+offered id (helper ∷ helpers) = record { id = id; helper = helper } ∷ offered id helpers
+
+-- The helpers of one call were found, and what the other calls offer was left. Both keep their order.
+abbrev pub Closed : (id : ℕ) (offers : List Offer) (found : List Helper) (left : List Offer) → Type 0
+Closed id [] found left = (found ≡ []) × (left ≡ [])
+Closed id (offer ∷ offers) found left =
+    ((offer.id ≡ id) × (more : List Helper) × (found ≡ offer.helper ∷ more) × Closed id offers more left)
+      ⊎ ((offer.id ≡ id → ⊥) × (more : List Offer) × (left ≡ offer ∷ more) × Closed id offers found more)

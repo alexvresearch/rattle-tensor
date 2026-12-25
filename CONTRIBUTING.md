@@ -71,16 +71,24 @@ may have more arrays, but those from before don't change.
 
 ### The threads
 
-`matmul_on` and the operations in place split their work with `std::thread::join`,
-which has a full contract in Rattle's standard library. So their results are
-proved like all others, whatever order the threads run in. [`pieces`](pieces) does
-the splitting. It has two functions: `each_chunk` changes each part of a slice, and
-`map` gives one result for each item, in order. Every public function in every
-crate has a contract for what it returns.
+`matmul_on` and the operations in place share their work with threads that stay
+between calls. Their results are proved like all others, whatever order the
+threads run in. Two crates do this:
 
-That a call on several threads ends is only tested. If the system refuses to
-start a thread, the program stops.
+- [`pieces`](pieces) splits the work. `each_chunk` changes each part of a slice, and
+  `map` gives one result for each item, in order. Each part waits behind a lock, and
+  the first thread that takes it does its work. In the end the caller goes through
+  all parts and does any that is left, so it knows that each was done.
+- [`crew`](crew) keeps the threads. Its only public function, `together`, runs the
+  same work on the caller and on threads that wait for some.
 
-`each_chunk` and its proof come from the `chunks` example of
+Every public function in every crate has a contract for what it returns. So a
+result never rests on what a waiting thread does or on when it wakes. The private
+functions of `crew` that start, wake and run those threads return nothing, so they
+have no contract beyond that they don't panic. How they share work is tested, as is
+that a call on several threads ends. If the system refuses to start a thread, fewer
+help.
+
+The contract of `each_chunk` comes from the `chunks` example of
 [Rattle](https://github.com/anthropics/rattle). The library has no `unsafe` code and
 does no IO.

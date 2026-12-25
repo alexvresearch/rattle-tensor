@@ -1,0 +1,97 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.crew.crate.needs {𝓁} as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
+from Rattle.crew.specs use Closed, offered
+from Rattle.crew.types use Helper, Offer
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use get_elem?, length, take
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub from Rattle.core.specs.Lemmas.Auto use with_lists as default_tactic
+
+-- The first helper that is left goes on offer after the others.
+offer-next : (id : ℕ) (offers pushed whole : List Offer) (helpers rest : List Helper) (helper : Helper)
+    → helpers ≡ helper ∷ rest → pushed ≡ offers ++ [ record { id = id; helper = helper } ]
+    → offers ++ offered id helpers ≡ whole → pushed ++ offered id rest ≡ whole
+offer-next id offers pushed whole helpers rest helper first is before =
+    ap (λ it. it ++ offered id rest) is
+      ∙ append_assoc offers [ record { id = id; helper = helper } ] (offered id rest)
+      ∙ sym (ap (λ it. offers ++ offered id it) first) ∙ before
+
+pub impl-Board-open-loop-helper-preserved : needs.impl-Board-open-loop-helper-preserved-goal
+impl-Board-open-loop-helper-preserved it =
+    record { offers = offer-next it.args.self.old.next_id it.loop-helper.self-offers it.borrow-push.new _
+      it.loop-helper.helper-iterator it.borrow-next.new it.in-Some.field-0 (grind default_tactic)
+      it.push.ensures.value it.loop-helper.invariant.offers }
+
+pub impl-Board-open-returns-clause-offers : needs.impl-Board-open-returns-clause-offers-goal
+impl-Board-open-returns-clause-offers it =
+    let none : it.loop-helper.helper-iterator ≡ [] = grind default_tactic in
+    ap (λ now. now.offers) it.end-self ∙ sym (append-nil it.loop-helper.self-offers)
+      ∙ sym (ap (λ now. it.loop-helper.self-offers ++ offered it.args.self.old.next_id now) none)
+      ∙ it.loop-helper.invariant.offers
+
+push-move : {A : Type 0} (items pushed : List A) (item : A) (more : List A)
+    → pushed ≡ items ++ [ item ] → pushed ++ more ≡ items ++ (item ∷ more)
+push-move items pushed item more is = ap (λ it. it ++ more) is ∙ append_assoc items [ item ] more
+
+pub impl-Board-close-loop-offer-preserved : needs.impl-Board-close-loop-offer-preserved-goal
+impl-Board-close-loop-offer-preserved it =
+    let id = it.args.id in
+    let whole = it.args.self.old.offers in
+    let offer = it.in-Some.field-0 in
+    let first : it.loop-offer.offer-iterator ≡ offer ∷ it.borrow-next.new = grind default_tactic in
+    record { split = λ more left later. elim it.if-id-id.branch [
+      | inl way ↦
+          subst (λ now. Closed id whole now (it.if-id-id.others ++ left))
+            (sym (push-move it.loop-offer.found it.if-id-id.found offer.helper more (way.found-is ∙ way.push.ensures.value)))
+            (subst (λ now. Closed id whole (it.loop-offer.found ++ offer.helper ∷ more) (now ++ left)) (sym way.others-is)
+              (it.loop-offer.invariant.split (offer.helper ∷ more) left
+                (subst (λ now. Closed id now (offer.helper ∷ more) left) (sym first)
+                  (inl (way.if-id-id.is, more, refl, later)))))
+      | inr way ↦
+          subst (λ now. Closed id whole (it.if-id-id.found ++ more) now)
+            (sym (push-move it.loop-offer.others it.if-id-id.others offer left
+              (way.others-is ∙ way.push-else-id-id.ensures.value)))
+            (subst (λ now. Closed id whole (now ++ more) (it.loop-offer.others ++ offer ∷ left)) (sym way.found-is)
+              (it.loop-offer.invariant.split more (offer ∷ left)
+                (subst (λ now. Closed id now more (offer ∷ left)) (sym first)
+                  (inr (way.if-id-id.is, left, refl, later)))))
+    ] }
+
+pub impl-Board-close-returns-clause-split : needs.impl-Board-close-returns-clause-split-goal
+impl-Board-close-returns-clause-split it =
+    let id = it.args.id in
+    let whole = it.args.self.old.offers in
+    let none : it.loop-offer.offer-iterator ≡ [] = grind default_tactic in
+    subst (λ now. Closed id whole now it.args.self.new.offers) (append-nil it.loop-offer.found)
+      (subst (λ now. Closed id whole (it.loop-offer.found ++ []) now)
+        (append-nil it.loop-offer.others ∙ sym (ap (λ now. now.offers) it.end-self))
+        (it.loop-offer.invariant.split [] []
+          (subst (λ now. Closed id now [] []) (sym none) (refl, refl))))
+
+-- The last item goes back after the others.
+last-at : {A : Type 0} (items : List A) (n : ℕ) (item : A)
+    → length items ≡ suc n → get_elem? items n ≡ Some item → items ≡ take n items ++ item ∷ []
+last-at [] n item long _ = absurd (omega only long)
+last-at (first ∷ []) zero item _ is = ap (λ it. it ∷ []) (cc only is)
+last-at (first ∷ _ ∷ _) zero item long _ = absurd (omega only long)
+last-at (first ∷ items) (suc n) item long is = ap (λ it. first ∷ it) (last-at items n item (omega only long) is)
+
+last-out : {A : Type 0} (items : List A) (item : A)
+    → get_elem? items (length items - 1) ≡ Some item → items ≡ take (length items - 1) items ++ item ∷ []
+last-out [] item is = absurd (cc only is)
+last-out (first ∷ items) item is = last-at (first ∷ items) (length (first ∷ items) - 1) item omega is
+
+pub impl-Board-take-returns-clause-some : needs.impl-Board-take-returns-clause-some-goal
+impl-Board-take-returns-clause-some it = λ helper gave. elim it.match-pop.branch [
+      | inl way ↦
+          (way.in-Some.field-0, cc only (gave, way.value-2-is),
+            last-out it.args.self.old.offers way.in-Some.field-0 (sym it.pop.ensures.last ∙ way.in-Some.is)
+              ∙ ap (λ now. now ++ way.in-Some.field-0 ∷ [])
+                (sym (ap (λ now. now.offers) it.end-self ∙ it.pop.ensures.rest)))
+      | inr way ↦ absurd (cc only (gave, way.value-2-is))
+    ]

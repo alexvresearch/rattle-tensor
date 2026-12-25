@@ -9,7 +9,7 @@ fn main() {
             // Each part gets its own number, one call, and the last one may be short.
             let calls = AtomicUsize::new(0);
             let mut cells = input.clone();
-            each_chunk(&mut cells, width, &|index: usize, part: &mut [usize]| {
+            each_chunk(1 + count % 9, &mut cells, width, &|index: usize, part: &mut [usize]| {
                 calls.fetch_add(1, Ordering::Relaxed);
                 assert!(part.len() == width || index == count / width);
                 for cell in part { *cell = *cell * 10 + index; }

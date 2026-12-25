@@ -1,0 +1,22 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.crew.crate.given {𝓁} as goal
+use Rattle.crew.specs as specs
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub impl-Board-open : goal.impl-Board-open-given {0}
+impl-Board-open = record {
+  loop-helper = λ now. record {
+    offers : now.self.old.offers ++ specs.offered now.id now.helper-iterator
+      ≡ now.args.self.old.offers ++ specs.offered now.id now.args.helpers;
+  };
+}
+
+abbrev pub impl-Board-close : goal.impl-Board-close-given {0}
+impl-Board-close = record {
+  loop-offer = λ now. record {
+    split : (more : _) (left : _) → specs.Closed now.id now.offer-iterator more left
+      → specs.Closed now.id now.args.self.old.offers (now.found ++ more) (now.others ++ left);
+  };
+}

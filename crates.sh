@@ -1,7 +1,8 @@
 # The library's crates in build order, each with the ones that it uses.
 crates='shapes
 kernels
-pieces
+crew
+pieces crew
 workers kernels,pieces
 slopes kernels
 stretching kernels,shapes

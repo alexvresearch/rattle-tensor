@@ -1,0 +1,160 @@
+-- What the work on each piece says about the whole slice.
+mod Pieces where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, min
+from Rattle.pieces.specs use Cuts, Every, Filled, Paired, Waits, chunk
+from RattleGenerated.Prelude use None, Option, Some
+from RattleOwnership.References use MutValue
+from native.List use
+    drop, drop-drop, drop_left, drop_of_length-le, get_elem?, length, length-drop, length-take_of_le, take, take_left,
+    take_of_length-le
+from std.List use List, [], append-nil, map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub no-items : {T : Type 0} (items : List T) → length items ≡ 0 → items ≡ []
+no-items [] _ = refl
+no-items (_ ∷ _) none = absurd (omega only none)
+
+-- Splitting at the width, or at the end if that comes first, takes and drops
+-- the width on both sides of the change.
+pub front-cut : {T : Type 0} (width len : ℕ) (before after front back front' back' : List T)
+    → len ≡ min (length before) width
+    → front ≡ take len before → back ≡ drop len before → after ≡ front' ++ back'
+    → length front' ≡ length front → length back' ≡ length back
+    → (length front ≡ len) × (front ≡ take width before) × (back ≡ drop width before)
+      × (front' ≡ take width after) × (back' ≡ drop width after)
+front-cut {T} width len before after front back front' back' least is-front is-back is-after same same' =
+    elim sides [ inl long ↦ reaches long | inr short ↦ ends short ]
+  where
+    sides : (width ≤ length before) ⊎ (length before ≤ width)
+    sides = omega
+    long-front : length front ≡ len
+    long-front = ap length is-front ∙ length-take_of_le len before (omega only least)
+    reaches : width ≤ length before
+        → (length front ≡ len) × (front ≡ take width before) × (back ≡ drop width before)
+          × (front' ≡ take width after) × (back' ≡ drop width after)
+    reaches long =
+        let at : len ≡ width = omega only (least, long) in
+        let wide : length front' ≡ width = omega only (same, long-front, at) in
+        (long-front, is-front ∙ ap (λ n. take n before) at, is-back ∙ ap (λ n. drop n before) at,
+          sym (take_left front' back') ∙ ap (λ n. take n (front' ++ back')) wide ∙ ap (take width) (sym is-after),
+          sym (drop_left front' back') ∙ ap (λ n. drop n (front' ++ back')) wide ∙ ap (drop width) (sym is-after))
+    ends : length before ≤ width
+        → (length front ≡ len) × (front ≡ take width before) × (back ≡ drop width before)
+          × (front' ≡ take width after) × (back' ≡ drop width after)
+    ends short =
+        let at : len ≡ length before = omega only (least, short) in
+        let none : length back ≡ 0 =
+          ap length is-back ∙ length-drop len before ∙ omega only at in
+        let gone : back' ≡ [] = no-items back' (same' ∙ none) in
+        let all : after ≡ front' = is-after ∙ ap (λ it. front' ++ it) gone ∙ append-nil front' in
+        let few : length after ≤ width =
+          subst (λ it. length it ≤ width) (sym all) (omega only (same, long-front, at, short)) in
+        (long-front,
+          is-front ∙ take_of_length-le before {i = len} (omega only at)
+            ∙ sym (take_of_length-le before {i = width} short),
+          is-back ∙ drop_of_length-le before {i = len} (omega only at)
+            ∙ sym (drop_of_length-le before {i = width} short),
+          sym all ∙ sym (take_of_length-le after {i = width} few),
+          gone ∙ sym (drop_of_length-le after {i = width} few))
+
+-- The first part, and the parts after it.
+pub chunk-first : {T : Type 0} (width : ℕ) (items : List T) → chunk width 0 items ≡ take width items
+chunk-first width items =
+    let start : zero * width ≡ 0 = omega in
+    ap (λ at. take width (drop at items)) start
+
+pub chunk-next : {T : Type 0} (width place : ℕ) (items : List T)
+    → chunk width place (drop width items) ≡ chunk width (suc place) items
+chunk-next width place items =
+    ap (take width) (drop-drop (place * width) width items ∙ ap (λ n. drop n items) omega)
+
+-- The parts after the first one are ready too.
+pub waits-next : {T : Type 0} (P : ℕ → List T → Type 0) (width first : ℕ) (items : List T)
+    → Waits P width first items → Waits P width (first + 1) (drop width items)
+waits-next P width first items ready place inside =
+    let shorter = length-drop width items in
+    let more : suc place * width ≡ width + place * width = omega in
+    let at : first + suc place ≡ first + 1 + place = omega in
+    subst (λ n. P n (chunk width place (drop width items))) at
+      (subst (P (first + suc place)) (sym (chunk-next width place items))
+        (ready (suc place) (omega only (inside, shorter, more))))
+
+pub map-push : {A B : Type 0} (f : A → B) (items : List A) (item : A) (tail : List B)
+    → map f (items ++ [ item ]) ++ tail ≡ map f items ++ (f item ∷ tail)
+map-push f [] item tail = refl
+map-push f (first ∷ items) item tail = ap (λ it. f first ∷ it) (map-push f items item tail)
+
+pub cuts-push : {J T : Type 0} (piece : J → ℕ × MutValue (List T)) (width : ℕ) (before after : List T)
+    (jobs pushed : List J) (job : J) (tail : List (ℕ × MutValue (List T))) → pushed ≡ jobs ++ [ job ]
+    → Cuts width 0 (map piece jobs ++ (piece job ∷ tail)) before after
+    → Cuts width 0 (map piece pushed ++ tail) before after
+cuts-push piece width before after jobs pushed job tail is cuts =
+    subst (λ it. Cuts width 0 (map piece it ++ tail) before after) (sym is)
+      (subst (λ it. Cuts width 0 it before after) (sym (map-push piece jobs job tail)) cuts)
+
+pub every-push : {A : Type 0} (P : A → Type 0) (items : List A) (item : A) → Every P items → P item
+    → Every P (items ++ [ item ])
+every-push P [] item _ here = (here, tt)
+every-push P (_ ∷ items) item (first, more) here = (first, every-push P items item more here)
+
+-- Each job did its work, all share one piece of work, and they cover the slice.
+pub jobs-done : {J W T : Type 0} (gives : W → ℕ → List T → List T → Type 0) (piece : J → ℕ × MutValue (List T))
+    (work : J → W) (whole : W) (width first : ℕ) (jobs : List J) (before after : List T)
+    → Cuts width first (map piece jobs) before after
+    → Every (λ job. work job ≡ whole) jobs
+    → Every (λ job. gives (work job) (piece job).0 (piece job).1.old (piece job).1.new) jobs
+    → (place : ℕ) → place * width < length before
+    → gives whole (first + place) (chunk width place before) (chunk width place after)
+jobs-done gives piece work whole width first [] before after (none, _) _ _ place inside =
+    absurd (omega only (inside, ap length none))
+jobs-done gives piece work whole width first (job ∷ jobs) before after (at, _, old, new, _) (same, _) (here, _) zero _ =
+    let index : (piece job).0 ≡ first + 0 = omega only at in
+    subst (λ it. gives whole (first + 0) it (chunk width 0 after)) (old ∙ sym (chunk-first width before))
+      (subst (λ it. gives whole (first + 0) (piece job).1.old it) (new ∙ sym (chunk-first width after))
+        (subst (λ it. gives whole it (piece job).1.old (piece job).1.new) index
+          (subst (λ it. gives it (piece job).0 (piece job).1.old (piece job).1.new) same here)))
+jobs-done gives piece work whole width first (job ∷ jobs) before after (_, _, _, _, cuts) (_, same) (_, done) (suc place)
+    inside =
+    let shorter = length-drop width before in
+    let more : suc place * width ≡ width + place * width = omega in
+    let at : first + 1 + place ≡ first + suc place = omega in
+    subst (λ it. gives whole (first + suc place) it (chunk width (suc place) after)) (chunk-next width place before)
+      (subst (λ it. gives whole (first + suc place) (chunk width place (drop width before)) it)
+        (chunk-next width place after)
+        (subst (λ it. gives whole it (chunk width place (drop width before)) (chunk width place (drop width after))) at
+          (jobs-done gives piece work whole width (first + 1) jobs (drop width before) (drop width after) cuts same done
+            place (omega only (inside, shorter, more)))))
+
+-- Every cell was filled, so each holds the output for the item at its place.
+pub all-filled : {A B : Type 0} (P : A → B → Type 0) (items : List A) (cells : List (Option B))
+    → length cells ≡ length items
+    → ((place : ℕ) → place * 1 < length cells → Filled P items place (chunk 1 place cells))
+    → (outputs : List B) × (cells ≡ map Some outputs) × Paired P items outputs
+all-filled P [] [] _ _ = ([], refl, tt)
+all-filled P [] (_ ∷ _) long _ = absurd (omega only long)
+all-filled P (_ ∷ _) [] long _ = absurd (omega only long)
+all-filled {A} P (item ∷ items) (cell ∷ cells) long each =
+    let first = each 0 omega in
+    let is : cell ∷ [] ≡ Some first.0 ∷ [] = sym (chunk-first 1 (cell ∷ cells)) ∙ first.1 in
+    let later = all-filled P items cells (omega only long) λ place inside.
+      let next = each (suc place) (omega only inside) in
+      (next.0, chunk-next 1 place (cell ∷ cells) ∙ next.1, λ other at. next.2 other at) in
+    (first.0 ∷ later.0, cc only (is, later.1), (first.2 item refl, later.2))
+
+pub each-of : {A : Type 0} (P : A → Type 0) (items : List A) → Every P items
+    → (place : ℕ) (item : A) → get_elem? items place ≡ Some item → P item
+each-of P [] _ place item is = absurd (cc only is)
+each-of P (first ∷ _) (here, _) zero item is = subst P (cc only is) here
+each-of P (_ ∷ items) (_, more) (suc place) item is = each-of P items more place item is
+
+-- The next cell's output goes to the end of the outputs.
+pub take-cell : {B : Type 0} (cells rest : List (Option B)) (cell : Option B) (output : B) (more : List B)
+    → cells ≡ map Some more → cells ≡ cell ∷ rest → cell ≡ Some output
+    → (later : List B) × (rest ≡ map Some later) × (more ≡ output ∷ later)
+take-cell cells rest cell output [] left first is = absurd (cc only (left, first))
+take-cell cells rest cell output (next ∷ more) left first is = (more, cc only (left, first), cc only (left, first, is))
+
+pub none-left : {B : Type 0} (more : List B) → [] ≡ map Some more → more ≡ []
+none-left [] _ = refl
+none-left (_ ∷ _) is = absurd (cc only is)

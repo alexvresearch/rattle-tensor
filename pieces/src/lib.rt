@@ -3,57 +3,166 @@
 
 //! Works on the parts of a slice on several threads, and knows what each thread did.
 //!
-//! `each_chunk` is a changed copy of `examples/chunks` in <https://github.com/anthropics/rattle>.
-//! `map` is new.
+//! The contract of `each_chunk` is a changed copy of the one in `examples/chunks` in
+//! <https://github.com/anthropics/rattle>. The rest is new.
 
 #![targets("x86_64-linux")]
+#![never_panics]
 
-use std::thread;
+ghost { use Rattle.pieces.specs as specs };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from RattleOwnership.References use MutValue };
+ghost { from native.List use get_elem?, length };
+ghost { from std.List use List, [], map };
+ghost { from std.Logic use ◌⊎◌ };
+ghost { from std.Path use ◌≡◌ };
 
-/// Calls `work` with the number and the elements of each chunk of `size`, each on a thread of its own.
-/// As many threads as chunks may be alive at once, and being refused one aborts.
-pub fn each_chunk<T, F>(items: &mut [T], size: usize, work: &F)
-where
-    T: Send,
-    F: Fn(usize, &mut [T]) + Sync,
-    requires has_size { 0 < size }
-    requires is_ready { specs.AllReady (F-Fn.pre work.now) 0 size items.old }
-    ensures { specs.AllDone (λ it. F-Fn.post work.now it tt) 0 size items }
-    panics_only_if { (call : _) × (it : _) × F-Fn.call-allows call work it panic }
-{
-    if !items.is_empty() {
-        between(0, (items.len() - 1) / size + 1, items, size, work);
+use std::cell::{HasKey, Seen};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::KeyedMutex;
+
+/// What to do with one part of a slice. This hides the callback from the lock that a part waits behind.
+trait Work<T> {
+    ghost ready: { Self → ℕ → List T → Type 0 };
+    ghost gives: { Self → ℕ → List T → List T → Type 0 };
+
+    fn run(&self, index: usize, part: &mut [T])
+        requires { ready self.now index part.old }
+        ensures { gives self.now index part.old part.new };
+}
+
+/// One part of a slice, until a thread has worked on it.
+#[keyed_by(Work)]
+struct Job<'a, T, W: Work<T>> {
+    work: &'a W,
+    index: usize,
+    /// The part when the job was made, for contracts only.
+    whole: Seen<&'a mut [T]>,
+    part: Option<&'a mut [T]>,
+    ghost waits: { (it : MutValue (List T)) → part ≡ Some it → (it ≡ whole.1) × W-Work.ready work.now index it.old },
+    ghost done: { part ≡ None → W-Work.gives work.now index whole.1.old whole.1.new },
+}
+
+impl<'a, T, W: Work<T>> Drop for Job<'a, T, W> {
+    fn drop(&mut self);
+}
+
+/// A job may change hands, but it stays the same job.
+impl<'a, T, W: Work<T>> HasKey for Job<'a, T, W> {
+    ghost Key = { W × ℕ × MutValue (List T) };
+    ghost key = { λ job. (job.work.now, job.index, job.whole.1) };
+}
+
+impl<'a, T, W: Work<T>> Job<'a, T, W> {
+    fn new(work: &'a W, index: usize, part: &'a mut [T]) -> Self
+        requires { W-Work.ready work.now index part.old }
+        ensures { (result.work.now ≡ work.now) × (result.index ≡ index) × (result.whole.1 ≡ part) }
+    {
+        let whole = Seen::of(&part);
+        // Moving the part, not borrowing it again, keeps it the one that was seen.
+        let part = Some(part);
+        Job { work, index, whole, part }
+    }
+
+    /// Only the first call does the work.
+    fn run(&mut self)
+        ensures same { (self.new.work.now ≡ self.old.work.now) × (self.new.index ≡ self.old.index) × (self.new.whole.1 ≡ self.old.whole.1) }
+        ensures done { W-Work.gives self.old.work.now self.old.index self.old.whole.1.old self.old.whole.1.new }
+        panics_only_if { (it : _) × (index : _) × (part : _) × W-Work.run-allows this-call it index part panic }
+    {
+        if let Some(part) = self.part.take() {
+            self.work.run(self.index, part);
+        }
     }
 }
 
-/// The chunks have the numbers from `first` up to `end`. Half of them go to a new thread, so the calls
-/// nest only as deep as the logarithm of their number.
-fn between<T, F>(first: usize, end: usize, items: &mut [T], size: usize, work: &F)
+/// Cuts a slice into jobs of `size` items. The last may be shorter.
+fn split<'a, T, W: Work<T>>(items: &'a mut [T], size: usize, work: &'a W) -> Vec<KeyedMutex<Job<'a, T, W>>>
+    requires positive { 0 < size }
+    requires ready { specs.Waits (W-Work.ready work.now) size 0 items.old }
+    ensures cuts { specs.Cuts size 0 (map (λ job. (job.first.index, job.first.whole.1)) result) items.old items.new }
+    ensures same { specs.Every (λ job. job.first.work.now ≡ work.now) result }
+{
+    let mut jobs = Vec::new();
+    let mut index = 0usize;
+    let mut rest = items;
+    while !rest.is_empty() {
+        let whole = rest;
+        let len = whole.len().min(size);
+        let (front, back) = whole.split_at_mut(len);
+        jobs.push(KeyedMutex::new(Job::new(work, index, front)));
+        index += 1;
+        rest = back;
+    }
+    jobs
+}
+
+/// Does a job, unless a thread already did.
+fn run_job<'a, T, W: Work<T>>(job: &KeyedMutex<Job<'a, T, W>>)
+    ensures { W-Work.gives job.now.first.work.now job.now.first.index job.now.first.whole.1.old job.now.first.whole.1.new }
+    panics_only_if { (it : _) × (index : _) × (part : _) × W-Work.run-allows this-call it index part panic }
+{
+    job.with(
+        |job|
+            ensures same { (job.new.work.now ≡ job.old.work.now) × (job.new.index ≡ job.old.index) × (job.new.whole.1 ≡ job.old.whole.1) }
+            ensures done { W-Work.gives job.old.work.now job.old.index job.old.whole.1.old job.old.whole.1.new }
+            panics_only_if { (it : _) × (index : _) × (part : _) × W-Work.run-allows this-call it index part panic }
+        { job.run() },
+    )
+}
+
+/// Does what is left of the jobs, in order. Afterwards all are done, whoever did them.
+fn finish<'a, T, W: Work<T>>(jobs: &[KeyedMutex<Job<'a, T, W>>])
+    ensures { specs.Every (λ job. W-Work.gives job.first.work.now job.first.index job.first.whole.1.old job.first.whole.1.new) jobs.now }
+    panics_only_if { (it : _) × (index : _) × (part : _) × W-Work.run-allows this-call it index part panic }
+{
+    for job in jobs {
+        run_job(job);
+    }
+}
+
+/// Passes each part to the callback, with its number.
+#[derive_where(Drop)]
+struct Each<'a, F> {
+    f: &'a F,
+}
+
+impl<'a, T, F: Fn<0>(usize, &mut [T])> Work<T> for Each<'a, F> {
+    ghost ready = { λ it index part. (new : _) → F-Fn.pre it.f.now (index, record { old = part; new = new }) };
+    ghost gives = { λ it index before after. F-Fn.post it.f.now (index, record { old = before; new = after }) tt };
+
+    fn run(&self, index: usize, part: &mut [T])
+        panics_only_if { (it : _) × (arguments : _) × F-Fn.call-allows this-call it arguments panic }
+    {
+        (self.f)(index, part)
+    }
+}
+
+/// Calls `work` with the number and the elements of each chunk of `size`, on up to `threads` threads.
+/// They take the chunks one by one, so a thread that is held up holds up no other.
+pub fn each_chunk<T, F>(threads: usize, items: &mut [T], size: usize, work: &F)
 where
     T: Send,
-    F: Fn(usize, &mut [T]) + Sync,
-    requires { specs.MayStart (F-Fn.pre work.now) first end size items.old }
-    ensures { specs.AllDone (λ it. F-Fn.post work.now it tt) first size items }
-    panics_only_if { (call : _) × (it : _) × F-Fn.call-allows call work it panic }
+    F: Fn<0>(usize, &mut [T]) + Sync,
+    requires positive { 0 < size }
+    requires is_ready { specs.AllReady (F-Fn.pre work.now) 0 size items.old }
+    requires never_panics { (call : _) (it : _) (arguments : _) → F-Fn.call-allows call it arguments panic → ⊥ }
+    ensures { specs.AllDone (λ it. F-Fn.post work.now it tt) 0 size items }
 {
-    let half = (end - first) / 2;
-    if half == 0 {
-        return work(first, items);
-    }
-    let middle = first + half;
-    let (front, back) = items.split_at_mut(half * size);
-    thread::join(
-        move ||
-            requires { specs.MayStart (F-Fn.pre work.now) first middle size front.old }
-            ensures { specs.AllDone (λ it. F-Fn.post work.now it tt) first size front }
-            panics_only_if { (call : _) × (it : _) × F-Fn.call-allows call work it panic }
-        { between(first, middle, front, size, work) },
-        move ||
-            requires { specs.MayStart (F-Fn.pre work.now) middle end size back.old }
-            ensures { specs.AllDone (λ it. F-Fn.post work.now it tt) middle size back }
-            panics_only_if { (call : _) × (it : _) × F-Fn.call-allows call work it panic }
-        { between(middle, end, back, size, work) },
-    );
+    let work = Each { f: work };
+    let jobs = split(items, size, &work);
+    let list = &jobs[..];
+    let taken = AtomicUsize::new(0);
+    crew::together(threads.min(list.len()), &||
+        requires never_panics { (call : _) (it : _) (arguments : _) → F-Fn.call-allows call it arguments panic → ⊥ }
+        panics_only_if { ⊥ }
+    {
+        while let Some(job) = list.get(taken.fetch_add(1, Relaxed)) {
+            run_job(job);
+        }
+    });
+    finish(list);
 }
 
 /// The result of `f` for each item, in their order, on up to `threads` threads.
@@ -61,40 +170,29 @@ pub fn map<T, U, F>(threads: usize, items: &[T], f: &F) -> Vec<U>
 where
     T: Sync,
     U: Drop + Send,
-    F: Fn(&T) -> U + Sync,
-    requires { specs.Every (λ it. F-Fn.pre f.now (record { now = it })) items.now }
+    F: Fn<0>(&T) -> U + Sync,
+    requires accepts { specs.Every (λ it. F-Fn.pre f.now (record { now = it })) items.now }
+    requires never_panics { (call : _) (it : _) (arguments : _) → F-Fn.call-allows call it arguments panic → ⊥ }
+    requires drops { (call : _) (it : _) → U-Drop.drop-allows call it panic → ⊥ }
     ensures { specs.Paired (λ it out. F-Fn.post f.now (record { now = it }) out) items.now result }
-    panics_only_if { (call : _) × (it : _) × F-Fn.call-allows call f it panic }
 {
-    if items.is_empty() {
-        return Vec::new();
+    let mut cells: Vec<Option<U>> = Vec::with_capacity(items.len());
+    while cells.len() < items.len() {
+        cells.push(None);
     }
-    if items.len() == 1 {
-        let mut one = Vec::new();
-        one.push(f(&items[0]));
-        return one;
+    each_chunk(threads, &mut cells, 1, &|index: usize, cell: &mut [Option<U>]|
+        requires inside { index < length items.now }
+        requires one { length cell.old ≡ 1 }
+        requires accepts { specs.Every (λ it. F-Fn.pre f.now (record { now = it })) items.now }
+        ensures { specs.Filled (λ it out. F-Fn.post f.now (record { now = it }) out) items.now index cell.new }
+        panics_only_if { ((it : _) × (arguments : _) × F-Fn.call-allows this-call it arguments panic) ⊎ ((it : _) × U-Drop.drop-allows this-call it panic) }
+    {
+        cell[0] = Some(f(&items[index]));
+    });
+    let mut all = Vec::with_capacity(cells.len());
+    for cell in cells {
+        // Each cell was filled, so this never fails.
+        all.push(cell.unwrap());
     }
-    let (front, back) = items.split_at(items.len() / 2);
-    if threads < 2 {
-        let mut all = map(1, front, f);
-        let mut rest = map(1, back, f);
-        all.append(&mut rest);
-        return all;
-    }
-    let few = threads / 2;
-    let others = threads - few;
-    let (mut all, mut rest) = thread::join(
-        move ||
-            requires { specs.Every (λ it. F-Fn.pre f.now (record { now = it })) front.now }
-            ensures { specs.Paired (λ it out. F-Fn.post f.now (record { now = it }) out) front.now result }
-            panics_only_if { (call : _) × (it : _) × F-Fn.call-allows call f it panic }
-        { map(few, front, f) },
-        move ||
-            requires { specs.Every (λ it. F-Fn.pre f.now (record { now = it })) back.now }
-            ensures { specs.Paired (λ it out. F-Fn.post f.now (record { now = it }) out) back.now result }
-            panics_only_if { (call : _) × (it : _) × F-Fn.call-allows call f it panic }
-        { map(others, back, f) },
-    );
-    all.append(&mut rest);
     all
 }

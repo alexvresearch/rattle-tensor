@@ -1,0 +1,31 @@
+use crew::together;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::Duration;
+
+fn main() {
+    // This thread always works, and no more than it asks for.
+    for turn in 0..300usize {
+        for threads in [0usize, 1, 2, 3, 8, 40] {
+            let calls = AtomicUsize::new(0);
+            together(threads, &|| { calls.fetch_add(1, Ordering::Relaxed); });
+            assert_eq!(calls.load(Ordering::Relaxed), threads.max(1));
+        }
+        if turn % 30 == 0 { thread::sleep(Duration::from_micros(turn as u64 * 10)); }
+    }
+    // Callers don't take each other's work, and a call may start another.
+    thread::scope(|scope| {
+        for caller in 0..6usize {
+            scope.spawn(move || {
+                for turn in 0..300usize {
+                    let calls = AtomicUsize::new(0);
+                    together(1 + (caller + turn) % 6, &|| {
+                        together(3, &|| { calls.fetch_add(1, Ordering::Relaxed); });
+                    });
+                    assert_eq!(calls.load(Ordering::Relaxed), 3 * (1 + (caller + turn) % 6));
+                }
+            });
+        }
+    });
+    println!("crew ok");
+}

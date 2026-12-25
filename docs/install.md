@@ -55,7 +55,7 @@ Clone this repository beside your project. In your `MODULE.bazel`, declare it.
 
 ```starlark
 bazel_dep(name = "rattle")
-bazel_dep(name = "rattle_tensor", version = "0.3.0")
+bazel_dep(name = "rattle_tensor", version = "0.3.1")
 local_path_override(
     module_name = "rattle_tensor",
     path = "../rattle-tensor",

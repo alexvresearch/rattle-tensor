@@ -1,0 +1,48 @@
+from RattleGenerated.Prelude use Some, ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.pieces.crate.given {𝓁} as goal
+use Rattle.pieces.specs as specs
+from Prim.Native.Nat use ◌+◌, ◌≤◌
+from Rattle.std.contracts use
+    sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden, sync-keyed_mutex-KeyedMutex-read-Hidden
+from native.List use length
+from std.List use List, map as each, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub split :
+    ⦃mutex : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    ⦃kept : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ (generics : _)
+    → goal.split-given {0} generics
+split generics = record {
+  loop-rest = λ now. record {
+    few : now.index + length now.rest.old ≤ length now.args.items.old;
+    ready : specs.Waits (generics.W-Work.ready now.work.now) now.size now.index now.rest.old;
+    same : specs.Every (λ job. job.first.work.now ≡ now.work.now) now.jobs;
+    done : (tail : _) → specs.Cuts now.size now.index tail now.rest.old now.rest.new
+      → specs.Cuts now.size 0 (each (λ job. (job.first.index, job.first.whole.1)) now.jobs ++ tail)
+          now.args.items.old now.args.items.new;
+  };
+}
+
+abbrev pub finish :
+    ⦃mutex : sync-keyed_mutex-KeyedMutex-read-Hidden {𝓁}⦄
+    ⦃kept : sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden {𝓁}⦄ (generics : _)
+    → goal.finish-given {0} generics
+finish generics = record {
+  loop-job = λ now. record {
+    done : specs.Every (λ job. generics.W-Work.gives job.first.work.now job.first.index job.first.whole.1.old job.first.whole.1.new)
+        now.job-iterator
+      → specs.Every (λ job. generics.W-Work.gives job.first.work.now job.first.index job.first.whole.1.old job.first.whole.1.new)
+        now.args.jobs.now;
+  };
+}
+
+abbrev pub map : (generics : _) → goal.map-given {0} generics
+map generics = record {
+  loop-cells = λ now. record { few : length now.cells ≤ length now.args.items.now };
+  loop-cell = λ now. record {
+    more : List generics.U.Value;
+    left : now.cell-iterator ≡ each Some more;
+    all : specs.Paired (λ it out. generics.F-Fn.post now.args.f.now (record { now = it }) out) now.args.items.now (now.all ++ more);
+  };
+}
