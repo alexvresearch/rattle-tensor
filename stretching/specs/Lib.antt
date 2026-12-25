@@ -3,9 +3,11 @@ pub mod Covering
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from Rattle.kernels.specs use item
 from Rattle.shapes.specs use cells
-from RattleIeee.Float use Float
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Bits use of_bits
+from RattleIeee.Float use Float, binary64
 from native.Bool use eqb
-from native.List use drop, length, replicate
+from native.List use drop, length, replicate, take
 from std.Bool use cond
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use ◌⊎◌
@@ -73,3 +75,30 @@ Joined a b outer left right out =
     (length out ≡ outer * (left + right))
       × ((o i : ℕ) → o < outer → i < left → item out (o * (left + right) + i) ≡ item a (o * left + i))
       × ((o i : ℕ) → o < outer → i < right → item out (o * (left + right) + (left + i)) ≡ item b (o * right + i))
+
+-- ---- Rows between rows of zeros
+
+abbrev pub nothing : Float
+nothing = of_bits binary64 0
+
+-- Which of `start`, `start + step`, ... is `j`, if it is one of the first `count`.
+abbrev pub sourced : (j start step count : ℕ) → Option ℕ
+sourced j start step zero = None
+sourced j start step (suc k) = cond (eqb j (start + k * step)) (Some k) (sourced j start step k)
+
+-- Row `k` of the block of `values` at `base`, or a row of zeros.
+abbrev pub row : (values : List Float) (base inner : ℕ) → Option ℕ → List Float
+row values base inner (Some k) = take inner (drop (base + k * inner) values)
+row values base inner None = replicate inner nothing
+
+abbrev pub slot : (values : List Float) (base count inner start step : ℕ) (j : ℕ) → List Float
+slot values base count inner start step j = row values base inner (sourced j start step count)
+
+-- Row `start + k * step` of each block of `out` is row `k` of that block of `values`, and the other rows are zero.
+abbrev pub Scattered : (values : List Float) (outer count inner len start step : ℕ) (out : List Float) → Type 0
+Scattered values outer count inner len start step out =
+    (length out ≡ outer * (len * inner))
+      × ((o k i : ℕ) → o < outer → k < count → start + k * step < len → i < inner
+          → item out (o * (len * inner) + ((start + k * step) * inner + i)) ≡ item values (o * (count * inner) + (k * inner + i)))
+      × ((o j i : ℕ) → o < outer → j < len → i < inner → ((k : ℕ) → k < count → j ≡ start + k * step → ⊥)
+          → item out (o * (len * inner) + (j * inner + i)) ≡ nothing)

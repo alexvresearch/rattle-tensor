@@ -82,3 +82,32 @@ join = record {
   };
   loop-o-measure = λ now. now.outer - now.o;
 }
+
+abbrev pub scatter : goal.scatter-given {0}
+scatter = record {
+  loop-o = λ now. record {
+    inside : now.o ≤ now.outer;
+    filled : now.out ≡ specs.repeated (λ o. specs.repeated
+      (specs.slot now.values.now (o * now.width) now.count now.inner now.start now.step) now.len) now.o;
+  };
+  loop-o-measure = λ now. now.outer - now.o;
+}
+
+abbrev pub scatter_block : goal.scatter_block-given {0}
+scatter_block = record {
+  loop-j = λ now. record {
+    inside : now.j ≤ now.len;
+    filled : now.out.old ≡ now.args.out.old
+      ++ specs.repeated (specs.slot now.values.now now.base now.count now.inner now.start now.step) now.j;
+  };
+  loop-j-measure = λ now. now.len - now.j;
+}
+
+abbrev pub zeros : goal.zeros-given {0}
+zeros = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ now.count;
+    filled : now.out.old ≡ now.args.out.old ++ replicate now.k specs.nothing;
+  };
+  loop-k-measure = λ now. now.count - now.k;
+}

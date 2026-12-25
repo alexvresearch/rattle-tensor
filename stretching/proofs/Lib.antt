@@ -10,13 +10,13 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, is_nil, take_next
 from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
-from RattleGenerated.Prelude use Some
+from RattleGenerated.Prelude use None, Option, Some
 from RattleIeee.Float use Float
 from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
 from native.Nat use add-mul, mul-div_right, mul-le-mul_right
 from native.List use
     drop, drop-drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-take, length, replicate,
-    length-append, length-drop, length-take_of_le, take, take-length
+    length-append, length-drop, length-replicate, length-take_of_le, take, take-length
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -881,3 +881,165 @@ join-returns known =
             ∙ ap (kernel_specs.item (take right (drop (o * right) b)))
                 (let it : left + i - length (take left (drop (o * left) a)) ≡ i = omega only long in it)
             ∙ row-at b o right i small)
+
+-- ---- Rows between rows of zeros
+
+one-more : (n : ℕ) (x : Float) → replicate n x ++ x ∷ [] ≡ replicate (suc n) x
+unfolding replicate
+one-more zero x = refl
+one-more (suc n) x = ap (λ it. x ∷ it) (one-more n x)
+
+all-same : (n : ℕ) (x : Float) (i : ℕ) → i < n → kernel_specs.item (replicate n x) i ≡ x
+unfolding replicate
+all-same zero x i less = absurd (omega only less)
+all-same (suc n) x zero less = refl
+all-same (suc n) x (suc i) less = all-same n x i (omega only less)
+
+nothing-before : (x : Float) (list : List Float) → list ≡ list ++ replicate 0 x
+unfolding replicate
+nothing-before x list = sym (append-nil list)
+
+pub zeros-loop-k-init : goal.zeros-loop-k-init-goal
+zeros-loop-k-init known = record { inside = omega; filled = nothing-before specs.nothing known.args.out.old; }
+
+pub zeros-loop-k-preserved : goal.zeros-loop-k-preserved-goal
+zeros-loop-k-preserved known =
+    let k = known.loop-k.k in
+    let test = known.loop-k-test.is in
+    let next = known.k.is in
+    record {
+      inside = omega only (test, next);
+      filled = known.push.ensures.value ∙ ap (λ it. it ++ specs.nothing ∷ []) known.loop-k.invariant.filled
+        ∙ joined known.args.out.old (replicate k specs.nothing) (specs.nothing ∷ [])
+        ∙ ap (λ it. known.args.out.old ++ it) (one-more k specs.nothing)
+        ∙ ap (λ it. known.args.out.old ++ replicate it specs.nothing) (sym (next ∙ (let it : k + 1 ≡ suc k = omega in it)));
+    }
+
+apart : (start step k n : ℕ) → 0 < step → k < n → start + k * step ≡ start + n * step → ⊥
+apart start step k n positive less same =
+    let far : (k + 1) * step ≤ n * step = mul-le-mul_right step (let it : k + 1 ≤ n = omega only less in it) in
+    let split : (k + 1) * step ≡ k * step + 1 * step = add-mul k 1 step in
+    omega only (far, split, same, positive)
+
+sourced-some : (j start step count k : ℕ) → 0 < step → k < count → j ≡ start + k * step → specs.sourced j start step count ≡ Some k
+sourced-some j start step zero k positive less is = absurd (omega only less)
+sourced-some j start step (suc n) k positive less is =
+    let cases : (k < n) ⊎ (k ≡ n) = omega only less in
+    elim cases [
+      | inl before ↦
+          ap (λ it. cond it (Some n) (specs.sourced j start step n))
+              ((eqb-eq-false_iff j (start + n * step)).1 (λ same. apart start step k n positive before (sym is ∙ same)))
+            ∙ sourced-some j start step n k positive before is
+      | inr last ↦
+          ap (λ it. cond it (Some n) (specs.sourced j start step n))
+              ((eqb-eq-true_iff j (start + n * step)).1 (is ∙ ap (λ it. start + it * step) last))
+            ∙ ap Some (sym last)
+      ]
+
+sourced-none : (j start step count : ℕ) → ((k : ℕ) → k < count → j ≡ start + k * step → ⊥) → specs.sourced j start step count ≡ None
+sourced-none j start step zero other = refl
+sourced-none j start step (suc n) other =
+    ap (λ it. cond it (Some n) (specs.sourced j start step n)) ((eqb-eq-false_iff j (start + n * step)).1 (other n omega))
+      ∙ sourced-none j start step n (λ k less. other k (omega only less))
+
+picked : (b : Bool) (n k : ℕ) (rest : Option ℕ) → cond b (Some n) rest ≡ Some k → (rest ≡ Some k → k < n) → k < suc n
+picked true n k rest is before = let same : n ≡ k = grind only is in omega only same
+picked false n k rest is before = let less = before is in omega only less
+
+sourced-less : (j start step count k : ℕ) → specs.sourced j start step count ≡ Some k → k < count
+sourced-less j start step zero k is = absurd (grind only is)
+sourced-less j start step (suc n) k is =
+    picked (eqb j (start + n * step)) n k (specs.sourced j start step n) is (sourced-less j start step n k)
+
+row-size : (values : List Float) (base count inner : ℕ) (from : Option ℕ) → base + count * inner ≤ length values
+    → ((k : ℕ) → from ≡ Some k → k < count) → length (specs.row values base inner from) ≡ inner
+row-size values base count inner None inside less = length-replicate inner specs.nothing
+row-size values base count inner (Some k) inside less =
+    let room = row-room k count inner (less k refl) in
+    let rest = length-drop (base + k * inner) values in
+    length-take_of_le inner (drop (base + k * inner) values) (omega only (room, rest, inside))
+
+slot-size : (values : List Float) (base count inner start step j : ℕ) → base + count * inner ≤ length values
+    → length (specs.slot values base count inner start step j) ≡ inner
+slot-size values base count inner start step j inside =
+    row-size values base count inner (specs.sourced j start step count) inside (sourced-less j start step count)
+
+pub scatter_block-loop-j-init : goal.scatter_block-loop-j-init-goal
+scatter_block-loop-j-init known = record { inside = omega; filled = sym (append-nil known.args.out.old); }
+
+pub scatter_block-loop-j-preserved : goal.scatter_block-loop-j-preserved-goal
+scatter_block-loop-j-preserved known =
+    let values = known.args.values.now in
+    let base = known.args.base in
+    let count = known.args.count in
+    let inner = known.args.inner in
+    let start = known.args.start in
+    let step = known.args.step in
+    let j = known.loop-j.j in
+    let test = known.loop-j-test.is in
+    let next = known.j.is in
+    let slot = specs.slot values base count inner start step in
+    let grown : known.match-source.out ≡ known.loop-j.out ++ slot j = elim known.match-source.branch [
+      | inl way ↦
+          let k = way.in-Some.field-0 in
+          let is = known.source.ensures.found k way.in-Some.is in
+          way.out-is ∙ way.extend_from_slice.ensures.value.2
+            ∙ ap (λ it. known.loop-j.out ++ it)
+                (all_equal same-number _ _ way.extend_from_slice.ensures.value.1 ∙ way.split_at-in-Some.ensures.front
+                  ∙ ap (take inner) way.split_at.ensures.rest
+                  ∙ ap (specs.row values base inner) (sym (sourced-some j start step count k known.requires.step is.0 is.1)))
+      | inr way ↦
+          way.out-is ∙ way.zeros.ensures.value
+            ∙ ap (λ it. known.loop-j.out ++ specs.row values base inner it)
+                (sym (sourced-none j start step count (known.source.ensures.other way.in-None.is)))
+      ] in
+    record {
+      inside = omega only (test, next);
+      filled = grown ∙ ap (λ it. it ++ slot j) known.loop-j.invariant.filled
+        ∙ joined known.args.out.old (specs.repeated slot j) (slot j)
+        ∙ ap (λ it. known.args.out.old ++ specs.repeated slot it) (sym (next ∙ (let it : j + 1 ≡ suc j = omega in it)));
+    }
+
+pub scatter-returns : goal.scatter-returns-goal
+scatter-returns known =
+    let values = known.args.values.now in
+    let outer = known.args.outer in
+    let count = known.args.count in
+    let inner = known.args.inner in
+    let len = known.args.len in
+    let start = known.args.start in
+    let step = known.args.step in
+    let slot : ℕ → ℕ → List Float = λ o. specs.slot values (o * (count * inner)) count inner start step in
+    let block : ℕ → List Float = λ o. specs.repeated (slot o) len in
+    let before = known.loop-o.invariant in
+    let inside = before.inside in
+    let test = known.loop-o-test.is in
+    let end : known.loop-o.o ≡ outer = omega only (inside, test) in
+    let filled : known.loop-o.out ≡ specs.repeated block outer =
+      before.filled
+        ∙ ap (λ width. specs.repeated (λ o. specs.repeated (specs.slot values (o * width) count inner start step) len) known.loop-o.o) known.width.is
+        ∙ ap (specs.repeated block) end in
+    let room : (o : ℕ) → o < outer → o * (count * inner) + count * inner ≤ length values = λ o less.
+      let far = row-room o outer (count * inner) less in let full = known.requires.full in omega only (far, full) in
+    let size : (o : ℕ) → o < outer → (j : ℕ) → j < len → length (slot o j) ≡ inner = λ o less j _.
+      slot-size values (o * (count * inner)) count inner start step j (room o less) in
+    let long : (o : ℕ) → o < outer → length (block o) ≡ len * inner = λ o less. some-long (slot o) len inner (size o less) in
+    let at : (o j i : ℕ) → o < outer → j < len → i < inner
+        → kernel_specs.item (specs.repeated block outer) (o * (len * inner) + (j * inner + i)) ≡ kernel_specs.item (slot o j) i =
+      λ o j i less small tiny.
+        let far = row-room j len inner small in
+        some-at block outer (len * inner) o (j * inner + i) long less (omega only (far, tiny))
+          ∙ some-at (slot o) len inner j i (size o less) small tiny in
+    subst (specs.Scattered values outer count inner len start step) (sym filled)
+      (some-long block outer (len * inner) long,
+        λ o k i less mine small tiny.
+          at o (start + k * step) i less small tiny
+            ∙ ap (λ it. kernel_specs.item (specs.row values (o * (count * inner)) inner it) i)
+                (sourced-some (start + k * step) start step count k known.requires.step mine refl)
+            ∙ get_or-take inner (drop (o * (count * inner) + k * inner) values) i kernel_specs.none tiny
+            ∙ get_or-drop (o * (count * inner) + k * inner) values i kernel_specs.none
+            ∙ ap (kernel_specs.item values) (let it : o * (count * inner) + k * inner + i ≡ o * (count * inner) + (k * inner + i) = omega in it),
+        λ o j i less small tiny other.
+          at o j i less small tiny
+            ∙ ap (λ it. kernel_specs.item (specs.row values (o * (count * inner)) inner it) i) (sourced-none j start step count other)
+            ∙ all-same inner specs.nothing i tiny)

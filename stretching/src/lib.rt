@@ -7,8 +7,9 @@ use std::mem;
 
 ghost { use Rattle.kernels.specs as kernel_specs };
 ghost { use Rattle.shapes.specs as shape_specs };
-ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
-ghost { from native.List use get_or, length };
+ghost { from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from native.List use get_or, length, replicate };
 ghost { from std.Bool use false, true };
 ghost { from std.List use ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
@@ -183,4 +184,60 @@ pub fn join(a: &[f64], b: &[f64], outer: usize, left: usize, right: usize) -> Ve
         o += 1;
     }
     out
+}
+
+/// `len` rows of `inner` cells for each of `outer` blocks. Row `start + k * step`
+/// of a block is row `k` of the same block of `values`, where a block has `count`
+/// rows, and every other row holds zeros.
+pub fn scatter(values: &[f64], outer: usize, count: usize, inner: usize, len: usize, start: usize, step: usize) -> Vec<f64>
+    requires step { 0 < step }
+    requires full { length values.now ≡ outer * (count * inner) }
+    requires fits { count * inner < 2 ^ 64 }
+    ensures { specs.Scattered values.now outer count inner len start step result }
+{
+    let width = count * inner;
+    let mut out = Vec::new();
+    let mut o = 0usize;
+    while o < outer {
+        scatter_block(values, o * width, count, inner, len, start, step, &mut out);
+        o += 1;
+    }
+    out
+}
+
+/// Append one block of `scatter`. Its rows start at `base` in `values`.
+fn scatter_block(values: &[f64], base: usize, count: usize, inner: usize, len: usize, start: usize, step: usize, out: &mut Vec<f64>)
+    requires step { 0 < step }
+    requires inside { base + count * inner ≤ length values.now }
+    ensures { out.new ≡ out.old ++ specs.repeated (specs.slot values.now base count inner start step) len }
+{
+    let mut j = 0usize;
+    while j < len {
+        match source(j, count, start, step) {
+            Some(k) => out.extend_from_slice(values.split_at(base + k * inner).1.split_at(inner).0),
+            None => zeros(inner, out),
+        }
+        j += 1;
+    }
+}
+
+fn zeros(count: usize, out: &mut Vec<f64>)
+    ensures { out.new ≡ out.old ++ replicate count specs.nothing }
+{
+    let mut k = 0usize;
+    while k < count {
+        out.push(0.0);
+        k += 1;
+    }
+}
+
+/// Which of `start`, `start + step`, ... is `j`, if it is one of the first `count`.
+fn source(j: usize, count: usize, start: usize, step: usize) -> Option<usize>
+    requires { 0 < step }
+    ensures found { (k : _) → result ≡ Some k → (k < count) × (j ≡ start + k * step) }
+    ensures other { result ≡ None → (k : ℕ) → k < count → j ≡ start + k * step → ⊥ }
+{
+    if j < start || (j - start) % step != 0 { return None; }
+    let k = (j - start) / step;
+    if k < count { Some(k) } else { None }
 }
