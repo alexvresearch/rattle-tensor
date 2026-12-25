@@ -56,8 +56,6 @@ impl Drop for Helper {
 struct OpenLoop {
     id: LoopId,
     helpers: Vec<Helper>,
-    /// Those that aren't offered yet.
-    held: Vec<Helper>,
 }
 
 impl Drop for OpenLoop {
@@ -126,36 +124,6 @@ impl Queue {
         self.offers.fetch_add(1, Release);
         self.wake(count.saturating_sub(looking));
         id
-    }
-
-    #[partial]
-    pub fn new_id(&self) -> LoopId
-        total_if { MayWait this-call.lock_limit }
-        panics_only_if { ⊥ }
-    {
-        self.state.lock().name_loop()
-    }
-
-    /// Opens a loop, but offers none of its helpers yet.
-    #[partial]
-    pub fn hold(&self, id: LoopId, held: Vec<Helper>)
-        total_if { MayWait this-call.lock_limit }
-        panics_only_if { ⊥ }
-    {
-        let helpers = Vec::with_capacity(held.len());
-        self.state.lock().loops.push(OpenLoop { id, helpers, held });
-    }
-
-    /// Offers this many more, or all that are left.
-    #[partial]
-    pub fn release(&self, id: LoopId, count: usize)
-        total_if { MayWait this-call.lock_limit }
-        panics_only_if { ⊥ }
-    {
-        if count > 0 {
-            self.state.lock().offer(id, count);
-            self.wake(count);
-        }
     }
 
     /// A worker that wakes to find no helper left has only fought for the lock.
@@ -264,20 +232,10 @@ impl Queue {
     }
 }
 
-impl OpenLoop {
-    fn offer_held(&mut self, count: usize) {
-        for _ in 0..count {
-            if let Some(helper) = self.held.pop() {
-                self.helpers.push(helper);
-            }
-        }
-    }
-}
-
 impl State {
     fn open(&mut self, helpers: Vec<Helper>) -> LoopId {
-        let (id, held) = (self.name_loop(), Vec::new());
-        self.loops.push(OpenLoop { id, helpers, held });
+        let id = self.name_loop();
+        self.loops.push(OpenLoop { id, helpers });
         id
     }
 
@@ -287,23 +245,11 @@ impl State {
         id
     }
 
-    fn offer(&mut self, id: LoopId, count: usize) {
-        if let Some(it) = self.loops.iter_mut().find(|it| it.id == id) {
-            it.offer_held(count);
-        }
-    }
-
     fn close(&mut self, id: LoopId) -> Vec<Helper> {
         let mut position = 0;
         while position < self.loops.len() {
             if self.loops[position].id == id {
-                let OpenLoop {
-                    id: _,
-                    mut helpers,
-                    mut held,
-                } = self.loops.remove(position);
-                helpers.append(&mut held);
-                held.destroy_empty();
+                let OpenLoop { id: _, helpers } = self.loops.remove(position);
                 return helpers;
             }
             position = position.wrapping_add(1);

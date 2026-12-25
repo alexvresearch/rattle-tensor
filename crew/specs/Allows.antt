@@ -10,16 +10,9 @@ from std.List use List, [], ◌∷◌
 
 abbrev pub allowances : List (String × Allowance)
 allowances = [
-  ("agenda", no_more),
-  ("agenda::Shared::impl-Drop::drop", allocations),
-  ("agenda::impl-Shared-A::run_ready", unrestricted),
-  ("agenda::impl-State-A", allocations),
   ("chunk", allocations),
   ("chunk::impl-Drop-for-Chunk-a-T-F::drop", no_more),
   ("impl-Pool::alone", no_more),
-  ("impl-Pool::dismiss_workers", allocations),
-  ("impl-Pool::frees_sooner", no_more),
-  ("impl-Pool::set_brief", no_more),
   ("impl-Pool::threads", no_more),
   ("impl-Started::new", no_more),
   ("indices", no_more),
@@ -29,7 +22,6 @@ allowances = [
   ("queue::impl-Queue", allocations),
   ("queue::impl-Queue::new", no_more),
   ("queue::impl-Queue::next_helper", unrestricted),
-  ("queue::impl-Queue::release", unrestricted),
   ("queue::impl-State::add_places", no_more),
   ("queue::impl-State::close", allocations),
   ("queue::impl-State::lend_place", no_more),
@@ -43,7 +35,6 @@ allowances = [
   ("task::impl-Slot-K-T-U", allocations),
   ("task::impl-Slot-K-T-U::new", no_more),
   ("task::make_slots", allocations),
-  ("workers::impl-Workers::dismiss", allocations),
   ("workers::impl-Workers::len", no_more),
   ("workers::impl-Workers::none", no_more),
   ("workers::impl-Workers::queue", no_more),

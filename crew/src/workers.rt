@@ -10,9 +10,7 @@
 
 ghost { from Rattle.crew.specs.Waiting use MayWait };
 
-use crate::Pool;
-use crate::agenda::{Agenda, Shared};
-use crate::queue::{Helper, LoopId, Queue};
+use crate::queue::Queue;
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
@@ -59,17 +57,9 @@ impl Workers {
         }
     }
 
-    #[partial]
-    pub fn dismiss(&self)
-        total_if { MayWait this-call.lock_limit }
-        panics_only_if { ⊥ }
+    pub fn none() -> Self
+        ensures { result.queue ≡ None }
     {
-        if let Some(queue) = &self.queue {
-            queue.shut_down();
-        }
-    }
-
-    pub fn none() -> Self {
         Workers {
             len: AtomicUsize::new(0),
             queue: None,
@@ -82,33 +72,12 @@ impl Workers {
 
     /// `None` if no thread waits for work.
     pub fn queue(&self) -> Option<&Queue>
-        ensures { self.now.queue ≡ None → result ≡ None }
+        ensures none { self.now.queue ≡ None → result ≡ None }
+        ensures told { result ≡ None → self.now.queue ≡ None }
     {
         match &self.queue {
             Some(queue) => Some(queue),
             None => None,
-        }
-    }
-
-    /// Works on this thread, and on a worker for each other job that is ready, up to `count` times.
-    #[partial]
-    pub fn run_agenda<A: Agenda>(&self, shared: &Shared<A>, count: usize, pool: &Pool)
-        requires ready { (call : _) (it : _) → A-Agenda.ready-allows call it panic → ⊥ }
-        requires take { (call : _) (it : _) → A-Agenda.take-allows call it panic → ⊥ }
-        requires run { (call : _) (job : _) (pool : _) → A-Agenda.run-allows call job pool panic → ⊥ }
-        requires finish { (call : _) (it : _) (done : _) → A-Agenda.finish-allows call it done panic → ⊥ }
-        panics_only_if { ⊥ }
-    {
-        match &self.queue {
-            Some(queue) if self.len() > 0 => share_jobs(queue, count, shared, pool),
-            _ => {
-                shared.run_ready(
-                    pool,
-                    &|_|
-                        panics_only_if { ⊥ }
-                    {},
-                );
-            }
         }
     }
 }
@@ -122,67 +91,6 @@ impl Drop for Workers {
     {
         if let Some(queue) = &self.queue {
             queue.shut_down();
-        }
-    }
-}
-
-/// The helpers are held back until a job calls for them.
-#[partial]
-fn share_jobs<A: Agenda>(queue: &Queue, count: usize, shared: &Shared<A>, pool: &Pool)
-    requires ready { (call : _) (it : _) → A-Agenda.ready-allows call it panic → ⊥ }
-    requires take { (call : _) (it : _) → A-Agenda.take-allows call it panic → ⊥ }
-    requires run { (call : _) (job : _) (pool : _) → A-Agenda.run-allows call job pool panic → ⊥ }
-    requires finish { (call : _) (it : _) (done : _) → A-Agenda.finish-allows call it done panic → ⊥ }
-    panics_only_if { ⊥ }
-{
-    let id = queue.new_id();
-    thread::scope(
-        move |scope|
-            requires ready { (call : _) (it : _) → A-Agenda.ready-allows call it panic → ⊥ }
-            requires take { (call : _) (it : _) → A-Agenda.take-allows call it panic → ⊥ }
-            requires run { (call : _) (job : _) (pool : _) → A-Agenda.run-allows call job pool panic → ⊥ }
-            requires finish { (call : _) (it : _) (done : _) → A-Agenda.finish-allows call it done panic → ⊥ }
-            panics_only_if { ⊥ }
-        {
-            let mut helpers = Vec::with_capacity(count);
-            for _ in 0..count {
-                let help = scope.defer_without_panics(
-                    move ||
-                        requires ready { (call : _) (it : _) → A-Agenda.ready-allows call it panic → ⊥ }
-                        requires take { (call : _) (it : _) → A-Agenda.take-allows call it panic → ⊥ }
-                        requires run { (call : _) (job : _) (pool : _) → A-Agenda.run-allows call job pool panic → ⊥ }
-                        requires finish { (call : _) (it : _) (done : _) → A-Agenda.finish-allows call it done panic → ⊥ }
-                        panics_only_if { ⊥ }
-                    { take_jobs(queue, id, shared, pool) },
-                );
-                helpers.push(Helper::new(help));
-            }
-
-            queue.hold(id, helpers);
-            take_jobs(queue, id, shared, pool);
-            queue.lend_place();
-        },
-    );
-    queue.take_place_back();
-}
-
-#[partial]
-fn take_jobs<A: Agenda>(queue: &Queue, id: LoopId, shared: &Shared<A>, pool: &Pool)
-    requires ready { (call : _) (it : _) → A-Agenda.ready-allows call it panic → ⊥ }
-    requires take { (call : _) (it : _) → A-Agenda.take-allows call it panic → ⊥ }
-    requires run { (call : _) (job : _) (pool : _) → A-Agenda.run-allows call job pool panic → ⊥ }
-    requires finish { (call : _) (it : _) (done : _) → A-Agenda.finish-allows call it done panic → ⊥ }
-    panics_only_if { ⊥ }
-{
-    if shared.run_ready(
-        pool,
-        &|count|
-            panics_only_if { ⊥ }
-        { queue.release(id, count) },
-    ) {
-        // The scope waits for every helper, so run the rest. They find nothing left to do.
-        for helper in queue.close(id) {
-            helper.run();
         }
     }
 }
