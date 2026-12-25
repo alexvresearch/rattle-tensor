@@ -7,7 +7,7 @@ from Rattle.kernels.types use Binary, fold-Fold as Fold, Sum
 from Rattle.kernels.specs use along, apply, item, listed, number
 from Rattle.shapes.specs use Broadcast, Inside, cells, counted, counted_back, place, swap
 from Rattle.workers.specs use Stacked
-from Rattle.stretching.specs use Covers, padded, source
+from Rattle.stretching.specs use Covers, nothing, padded, source
 from RattleIeee.Arithmetic use div
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64
@@ -72,6 +72,16 @@ Sliced axis start end step shape values to out =
     (axis < length shape) × (end ≤ get_or shape axis 0) × (count : ℕ) × Steps start end step count × (to ≡ set shape axis count)
       × ((index : List ℕ) → Inside to index
           → item out (place to index) ≡ item values (place shape (set index axis (start + get_or index axis 0 * step))))
+
+-- `out` holds the cells of `values` where `Sliced` would take them from, and
+-- zeros everywhere else.
+abbrev pub Restored : (axis start end step : ℕ) (from : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
+Restored axis start end step from values to out =
+    (axis < length to) × (end ≤ get_or to axis 0) × (count : ℕ) × Steps start end step count × (from ≡ set to axis count)
+      × ((index : List ℕ) → Inside from index
+          → item out (place to (set index axis (start + get_or index axis 0 * step))) ≡ item values (place from index))
+      × ((index : List ℕ) → Inside to index → ((k : ℕ) → k < count → get_or index axis 0 ≡ start + k * step → ⊥)
+          → item out (place to index) ≡ nothing)
 
 -- The shapes agree on the other axes. Along this one, `out` holds the cells of
 -- `a` and then the cells of `b`.
@@ -166,6 +176,14 @@ abbrev pub Unsliced : (axis start end step : ℕ) (shape : List ℕ) → Option 
 Unsliced axis start end step shape =
     Unless ((axis < length shape) × (0 < step) × (start ≤ end) × (end ≤ get_or shape axis 0)) Mismatch
       (Unless (CountsBack shape) Shape Passes)
+
+-- The array has the shape that such a slice of `to` would have, and `to` can be counted.
+abbrev pub Unrestored : (axis start end step : ℕ) (from to : List ℕ) → Option Error → Type 0
+Unrestored axis start end step from to =
+    Unless ((axis < length to) × (0 < step) × (start ≤ end) × (end ≤ get_or to axis 0)
+        × ((count : ℕ) → Steps start end step count → from ≡ set to axis count)) Mismatch
+      (Unless (Counts (take axis to) × Counts (drop (suc axis) to) × (get_or to axis 0 * cells (drop (suc axis) to) < 2 ^ 64)
+          × (cells (take axis to) * (get_or to axis 0 * cells (drop (suc axis) to)) < 2 ^ 64)) Shape Passes)
 
 abbrev pub Unjoined : (axis : ℕ) (a b : List ℕ) → Option Error → Type 0
 Unjoined axis a b =

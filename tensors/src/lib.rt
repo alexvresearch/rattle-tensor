@@ -213,6 +213,29 @@ impl Tensor {
         Ok(Self { shape, values })
     }
 
+    /// The reverse of `slice`: an array of shape `shape` with these cells where
+    /// `slice` would take them from, and zeros everywhere else.
+    pub fn unslice(&self, axis: usize, start: usize, end: usize, step: usize, shape: Vec<usize>) -> Result<Self, Error>
+        ensures restored {
+            (it : _) → result ≡ Ok it
+              → (it.shape ≡ «shape») × specs.Restored axis start end step self.now.shape self.now.values it.shape it.values
+        }
+        ensures told { specs.Told (specs.Unrestored axis start end step self.now.shape «shape») result }
+    {
+        if axis >= shape.len() || step == 0 { return Err(Error::Mismatch); }
+        let len = shape[axis];
+        if start > end || end > len { return Err(Error::Mismatch); }
+        let count = count_steps(start, end, step);
+        if !same(&self.shape, &replaced(&shape, axis, count)) { return Err(Error::Mismatch); }
+        let (front, rest) = shape.split_at(axis);
+        let Some(outer) = shapes::count(front) else { return Err(Error::Shape); };
+        let Some(inner) = shapes::count(rest.split_at(1).1) else { return Err(Error::Shape); };
+        let Some(width) = len.checked_mul(inner) else { return Err(Error::Shape); };
+        if outer.checked_mul(width).is_none() { return Err(Error::Shape); }
+        let values = stretching::scatter(&self.values, outer, count, inner, len, start, step);
+        Ok(Self { shape, values })
+    }
+
     /// Another array put after this one along an axis. Their other axes must agree.
     pub fn join(&self, other: &Tensor, axis: usize) -> Result<Self, Error>
         ensures joined {
