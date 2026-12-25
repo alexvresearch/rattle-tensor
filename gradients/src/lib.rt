@@ -132,6 +132,22 @@ pub fn through_slice(axis: usize, start: usize, end: usize, step: usize, x: &Ten
     ensures told { tensor_specs.Told (tensor_specs.Unrestored axis start end step g.now.shape x.now.shape) result }
 { g.unslice(axis, start, end, step, x.shape().to_vec()) }
 
+/// Pass `g` back through `windows` of `x`: each cell gets the sum over the windows that
+/// have it.
+pub fn through_windows(axis: usize, step: usize, x: &Tensor, g: &Tensor) -> Result<Tensor, Error>
+    ensures passed {
+        (it : _) → result ≡ Ok it
+          → (it.shape ≡ x.now.shape) × tensor_specs.Overlaid axis step g.now.shape g.now.values it.shape it.values
+    }
+    ensures told { tensor_specs.Told (tensor_specs.Unoverlaid axis step g.now.shape x.now.shape) result }
+{ g.unwindow(axis, step, x.shape().to_vec()) }
+
+/// Pass `g` back through `unslice`: the cells that the array gave.
+pub fn through_unslice(axis: usize, start: usize, end: usize, step: usize, g: &Tensor) -> Result<Tensor, Error>
+    ensures passed { (it : _) → result ≡ Ok it → tensor_specs.Sliced axis start end step g.now.shape g.now.values it.shape it.values }
+    ensures told { tensor_specs.Told (tensor_specs.Unsliced axis start end step g.now.shape) result }
+{ g.slice(axis, start, end, step) }
+
 /// Pass `g` back through the largest or the smallest cell `y` along an axis of
 /// `x`. The cells that are equal to it share its change equally, and the others
 /// get zero. If a line holds only NaNs, so does its change.

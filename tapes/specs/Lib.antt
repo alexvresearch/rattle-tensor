@@ -5,10 +5,10 @@ from Rattle.gradients.specs use
 from Rattle.kernels.specs use Each, Mapped, item, number, one
 from Rattle.kernels.types use Add, Binary, fold-Fold as Fold, Sum, Unary
 from Rattle.slopes.specs use backs
-from Rattle.tapes.types use Along, Cells, Cuts, Fixed, Input, Joins, Matrices, Pairs, Peaks, Product, Shaped, Step, Turned
+from Rattle.tapes.types use Along, Cells, Cuts, Fixed, Input, Joins, Matrices, Pads, Pairs, Peaks, Product, Shaped, Step, Turned, Views
 from Rattle.tensors.specs use
-    After, Combined, Folded, Joined, Passes as Succeeds, Products, Restored, Sliced, Spread, Swapped, Uncombined, Unfolded, Unjoined, Unless,
-    Unmade, Unmultiplied, UnmultipliedEach, Unrestored, Unsliced, Unspread, Unswapped
+    After, Combined, Folded, Joined, Overlaid, Passes as Succeeds, Products, Restored, Sliced, Spread, Swapped, Uncombined, Unfolded, Unjoined,
+    Unless, Unmade, Unmultiplied, UnmultipliedEach, Unoverlaid, Unrestored, Unsliced, Unspread, Unswapped, Unwindowed, Windowed
 from Rattle.tensors.types use Error, Mismatch, Tensor
 from RattleGenerated.Prelude use None, Option, Some
 from native.List use get_elem?, length, replicate, set
@@ -96,6 +96,14 @@ ToSlice steps values axis start end step a g found =
     (x : Tensor) × (get_elem? values a ≡ Some x)
       × Wanted steps a (λ it. (it.shape ≡ x.shape) × Restored axis start end step g.shape g.values it.shape it.values) found
 
+abbrev pub ToWindows : (steps : List Step) (values : List Tensor) (axis step a : ℕ) (g : Tensor) (found : Option Tensor) → Type 0
+ToWindows steps values axis step a g found =
+    (x : Tensor) × (get_elem? values a ≡ Some x)
+      × Wanted steps a (λ it. (it.shape ≡ x.shape) × Overlaid axis step g.shape g.values it.shape it.values) found
+
+abbrev pub ToPad : (steps : List Step) (axis start end step a : ℕ) (g : Tensor) (found : Option Tensor) → Type 0
+ToPad steps axis start end step a g found = Wanted steps a (λ it. Sliced axis start end step g.shape g.values it.shape it.values) found
+
 abbrev pub ToPeak : (steps : List Step) (values : List Tensor) (axis a : ℕ) (y g : Tensor) (found : Option Tensor) → Type 0
 ToPeak steps values axis a y g found =
     (x : Tensor) × (get_elem? values a ≡ Some x)
@@ -133,6 +141,10 @@ Passes steps (Cuts axis start end step a) values y g old new =
     (change : Option Tensor) × ToSlice steps values axis start end step a g change × Passed a change old new
 Passes steps (Peaks axis a) values y g old new =
     (change : Option Tensor) × ToPeak steps values axis a y g change × Passed a change old new
+Passes steps (Views axis step a) values y g old new =
+    (change : Option Tensor) × ToWindows steps values axis step a g change × Passed a change old new
+Passes steps (Pads axis start end step a) values y g old new =
+    (change : Option Tensor) × ToPad steps axis start end step a g change × Passed a change old new
 
 -- The array at `k` passes its change on, if one has reached it.
 abbrev pub Sent : (steps : List Step) (values : List Tensor) (k : ℕ) (old new : Changes) → Type 0
@@ -199,6 +211,15 @@ abbrev pub Slices : (axis start end step a : ℕ) (values : List Tensor) (made :
 Slices axis start end step a values made =
     (x : Tensor) × (get_elem? values a ≡ Some x) × Sliced axis start end step x.shape x.values made.shape made.values
 
+abbrev pub Windows : (axis size step a : ℕ) (values : List Tensor) (made : Tensor) → Type 0
+Windows axis size step a values made =
+    (x : Tensor) × (get_elem? values a ≡ Some x) × Windowed axis size step x.shape x.values made.shape made.values
+
+abbrev pub Unslices : (axis start end step : ℕ) (shape : List ℕ) (a : ℕ) (values : List Tensor) (made : Tensor) → Type 0
+Unslices axis start end step shape a values made =
+    (x : Tensor) × (get_elem? values a ≡ Some x) × (made.shape ≡ shape)
+      × Restored axis start end step x.shape x.values made.shape made.values
+
 -- One more step and the array that it made are at the end, and the rest is the same.
 abbrev pub Recorded : (step : Step) (Made : Tensor → Type 0) (steps : List Step) (values : List Tensor)
     (steps-new : List Step) (values-new : List Tensor) (at : ℕ) → Type 0
@@ -243,6 +264,12 @@ UnmultipliesEach a b values = Reads a values (λ x. Reads b values (λ z. Unmult
 
 abbrev pub Uncuts : (axis start end step a : ℕ) (values : List Tensor) → Option Error → Type 0
 Uncuts axis start end step a values = Reads a values (λ x. Unsliced axis start end step x.shape)
+
+abbrev pub Unwindows : (axis size step a : ℕ) (values : List Tensor) → Option Error → Type 0
+Unwindows axis size step a values = Reads a values (λ x. Unwindowed axis size step x.shape)
+
+abbrev pub Ununslices : (axis start end step : ℕ) (shape : List ℕ) (a : ℕ) (values : List Tensor) → Option Error → Type 0
+Ununslices axis start end step shape a values = Reads a values (λ x. Unrestored axis start end step x.shape shape)
 
 -- ---- Which errors `backward` can meet
 
@@ -315,6 +342,15 @@ UntoSlice steps values axis start end step a g =
     Unless ((a < length values) × (a < length steps)) Mismatch
       (Unwanted steps a (λ fault. (x : Tensor) × (get_elem? values a ≡ Some x) × Unrestored axis start end step g.shape x.shape fault))
 
+abbrev pub UntoWindows : (steps : List Step) (values : List Tensor) (axis step a : ℕ) (g : Tensor) → Option Error → Type 0
+UntoWindows steps values axis step a g =
+    Unless ((a < length values) × (a < length steps)) Mismatch
+      (Unwanted steps a (λ fault. (x : Tensor) × (get_elem? values a ≡ Some x) × Unoverlaid axis step g.shape x.shape fault))
+
+abbrev pub UntoPad : (steps : List Step) (axis start end step a : ℕ) (g : Tensor) → Option Error → Type 0
+UntoPad steps axis start end step a g =
+    Unless (a < length steps) Mismatch (Unwanted steps a (λ fault. Unsliced axis start end step g.shape fault))
+
 abbrev pub UntoPeak : (steps : List Step) (values : List Tensor) (axis a : ℕ) (y g : Tensor) → Option Error → Type 0
 UntoPeak steps values axis a y g =
     Unless ((a < length values) × (a < length steps)) Mismatch
@@ -353,6 +389,10 @@ Unpasses steps (Cuts axis start end step a) values y g old =
     With (UntoSlice steps values axis start end step a g) (ToSlice steps values axis start end step a g) (λ change. Unpassed a change old)
 Unpasses steps (Peaks axis a) values y g old =
     With (UntoPeak steps values axis a y g) (ToPeak steps values axis a y g) (λ change. Unpassed a change old)
+Unpasses steps (Views axis step a) values y g old =
+    With (UntoWindows steps values axis step a g) (ToWindows steps values axis step a g) (λ change. Unpassed a change old)
+Unpasses steps (Pads axis start end step a) values y g old =
+    With (UntoPad steps axis start end step a g) (ToPad steps axis start end step a g) (λ change. Unpassed a change old)
 
 abbrev pub Unsent : (steps : List Step) (values : List Tensor) (k : ℕ) (old : Changes) → Option Error → Type 0
 Unsent steps values k old =

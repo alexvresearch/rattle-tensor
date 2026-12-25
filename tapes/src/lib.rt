@@ -9,7 +9,7 @@ use tensors::{Error, Tensor};
 ghost { use Rattle.tapes.specs as specs };
 ghost { use Rattle.tensors.specs as tensor_specs };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
-ghost { from Rattle.tapes.types use Along, Cells, Cuts, Fixed, Input, Joins, Matrices, Pairs, Peaks, Product, Shaped, Turned };
+ghost { from Rattle.tapes.types use Along, Cells, Cuts, Fixed, Input, Joins, Matrices, Pads, Pairs, Peaks, Product, Shaped, Turned, Views };
 ghost { from Rattle.kernels.types use Largest, Smallest };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from native.List use get_elem?, length, replicate, set };
@@ -41,6 +41,10 @@ pub enum Step {
     Cuts(usize, usize, usize, usize, usize),
     /// The largest or smallest cells along an axis, and then the array.
     Peaks(usize, usize),
+    /// The axis and the step of windows, and then the array.
+    Views(usize, usize, usize),
+    /// Like `Cuts`, for an array that was put where a slice would take it from.
+    Pads(usize, usize, usize, usize, usize),
 }
 
 /// Arrays in the order that they were made, and how.
@@ -249,6 +253,37 @@ impl Tape {
         Ok(self.record(Step::Cuts(axis, start, end, step, x), made))
     }
 
+    /// Each `size` neighbors along an axis of the array at `x`, moving on by `step`.
+    /// The axis counts the windows, and a new last axis holds the cells of each.
+    pub fn windows(&mut self, x: usize, axis: usize, size: usize, step: usize) -> Result<usize, Error>
+        ensures windowed {
+            (at : _) → result ≡ Ok at → specs.Recorded (Views axis step x)
+              (specs.Windows axis size step x self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
+        }
+        ensures told { tensor_specs.Told (specs.Unwindows axis size step x self.old.values) result }
+        ensures kept { (error : _) → result ≡ Err error → (self.new.steps ≡ self.old.steps) × (self.new.values ≡ self.old.values) }
+    {
+        let Some(x_value) = self.values.get(x) else { return Err(Error::Mismatch); };
+        let made = match x_value.windows(axis, size, step) { Ok(it) => it, Err(error) => return Err(error) };
+        Ok(self.record(Step::Views(axis, step, x), made))
+    }
+
+    /// An array of shape `shape` with the cells of the array at `x` where `slice` would
+    /// take them from, and zeros everywhere else. This also puts zeros around an array.
+    #[allow(clippy::too_many_arguments)]
+    pub fn unslice(&mut self, x: usize, axis: usize, start: usize, end: usize, step: usize, shape: Vec<usize>) -> Result<usize, Error>
+        ensures restored {
+            (at : _) → result ≡ Ok at → specs.Recorded (Pads axis start end step x)
+              (specs.Unslices axis start end step «shape» x self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
+        }
+        ensures told { tensor_specs.Told (specs.Ununslices axis start end step «shape» x self.old.values) result }
+        ensures kept { (error : _) → result ≡ Err error → (self.new.steps ≡ self.old.steps) × (self.new.values ≡ self.old.values) }
+    {
+        let Some(x_value) = self.values.get(x) else { return Err(Error::Mismatch); };
+        let made = match x_value.unslice(axis, start, end, step, shape) { Ok(it) => it, Err(error) => return Err(error) };
+        Ok(self.record(Step::Pads(axis, start, end, step, x), made))
+    }
+
     /// The array at a place, or none.
     pub fn value(&self, at: usize) -> Option<&Tensor>
         ensures { elim result [ Some it ↦ get_elem? self.now.values at ≡ Some it.now | None ↦ length self.now.values ≤ at ] }
@@ -343,6 +378,14 @@ fn send(steps: &[Step], values: &[Tensor], k: usize, grads: Vec<Option<Tensor>>,
             let change = match to_peak(steps, values, axis, x, &values[k], g, threads) { Ok(it) => it, Err(error) => return Err(error) };
             return pass(grads, x, change);
         }
+        Step::Views(axis, step, x) => {
+            let change = match to_windows(steps, values, axis, step, x, g) { Ok(it) => it, Err(error) => return Err(error) };
+            return pass(grads, x, change);
+        }
+        Step::Pads(axis, start, end, step, x) => {
+            let change = match to_pad(steps, axis, start, end, step, x, g) { Ok(it) => it, Err(error) => return Err(error) };
+            return pass(grads, x, change);
+        }
     }
 }
 
@@ -364,6 +407,8 @@ fn fixed(step: Step) -> bool
         Step::Matrices(_, _) => return false,
         Step::Cuts(_, _, _, _, _) => return false,
         Step::Peaks(_, _) => return false,
+        Step::Views(_, _, _) => return false,
+        Step::Pads(_, _, _, _, _) => return false,
     }
 }
 
@@ -531,6 +576,32 @@ fn to_slice(steps: &[Step], values: &[Tensor], axis: usize, start: usize, end: u
     if x >= values.len() || x >= steps.len() { return Err(Error::Mismatch); }
     if fixed(steps[x]) { return Ok(None); }
     match gradients::through_slice(axis, start, end, step, &values[x], g) {
+        Ok(it) => return Ok(Some(it)),
+        Err(error) => return Err(error),
+    }
+}
+
+/// The change of an array that was taken in windows.
+fn to_windows(steps: &[Step], values: &[Tensor], axis: usize, step: usize, x: usize, g: &Tensor) -> Result<Option<Tensor>, Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.ToWindows steps.now values.now axis step x g.now it }
+    ensures told { tensor_specs.Told (specs.UntoWindows steps.now values.now axis step x g.now) result }
+{
+    if x >= values.len() || x >= steps.len() { return Err(Error::Mismatch); }
+    if fixed(steps[x]) { return Ok(None); }
+    match gradients::through_windows(axis, step, &values[x], g) {
+        Ok(it) => return Ok(Some(it)),
+        Err(error) => return Err(error),
+    }
+}
+
+/// The change of an array that was put among zeros.
+fn to_pad(steps: &[Step], axis: usize, start: usize, end: usize, step: usize, x: usize, g: &Tensor) -> Result<Option<Tensor>, Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.ToPad steps.now axis start end step x g.now it }
+    ensures told { tensor_specs.Told (specs.UntoPad steps.now axis start end step x g.now) result }
+{
+    if x >= steps.len() { return Err(Error::Mismatch); }
+    if fixed(steps[x]) { return Ok(None); }
+    match gradients::through_unslice(axis, start, end, step, g) {
         Ok(it) => return Ok(Some(it)),
         Err(error) => return Err(error),
     }
