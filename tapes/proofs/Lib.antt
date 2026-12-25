@@ -9,7 +9,7 @@ from Rattle.tensors.specs.Faults use told-err, told-map, told-ok
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
-from Rattle.tapes.types use Along, Fixed, Input, Joins, Matrices, Pairs, Product, Shaped, Turned
+from Rattle.tapes.types use Along, Cuts, Fixed, Input, Joins, Matrices, Pairs, Product, Shaped, Turned
 from Rattle.tensors.types use Tensor
 from RattleGenerated.Prelude use None, Option, Some
 from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, length-append, length-replicate, replicate, set
@@ -1187,3 +1187,72 @@ to_front-returns-in-Err-clause-told known =
       known.fixed.ensures.no known.if-fixed.is (let same : Some known.element-steps.value ≡ Some Fixed = sym step ∙ is in grind only same) in
     inr (bounds, inr (other, (x, z, known.element-values.is, there values g b bounds.1,
       told-err (grad_specs.UnpassedFront known.args.axis x.shape g.shape) known.through_front.result known.in-Err.field-0 known.through_front.ensures.told known.in-Err.is)))
+
+-- ---- Slices
+
+pub send-returns-in-Cuts-clause-sent : goal.send-returns-in-Cuts-clause-sent-goal
+send-returns-in-Cuts-clause-sent known it is =
+    let old = known.args.grads in
+    let k = known.args.k in
+    let values = known.args.values.now in
+    let g = known.in-Some.field-0 in
+    let changed : get_elem? old k ≡ Some (Some g) =
+      ap (λ x. get_elem? x k) (sym known.deref-g.ensures.value) ∙ known.element-value.is ∙ ap Some known.in-Some.is in
+    let y-is = there values g k (let a = known.if-k-len-else-k-len.is in let b = known.len-else-k-len.ensures.value in
+        let it : k < length values = omega only (a, b) in it) in
+    let made = known.in-Cuts in
+    let change = known.in-Ok-to_slice.field-0 in
+    inr (Cuts made.field-0 made.field-1 made.field-2 made.field-3 made.field-4, get_or values k g, g, known.element-steps.is ∙ ap Some made.is, y-is, changed
+      , (change, known.to_slice.ensures.found change known.in-Ok-to_slice.is, known.pass-in-Cuts.ensures.passed it is))
+
+pub send-returns-in-Err-17-clause-told : goal.send-returns-in-Err-17-clause-told-goal
+send-returns-in-Err-17-clause-told known =
+    let steps = known.args.steps.now in
+    let old = known.args.grads in
+    let k = known.args.k in
+    let values = known.args.values.now in
+    let g = known.in-Some.field-0 in
+    let changed : get_elem? old k ≡ Some (Some g) =
+      ap (λ x. get_elem? x k) (sym known.deref-g.ensures.value) ∙ known.element-value.is ∙ ap Some known.in-Some.is in
+    let bounds : (k < length steps) × (k < length values) × (k < length old) =
+      ( (let a = known.if-k-len.is in let b = known.len.ensures.value in omega only (a, b))
+      , (let a = known.if-k-len-else-k-len.is in let b = known.len-else-k-len.ensures.value in omega only (a, b))
+      , (let a = known.if-k-len-else-k-len-2.is in let b = known.len-else-k-len-2.ensures.value in omega only (a, b)) ) in
+    let y = get_or values k g in
+    let y-is = there values g k bounds.1 in
+    let made = known.in-Cuts in
+    let a = made.field-4 in
+    let call = known.to_slice in
+    let error = known.in-Err-to_slice.field-0 in
+    inr (bounds, inr (Cuts made.field-0 made.field-1 made.field-2 made.field-3 made.field-4, y, g, known.element-steps.is ∙ ap Some made.is, y-is, changed,
+        inl (error, told-err (specs.UntoSlice steps values made.field-0 made.field-1 made.field-2 made.field-3 a g) call.result error call.ensures.told known.in-Err-to_slice.is, refl)))
+
+pub send-returns-in-Cuts-clause-told : goal.send-returns-in-Cuts-clause-told-goal
+send-returns-in-Cuts-clause-told known =
+    let steps = known.args.steps.now in
+    let old = known.args.grads in
+    let k = known.args.k in
+    let values = known.args.values.now in
+    let g = known.in-Some.field-0 in
+    let changed : get_elem? old k ≡ Some (Some g) =
+      ap (λ x. get_elem? x k) (sym known.deref-g.ensures.value) ∙ known.element-value.is ∙ ap Some known.in-Some.is in
+    let bounds : (k < length steps) × (k < length values) × (k < length old) =
+      ( (let a = known.if-k-len.is in let b = known.len.ensures.value in omega only (a, b))
+      , (let a = known.if-k-len-else-k-len.is in let b = known.len-else-k-len.ensures.value in omega only (a, b))
+      , (let a = known.if-k-len-else-k-len-2.is in let b = known.len-else-k-len-2.ensures.value in omega only (a, b)) ) in
+    let y = get_or values k g in
+    let y-is = there values g k bounds.1 in
+    let made = known.in-Cuts in
+    let a = made.field-4 in
+    let call = known.to_slice in
+    let change = known.in-Ok-to_slice.field-0 in
+    told-map (specs.Unpassed a change old) (specs.Unsent steps values k old) known.pass-in-Cuts.result
+      (λ fault bad. inr (bounds, inr (Cuts made.field-0 made.field-1 made.field-2 made.field-3 made.field-4, y, g, known.element-steps.is ∙ ap Some made.is, y-is, changed,
+        inr (told-ok (specs.UntoSlice steps values made.field-0 made.field-1 made.field-2 made.field-3 a g) call.result change call.ensures.told known.in-Ok-to_slice.is, change, call.ensures.found change known.in-Ok-to_slice.is, bad))))
+      known.pass-in-Cuts.ensures.told
+
+pub to_slice-returns-then-fixed-clause-found : goal.to_slice-returns-then-fixed-clause-found-goal
+to_slice-returns-then-fixed-clause-found known it is =
+    ( get_or known.args.values.now known.args.x known.args.g.now
+    , there known.args.values.now known.args.g.now known.args.x (let a = known.if-x-len.is in let b = known.len.ensures.value in let it : known.args.x < length known.args.values.now = omega only (a, b) in it)
+    , inl (known.element-steps.is ∙ ap Some (known.fixed.ensures.yes known.if-fixed.is), grind only is))

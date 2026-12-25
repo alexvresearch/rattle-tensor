@@ -123,6 +123,15 @@ pub fn through_back(axis: usize, a: &Tensor, g: &Tensor) -> Result<Tensor, Error
     g.slice(axis, a.shape()[axis], g.shape()[axis], 1)
 }
 
+/// Pass `g` back through `slice` of `x`: zeros where the slice took no cell.
+pub fn through_slice(axis: usize, start: usize, end: usize, step: usize, x: &Tensor, g: &Tensor) -> Result<Tensor, Error>
+    ensures passed {
+        (it : _) → result ≡ Ok it
+          → (it.shape ≡ x.now.shape) × tensor_specs.Restored axis start end step g.now.shape g.now.values it.shape it.values
+    }
+    ensures told { tensor_specs.Told (tensor_specs.Unrestored axis start end step g.now.shape x.now.shape) result }
+{ g.unslice(axis, start, end, step, x.shape().to_vec()) }
+
 /// Pass `g` back to the left matrices of `matmul_each`: `g` times `b` with the
 /// axes of each matrix exchanged.
 pub fn through_rows_each(b: &Tensor, g: &Tensor, threads: usize) -> Result<Tensor, Error>

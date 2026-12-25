@@ -9,7 +9,7 @@ use tensors::{Error, Tensor};
 ghost { use Rattle.tapes.specs as specs };
 ghost { use Rattle.tensors.specs as tensor_specs };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
-ghost { from Rattle.tapes.types use Along, Cells, Fixed, Input, Joins, Matrices, Pairs, Product, Shaped, Turned };
+ghost { from Rattle.tapes.types use Along, Cells, Cuts, Fixed, Input, Joins, Matrices, Pairs, Product, Shaped, Turned };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from native.List use get_elem?, length, replicate, set };
 ghost { from std.List use [], ◌∷◌, ◌++◌ };
@@ -35,6 +35,9 @@ pub enum Step {
     Joins(usize, usize, usize),
     /// The product of each two matrices at the same place.
     Matrices(usize, usize),
+    /// The axis, where the slice starts, its end and its step, and then the
+    /// array.
+    Cuts(usize, usize, usize, usize, usize),
 }
 
 /// Arrays in the order that they were made, and how.
@@ -198,6 +201,21 @@ impl Tape {
         Ok(self.record(Step::Matrices(a, b), made))
     }
 
+    /// The cells at `start`, `start + step`, ... before `end` on one axis of the
+    /// array at `x`.
+    pub fn slice(&mut self, x: usize, axis: usize, start: usize, end: usize, step: usize) -> Result<usize, Error>
+        ensures cut {
+            (at : _) → result ≡ Ok at → specs.Recorded (Cuts axis start end step x)
+              (specs.Slices axis start end step x self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
+        }
+        ensures told { tensor_specs.Told (specs.Uncuts axis start end step x self.old.values) result }
+        ensures kept { (error : _) → result ≡ Err error → (self.new.steps ≡ self.old.steps) × (self.new.values ≡ self.old.values) }
+    {
+        let Some(x_value) = self.values.get(x) else { return Err(Error::Mismatch); };
+        let made = match x_value.slice(axis, start, end, step) { Ok(it) => it, Err(error) => return Err(error) };
+        Ok(self.record(Step::Cuts(axis, start, end, step, x), made))
+    }
+
     /// The array at a place, or none.
     pub fn value(&self, at: usize) -> Option<&Tensor>
         ensures { elim result [ Some it ↦ get_elem? self.now.values at ≡ Some it.now | None ↦ length self.now.values ≤ at ] }
@@ -284,6 +302,10 @@ fn send(steps: &[Step], values: &[Tensor], k: usize, grads: Vec<Option<Tensor>>,
             let next = match pass(grads, a, left) { Ok(it) => it, Err(error) => return Err(error) };
             return pass(next, b, right);
         }
+        Step::Cuts(axis, start, end, step, x) => {
+            let change = match to_slice(steps, values, axis, start, end, step, x, g) { Ok(it) => it, Err(error) => return Err(error) };
+            return pass(grads, x, change);
+        }
     }
 }
 
@@ -303,6 +325,7 @@ fn fixed(step: Step) -> bool
         Step::Turned(_, _, _) => return false,
         Step::Joins(_, _, _) => return false,
         Step::Matrices(_, _) => return false,
+        Step::Cuts(_, _, _, _, _) => return false,
     }
 }
 
@@ -457,6 +480,19 @@ fn to_columns_each(steps: &[Step], values: &[Tensor], a: usize, b: usize, g: &Te
     if a >= values.len() || b >= values.len() || b >= steps.len() { return Err(Error::Mismatch); }
     if fixed(steps[b]) { return Ok(None); }
     match gradients::through_columns_each(&values[a], g, threads) {
+        Ok(it) => return Ok(Some(it)),
+        Err(error) => return Err(error),
+    }
+}
+
+/// The change of an array that was sliced.
+fn to_slice(steps: &[Step], values: &[Tensor], axis: usize, start: usize, end: usize, step: usize, x: usize, g: &Tensor) -> Result<Option<Tensor>, Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.ToSlice steps.now values.now axis start end step x g.now it }
+    ensures told { tensor_specs.Told (specs.UntoSlice steps.now values.now axis start end step x g.now) result }
+{
+    if x >= values.len() || x >= steps.len() { return Err(Error::Mismatch); }
+    if fixed(steps[x]) { return Ok(None); }
+    match gradients::through_slice(axis, start, end, step, &values[x], g) {
         Ok(it) => return Ok(Some(it)),
         Err(error) => return Err(error),
     }
