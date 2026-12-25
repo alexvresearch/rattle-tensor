@@ -49,6 +49,50 @@ fn stacks(inputs: &[Tensor], threads: usize) -> (Tape, usize) {
     (tape, total)
 }
 
+/// Slices, and the largest and smallest cells. `a` is used by each of them.
+fn parts(inputs: &[Tensor], threads: usize) -> (Tape, usize) {
+    let mut tape = Tape::new();
+    let (a, b) = (tape.input(inputs[0].clone()), tape.input(inputs[1].clone()));
+    let some = tape.slice(a, 1, 1, 6, 2).unwrap();
+    let some = tape.combine(Binary::Mul, some, b).unwrap();
+    let last = tape.slice(a, 2, 1, 2, 1).unwrap();
+    let last = tape.slice(last, 0, 0, 1, 1).unwrap();
+    let high = tape.largest(some, 1).unwrap();
+    let low = tape.smallest(a, 0).unwrap();
+    let low = tape.combine(Binary::Mul, low, last).unwrap();
+    let low = tape.largest(low, 1).unwrap();
+    let mut total = tape.combine(Binary::Add, high, low).unwrap();
+    total = tape.combine(Binary::Mul, total, total).unwrap();
+    for axis in 0..3 {
+        total = tape.sum(total, axis).unwrap();
+    }
+    (tape, total)
+}
+
+/// Cells that are equally large share the gradient, and NaNs get none of it.
+fn ties() {
+    let mut tape = Tape::new();
+    let x = tape.input(Tensor::new(vec![2, 4], vec![3.0, 1.0, 3.0, 2.0, f64::NAN, 5.0, 4.0, 5.0]).unwrap());
+    let high = tape.largest(x, 1).unwrap();
+    let low = tape.smallest(x, 1).unwrap();
+    let both = tape.combine(Binary::Add, high, low).unwrap();
+    let both = tape.sum(both, 0).unwrap();
+    assert_eq!(tape.value(both).unwrap().data(), [13.0]);
+    let grads = tape.backward(both, 1).unwrap();
+    assert_eq!(grads[x].as_ref().unwrap().data(), [0.5, 1.0, 0.5, 0.0, 0.0, 0.5, 1.0, 0.5]);
+    // A slice sends zeros to the cells that it didn't take.
+    let mut tape = Tape::new();
+    let x = tape.input(numbers(&[7], 3));
+    let some = tape.slice(x, 0, 1, 7, 3).unwrap();
+    let total = tape.sum(some, 0).unwrap();
+    let grads = tape.backward(total, 1).unwrap();
+    assert_eq!(grads[x].as_ref().unwrap().data(), [0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    assert_eq!(tape.slice(x, 0, 2, 9, 1), Err(Error::Mismatch));
+    assert_eq!(tape.slice(9, 0, 0, 1, 1), Err(Error::Mismatch));
+    assert_eq!(tape.largest(x, 1), Err(Error::Mismatch));
+    assert_eq!(tape.smallest(9, 0), Err(Error::Mismatch));
+}
+
 /// Each gradient is near the slope that small steps give.
 fn check(inputs: &[Tensor], build: fn(&[Tensor], usize) -> (Tape, usize)) {
     let (tape, total) = build(inputs, 1);
@@ -74,6 +118,8 @@ fn check(inputs: &[Tensor], build: fn(&[Tensor], usize) -> (Tape, usize)) {
 }
 
 fn main() {
+    ties();
+    check(&[numbers(&[2, 6, 3], 11), numbers(&[2, 3, 3], 40)], parts);
     check(&[numbers(&[2, 1, 3], 7), numbers(&[2, 3, 3], 31), numbers(&[2, 3, 2], 64)], stacks);
     let inputs = [numbers(&[6, 3], 1), numbers(&[3, 4], 20), numbers(&[4], 50), numbers(&[4, 2], 70), numbers(&[6, 2], 90)];
     check(&inputs, network);

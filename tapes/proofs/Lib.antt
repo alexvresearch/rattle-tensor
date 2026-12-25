@@ -9,7 +9,7 @@ from Rattle.tensors.specs.Faults use told-err, told-map, told-ok
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
-from Rattle.tapes.types use Along, Cuts, Fixed, Input, Joins, Matrices, Pairs, Product, Shaped, Turned
+from Rattle.tapes.types use Along, Cuts, Fixed, Input, Joins, Matrices, Pairs, Peaks, Product, Shaped, Turned
 from Rattle.tensors.types use Tensor
 from RattleGenerated.Prelude use None, Option, Some
 from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, length-append, length-replicate, replicate, set
@@ -1253,6 +1253,74 @@ send-returns-in-Cuts-clause-told known =
 
 pub to_slice-returns-then-fixed-clause-found : goal.to_slice-returns-then-fixed-clause-found-goal
 to_slice-returns-then-fixed-clause-found known it is =
+    ( get_or known.args.values.now known.args.x known.args.g.now
+    , there known.args.values.now known.args.g.now known.args.x (let a = known.if-x-len.is in let b = known.len.ensures.value in let it : known.args.x < length known.args.values.now = omega only (a, b) in it)
+    , inl (known.element-steps.is ∙ ap Some (known.fixed.ensures.yes known.if-fixed.is), grind only is))
+
+-- ---- The largest and smallest cells
+
+pub send-returns-in-Peaks-clause-sent : goal.send-returns-in-Peaks-clause-sent-goal
+send-returns-in-Peaks-clause-sent known it is =
+    let old = known.args.grads in
+    let k = known.args.k in
+    let values = known.args.values.now in
+    let g = known.in-Some.field-0 in
+    let changed : get_elem? old k ≡ Some (Some g) =
+      ap (λ x. get_elem? x k) (sym known.deref-g.ensures.value) ∙ known.element-value.is ∙ ap Some known.in-Some.is in
+    let y-is = known.element-values.is in
+    let made = known.in-Peaks in
+    let change = known.in-Ok-to_peak.field-0 in
+    inr (Peaks made.field-0 made.field-1, known.element-values.value, g, known.element-steps.is ∙ ap Some made.is, y-is, changed
+      , (change, known.to_peak.ensures.found change known.in-Ok-to_peak.is, known.pass-in-Peaks.ensures.passed it is))
+
+pub send-returns-in-Err-18-clause-told : goal.send-returns-in-Err-18-clause-told-goal
+send-returns-in-Err-18-clause-told known =
+    let steps = known.args.steps.now in
+    let old = known.args.grads in
+    let k = known.args.k in
+    let values = known.args.values.now in
+    let g = known.in-Some.field-0 in
+    let changed : get_elem? old k ≡ Some (Some g) =
+      ap (λ x. get_elem? x k) (sym known.deref-g.ensures.value) ∙ known.element-value.is ∙ ap Some known.in-Some.is in
+    let bounds : (k < length steps) × (k < length values) × (k < length old) =
+      ( (let a = known.if-k-len.is in let b = known.len.ensures.value in omega only (a, b))
+      , (let a = known.if-k-len-else-k-len.is in let b = known.len-else-k-len.ensures.value in omega only (a, b))
+      , (let a = known.if-k-len-else-k-len-2.is in let b = known.len-else-k-len-2.ensures.value in omega only (a, b)) ) in
+    let y = known.element-values.value in
+    let y-is = known.element-values.is in
+    let made = known.in-Peaks in
+    let a = made.field-1 in
+    let call = known.to_peak in
+    let error = known.in-Err-to_peak.field-0 in
+    inr (bounds, inr (Peaks made.field-0 made.field-1, y, g, known.element-steps.is ∙ ap Some made.is, y-is, changed,
+        inl (error, told-err (specs.UntoPeak steps values made.field-0 a y g) call.result error call.ensures.told known.in-Err-to_peak.is, refl)))
+
+pub send-returns-in-Peaks-clause-told : goal.send-returns-in-Peaks-clause-told-goal
+send-returns-in-Peaks-clause-told known =
+    let steps = known.args.steps.now in
+    let old = known.args.grads in
+    let k = known.args.k in
+    let values = known.args.values.now in
+    let g = known.in-Some.field-0 in
+    let changed : get_elem? old k ≡ Some (Some g) =
+      ap (λ x. get_elem? x k) (sym known.deref-g.ensures.value) ∙ known.element-value.is ∙ ap Some known.in-Some.is in
+    let bounds : (k < length steps) × (k < length values) × (k < length old) =
+      ( (let a = known.if-k-len.is in let b = known.len.ensures.value in omega only (a, b))
+      , (let a = known.if-k-len-else-k-len.is in let b = known.len-else-k-len.ensures.value in omega only (a, b))
+      , (let a = known.if-k-len-else-k-len-2.is in let b = known.len-else-k-len-2.ensures.value in omega only (a, b)) ) in
+    let y = known.element-values.value in
+    let y-is = known.element-values.is in
+    let made = known.in-Peaks in
+    let a = made.field-1 in
+    let call = known.to_peak in
+    let change = known.in-Ok-to_peak.field-0 in
+    told-map (specs.Unpassed a change old) (specs.Unsent steps values k old) known.pass-in-Peaks.result
+      (λ fault bad. inr (bounds, inr (Peaks made.field-0 made.field-1, y, g, known.element-steps.is ∙ ap Some made.is, y-is, changed,
+        inr (told-ok (specs.UntoPeak steps values made.field-0 a y g) call.result change call.ensures.told known.in-Ok-to_peak.is, change, call.ensures.found change known.in-Ok-to_peak.is, bad))))
+      known.pass-in-Peaks.ensures.told
+
+pub to_peak-returns-then-fixed-clause-found : goal.to_peak-returns-then-fixed-clause-found-goal
+to_peak-returns-then-fixed-clause-found known it is =
     ( get_or known.args.values.now known.args.x known.args.g.now
     , there known.args.values.now known.args.g.now known.args.x (let a = known.if-x-len.is in let b = known.len.ensures.value in let it : known.args.x < length known.args.values.now = omega only (a, b) in it)
     , inl (known.element-steps.is ∙ ap Some (known.fixed.ensures.yes known.if-fixed.is), grind only is))

@@ -1,11 +1,11 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
 from Rattle.gradients.specs use
-    Back, Columns, ColumnsEach, Front, Left, Multiplied, Right, Rows, RowsEach, UnpassedBack, UnpassedColumns, UnpassedColumnsEach,
-    UnpassedFront, UnpassedMap, UnpassedPair, UnpassedRows, UnpassedRowsEach
+    Back, Columns, ColumnsEach, Front, Left, Multiplied, Peaked, Right, Rows, RowsEach, UnpassedBack, UnpassedColumns, UnpassedColumnsEach,
+    UnpassedFront, UnpassedMap, UnpassedPair, UnpassedPeak, UnpassedRows, UnpassedRowsEach
 from Rattle.kernels.specs use Each, Mapped, item, number, one
-from Rattle.kernels.types use Add, Binary, Sum, Unary
+from Rattle.kernels.types use Add, Binary, fold-Fold as Fold, Sum, Unary
 from Rattle.slopes.specs use backs
-from Rattle.tapes.types use Along, Cells, Cuts, Fixed, Input, Joins, Matrices, Pairs, Product, Shaped, Step, Turned
+from Rattle.tapes.types use Along, Cells, Cuts, Fixed, Input, Joins, Matrices, Pairs, Peaks, Product, Shaped, Step, Turned
 from Rattle.tensors.specs use
     After, Combined, Folded, Joined, Passes as Succeeds, Products, Restored, Sliced, Spread, Swapped, Uncombined, Unfolded, Unjoined, Unless,
     Unmade, Unmultiplied, UnmultipliedEach, Unrestored, Unsliced, Unspread, Unswapped
@@ -96,6 +96,11 @@ ToSlice steps values axis start end step a g found =
     (x : Tensor) × (get_elem? values a ≡ Some x)
       × Wanted steps a (λ it. (it.shape ≡ x.shape) × Restored axis start end step g.shape g.values it.shape it.values) found
 
+abbrev pub ToPeak : (steps : List Step) (values : List Tensor) (axis a : ℕ) (y g : Tensor) (found : Option Tensor) → Type 0
+ToPeak steps values axis a y g found =
+    (x : Tensor) × (get_elem? values a ≡ Some x)
+      × Wanted steps a (λ it. (it.shape ≡ x.shape) × Peaked axis x.shape x.values y.shape y.values g.shape g.values it.values) found
+
 -- What an array with the change `g`, made by a step, adds to the arrays before it.
 abbrev pub Passes : (steps : List Step) (step : Step) (values : List Tensor) (y g : Tensor) (old new : Changes) → Type 0
 Passes steps Input values y g old new = new ≡ old
@@ -126,6 +131,8 @@ Passes steps (Matrices a b) values y g old new =
       × Passed a left old mid × Passed b right mid new
 Passes steps (Cuts axis start end step a) values y g old new =
     (change : Option Tensor) × ToSlice steps values axis start end step a g change × Passed a change old new
+Passes steps (Peaks axis a) values y g old new =
+    (change : Option Tensor) × ToPeak steps values axis a y g change × Passed a change old new
 
 -- The array at `k` passes its change on, if one has reached it.
 abbrev pub Sent : (steps : List Step) (values : List Tensor) (k : ℕ) (old new : Changes) → Type 0
@@ -165,6 +172,10 @@ Multiplies a b values made =
 abbrev pub Adds : (axis a : ℕ) (values : List Tensor) (made : Tensor) → Type 0
 Adds axis a values made =
     (x : Tensor) × (get_elem? values a ≡ Some x) × Folded Sum axis x.shape x.values made.shape made.values
+
+abbrev pub Picks : (op : Fold) (axis a : ℕ) (values : List Tensor) (made : Tensor) → Type 0
+Picks op axis a values made =
+    (x : Tensor) × (get_elem? values a ≡ Some x) × Folded op axis x.shape x.values made.shape made.values
 
 abbrev pub Reshapes : (a : ℕ) (shape : List ℕ) (values : List Tensor) (made : Tensor) → Type 0
 Reshapes a shape values made =
@@ -304,6 +315,11 @@ UntoSlice steps values axis start end step a g =
     Unless ((a < length values) × (a < length steps)) Mismatch
       (Unwanted steps a (λ fault. (x : Tensor) × (get_elem? values a ≡ Some x) × Unrestored axis start end step g.shape x.shape fault))
 
+abbrev pub UntoPeak : (steps : List Step) (values : List Tensor) (axis a : ℕ) (y g : Tensor) → Option Error → Type 0
+UntoPeak steps values axis a y g =
+    Unless ((a < length values) × (a < length steps)) Mismatch
+      (Unwanted steps a (λ fault. (x : Tensor) × (get_elem? values a ≡ Some x) × UnpassedPeak axis x.shape y.shape g.shape fault))
+
 -- Both changes are found before either is added.
 abbrev pub Untwo : (a b : ℕ) (one two : Option Error → Type 0) (Left-one Right-one : Option Tensor → Type 0) (old : Changes) → Option Error → Type 0
 Untwo a b one two Left-one Right-one old =
@@ -335,6 +351,8 @@ Unpasses steps (Matrices a b) values y g old =
       (ToRowsEach steps values a b g) (ToColumnsEach steps values a b g) old
 Unpasses steps (Cuts axis start end step a) values y g old =
     With (UntoSlice steps values axis start end step a g) (ToSlice steps values axis start end step a g) (λ change. Unpassed a change old)
+Unpasses steps (Peaks axis a) values y g old =
+    With (UntoPeak steps values axis a y g) (ToPeak steps values axis a y g) (λ change. Unpassed a change old)
 
 abbrev pub Unsent : (steps : List Step) (values : List Tensor) (k : ℕ) (old : Changes) → Option Error → Type 0
 Unsent steps values k old =
