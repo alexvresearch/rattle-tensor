@@ -38,7 +38,7 @@ pub fn through_left(op: Binary, a: &Tensor, b: &Tensor, y: &Tensor, g: &Tensor) 
     let left = match a.broadcast_to(y.shape().to_vec()) { Ok(it) => it, Err(error) => return Err(error) };
     let right = match b.broadcast_to(y.shape().to_vec()) { Ok(it) => it, Err(error) => return Err(error) };
     let count = left.data().len();
-    if right.data().len() != count || g.data().len() != count { return Err(Error::Mismatch); }
+    if g.data().len() != count { return Err(Error::Mismatch); }
     let cells = slopes::back_left(op, left.data(), right.data(), g.data());
     let wide = match Tensor::new(y.shape().to_vec(), cells) { Ok(it) => it, Err(error) => return Err(error) };
     wide.sum_to(a.shape().to_vec())
@@ -56,7 +56,7 @@ pub fn through_right(op: Binary, a: &Tensor, b: &Tensor, y: &Tensor, g: &Tensor)
     let left = match a.broadcast_to(y.shape().to_vec()) { Ok(it) => it, Err(error) => return Err(error) };
     let right = match b.broadcast_to(y.shape().to_vec()) { Ok(it) => it, Err(error) => return Err(error) };
     let count = left.data().len();
-    if right.data().len() != count || y.data().len() != count || g.data().len() != count { return Err(Error::Mismatch); }
+    if g.data().len() != count { return Err(Error::Mismatch); }
     let cells = slopes::back_right(op, left.data(), right.data(), y.data(), g.data());
     let wide = match Tensor::new(y.shape().to_vec(), cells) { Ok(it) => it, Err(error) => return Err(error) };
     wide.sum_to(b.shape().to_vec())
