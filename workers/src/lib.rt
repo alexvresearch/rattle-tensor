@@ -14,15 +14,15 @@ ghost { from std.Logic use ◌⊎◌ };
 ghost { from std.Path use ◌≡◌ };
 
 /// The fewest steps that are worth waking threads for.
-const LEAST: usize = 5_000_000;
+const LEAST: usize = 2_000_000;
 
 /// The fewest cells that are worth packing on several threads.
 const LEAST_PACKED: usize = 150_000;
 
 /// Threads that sleep between products, so that a product needn't start any.
 struct Crew {
-    pool: pool::Pool,
-    started: pool::Started,
+    pool: crew::Pool,
+    started: crew::Started,
 }
 
 static CREW: OnceLock<Crew> = OnceLock::new();
@@ -40,8 +40,8 @@ pub fn matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usiz
     }
     let threads = threads.min(256);
     let crew = CREW.get_or_init(|| {
-        let started = pool::Started::new();
-        Crew { pool: pool::Pool::noting(threads, &started), started }
+        let started = crew::Started::new();
+        Crew { pool: crew::Pool::noting(threads, &started), started }
     });
     if crew.pool.threads() < threads { crew.pool.grow(threads, &crew.started); }
 
@@ -62,7 +62,7 @@ pub fn matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usiz
     // Each thread takes the same number of rows, and whole fours of them.
     let height = ((rows - 1) / threads / 4 * 4).saturating_add(4).min(rows);
     let mut out = vec![0.0; rows * cols];
-    inplace::for_each_chunk_mut(
+    pieces::for_each_chunk_mut(
         &crew.pool,
         false,
         &mut out,

@@ -4,14 +4,14 @@ pub mod Outputs
 pub mod Pieces
 pub from Rattle.goal_lemmas.specs.Bridge {𝓁} use usual as default_tactic
 use Rattle.goal_lemmas.specs.Loops as loops
-use Rattle.inplace.crate.needs {𝓁} as goal
-use Rattle.inplace.specs as specs
+use Rattle.pieces.crate.needs {𝓁} as goal
+use Rattle.pieces.specs as specs
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, min
 from Rattle.goal_lemmas.specs.Bridge {𝓁} use maps_each
-from Rattle.inplace.crate.proofs.Outputs use
+from Rattle.pieces.crate.proofs.Outputs use
     chunks-count, chunks-each, cut-least, found-at, span_blocks, spans-inside, visits-maps, visits-pairs,
     visits-weaken, visits-zip
-from Rattle.inplace.crate.proofs.Pieces use
+from Rattle.pieces.crate.proofs.Pieces use
     cuts-push, each_chunk, front-cut, jobs-ran, no-items, ran-cons, visits-pieces
 from Rattle.std.contracts use
     sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden, sync-keyed_mutex-KeyedMutex-read-Hidden

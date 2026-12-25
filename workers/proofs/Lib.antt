@@ -7,7 +7,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
 from Rattle.goal_lemmas.specs.Bridge {𝓁} use maps_each
-from Rattle.inplace.specs use chunk
+from Rattle.pieces.specs use chunk
 from Rattle.kernels.specs.Sums use same-chain
 from Rattle.kernels.types use product-Panel as Panel
 from RattleIeee.Float use Float

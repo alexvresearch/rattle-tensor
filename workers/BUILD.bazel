@@ -6,10 +6,10 @@ rattle_library(
     logic = "@rattle//compiler:front_logic",
     visibility = ["//visibility:public"],
     deps = [
-        "//inplace",
+        "//crew",
         "//kernels",
+        "//pieces",
         "@rattle//compiler/lemmas/goals:goal_lemmas",
-        "@rattle//compiler/pool",
         "@rattle//library/std",
     ],
 )

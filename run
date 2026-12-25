@@ -44,7 +44,7 @@ case "${1-example}" in
                 tar --no-same-owner --warning=no-unknown-keyword -xf -
                 . ./crates.sh
                 cp "$RATTLE_HOME/cache/MODULE.bazel.lock" .
-                # The worker pool loads a test rule from a package that the
+                # The lemma library loads a test rule from a package that the
                 # image omits. Give a copy of the toolchain an empty one.
                 mkdir -p "$work/toolchain"
                 for entry in "$RATTLE_HOME"/*; do

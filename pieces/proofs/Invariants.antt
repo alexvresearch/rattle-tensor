@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
-use Rattle.inplace.crate.given {𝓁} as goal
-use Rattle.inplace.specs as specs
+use Rattle.pieces.crate.given {𝓁} as goal
+use Rattle.pieces.specs as specs
 from Rattle.std.contracts use
     sync-keyed_mutex-KeyedMutex-kept_invariants-Hidden, sync-keyed_mutex-KeyedMutex-read-Hidden
 from Prim.Native.Nat use ◌+◌, ◌≤◌

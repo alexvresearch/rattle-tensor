@@ -1,12 +1,15 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
 load("@rattle//bazel:rules.bzl", "rattle_library")
 
 rattle_library(
-    name = "inplace",
+    name = "crew",
+    const_eval = True,
     logic = "@rattle//compiler:front_logic",
     visibility = ["//visibility:public"],
     deps = [
         "@rattle//compiler/lemmas/goals:goal_lemmas",
-        "@rattle//compiler/pool",
         "@rattle//library/std",
     ],
 )

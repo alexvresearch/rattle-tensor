@@ -1,7 +1,7 @@
 //! Slice work by parts on the worker pool, with contracts for every value
 //! that is returned or left in place.
 
-ghost { from Rattle.pool.specs.Map use Maps };
+ghost { from Rattle.crew.specs.Map use Maps };
 ghost { from RattleLemmas.Lists use flat_map };
 ghost { from RattleLemmas.Quantifiers use All, AllZip };
 ghost { from RattleOwnership.References use MutValue };
@@ -138,7 +138,7 @@ fn run_job<'a, T, W: Work<T>>(job: &KeyedMutex<Job<'a, T, W>>)
 /// Work on each part of `width` items once, on any thread.
 #[partial]
 #[never_panics]
-fn run<T: Send, W: Work<T> + Sync>(workers: &pool::Pool, serial: bool, input: &mut [T], width: usize, work: &W)
+fn run<T: Send, W: Work<T> + Sync>(workers: &crew::Pool, serial: bool, input: &mut [T], width: usize, work: &W)
     requires positive { 0 < width }
     requires ready { (index start : ℕ) (part : List T) → start + length part ≤ length input.old → W-Work.ready work.now index start part }
     requires never_panics { (call : _) (it : _) (index : _) (start : _) (part : _) → W-Work.run-allows call it index start part panic → ⊥ }
@@ -160,7 +160,7 @@ fn run<T: Send, W: Work<T> + Sync>(workers: &pool::Pool, serial: bool, input: &m
 /// Work on each part of `width` items once, on any thread, for work that may panic.
 /// It starts threads of its own, so it suits long work.
 #[partial]
-fn run_aside<T: Send, W: Work<T> + Sync>(workers: &pool::Pool, serial: bool, input: &mut [T], width: usize, work: &W)
+fn run_aside<T: Send, W: Work<T> + Sync>(workers: &crew::Pool, serial: bool, input: &mut [T], width: usize, work: &W)
     requires positive { 0 < width }
     requires ready { (index start : ℕ) (part : List T) → start + length part ≤ length input.old → W-Work.ready work.now index start part }
     ensures { specs.Ran (W-Work.gives work.now) width 0 0 input.old input.new }
@@ -199,7 +199,7 @@ impl<'a, T, F: Fn<0>(usize, &mut [T])> Work<T> for EachPart<'a, F> {
 #[partial]
 #[never_panics]
 pub fn for_each_chunk_mut<T: Send, F: Drop + Fn<0>(usize, &mut [T]) + Sync>(
-    workers: &pool::Pool,
+    workers: &crew::Pool,
     serial: bool,
     input: &mut [T],
     width: usize,
@@ -216,7 +216,7 @@ pub fn for_each_chunk_mut<T: Send, F: Drop + Fn<0>(usize, &mut [T]) + Sync>(
 /// Give `f` each part of `width` items and its index, on any thread. `f` may panic.
 #[partial]
 pub fn for_each_chunk_aside<T: Send, F: Drop + Fn<0>(usize, &mut [T]) + Sync>(
-    workers: &pool::Pool,
+    workers: &crew::Pool,
     serial: bool,
     input: &mut [T],
     width: usize,
@@ -271,7 +271,7 @@ impl<'a, T, F: Fn<0>(usize, &mut T)> Work<T> for EachItem<'a, F> {
 #[partial]
 #[never_panics]
 pub fn visit_mut<T: Send, F: Drop + Fn<0>(usize, &mut T) + Sync>(
-    workers: &pool::Pool,
+    workers: &crew::Pool,
     width: usize,
     input: &mut [T],
     f: F,
@@ -289,7 +289,7 @@ pub fn visit_mut<T: Send, F: Drop + Fn<0>(usize, &mut T) + Sync>(
 #[partial]
 #[never_panics]
 pub fn for_each_mut<T: Send, F: Drop + Fn<0>(&mut T) + Sync>(
-    workers: &pool::Pool,
+    workers: &crew::Pool,
     width: usize,
     input: &mut [T],
     f: F,
@@ -316,7 +316,7 @@ pub fn for_each_mut<T: Send, F: Drop + Fn<0>(&mut T) + Sync>(
 #[partial]
 #[never_panics]
 pub fn map_into<'a, T: Sync, U: Send + Drop, F: Drop + Fn<0>(&'a T) -> U + Sync>(
-    workers: &pool::Pool,
+    workers: &crew::Pool,
     width: usize,
     inputs: &'a [T],
     outputs: &mut [U],
@@ -356,7 +356,7 @@ pub fn map_into<'a, T: Sync, U: Send + Drop, F: Drop + Fn<0>(&'a T) -> U + Sync>
 #[partial]
 #[never_panics]
 pub fn zip_map_into<'a, 'b, A: Sync, B: Sync, U: Send + Drop, F: Drop + Fn<0>(&'a A, &'b B) -> U + Sync>(
-    workers: &pool::Pool,
+    workers: &crew::Pool,
     width: usize,
     left: &'a [A],
     right: &'b [B],
@@ -423,7 +423,7 @@ fn chunks<'a, T>(input: &'a [T], width: usize) -> Vec<(usize, &'a [T])>
 #[partial]
 #[never_panics]
 pub fn map_chunks<'a, T: Sync, U: Send + Drop, F: Drop + Fn<0>(usize, &'a [T]) -> U + Sync>(
-    workers: &pool::Pool,
+    workers: &crew::Pool,
     input: &'a [T],
     width: usize,
     f: F,
@@ -513,7 +513,7 @@ fn join<U: Drop>(parts: Vec<Vec<U>>) -> Vec<U>
 #[partial]
 #[never_panics]
 pub fn map_windows<'a, T: Sync, U: Send + Drop, F: Drop + Fn<0>(usize, &'a [T]) -> U + Sync>(
-    workers: &pool::Pool,
+    workers: &crew::Pool,
     size: usize,
     input: &'a [T],
     width: usize,

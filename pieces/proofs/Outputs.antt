@@ -1,7 +1,7 @@
 -- What the outputs of each job say about the whole input.
 mod Outputs where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, min
-from Rattle.inplace.specs use Chunks, MapsChunks, MapsCount, MapsPairs, Spans, Visits, chunk
+from Rattle.pieces.specs use Chunks, MapsChunks, MapsCount, MapsPairs, Spans, Visits, chunk
 from RattleGenerated.Prelude use None, Some
 from RattleLemmas.Lists use flat_map
 from RattleLemmas.Proofs.Quantifiers use All-cons, All-nil

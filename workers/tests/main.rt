@@ -1,3 +1,5 @@
+use std::thread;
+use std::time::Duration;
 use workers::matmul;
 
 fn numbers(count: usize, seed: usize) -> Vec<f64> {
@@ -23,5 +25,20 @@ fn main() {
             assert_eq!(matmul(&a, &b, rows, inner, cols, threads), one);
         }
     }
+    // Idle threads look for work before they sleep. The pauses end before, about
+    // when and after they do, while several callers share them.
+    thread::scope(|scope| {
+        for caller in 0..6usize {
+            scope.spawn(move || {
+                let (rows, inner, cols) = (129 + caller, 131, 133 - caller);
+                let (a, b) = (numbers(rows * inner, caller), numbers(inner * cols, 11));
+                let one = kernels::matmul(&a, &b, rows, inner, cols);
+                for turn in 0..200usize {
+                    assert_eq!(matmul(&a, &b, rows, inner, cols, 2 + turn % 9), one);
+                    thread::sleep(Duration::from_micros((turn * 37 % 800) as u64));
+                }
+            });
+        }
+    });
     println!("workers ok");
 }

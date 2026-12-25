@@ -133,9 +133,11 @@ against small numeric steps.
 
 `matmul` works on twelve columns and four rows at a time with vector
 instructions. `matmul_on` packs the right matrix once and splits the rows over
-threads, which write straight into the result. The threads sleep between
-products, so later calls don't start them again. Small matrices, such as
-128 x 128, stay on one thread, because waking threads costs more than it saves.
+threads, which write straight into the result. The threads stay
+between products. An idle one looks for work for a moment, about 0.4 ms, before
+it sleeps, so that products in a row needn't wake it. A product after a longer
+pause has to, and takes about 0.1 ms more. Small matrices, such as
+96 x 96, stay on one thread, because waking threads would cost more than it saves.
 
 These are the best times for square matrices on an AMD Ryzen 9 5900XT with
 Debian 13 under WSL 2. Other machines will differ. NumPy is version 2.2.4 with
@@ -147,9 +149,9 @@ that it keeps its memory between runs.
 | --- | ---: | ---: | ---: | ---: |
 | 8 x 8 | 0.1 µs | 0.9 µs | 0.1 µs | 1.0 µs |
 | 64 x 64 | 7.7 µs | 10.4 µs | 7.8 µs | 10.4 µs |
-| 256 x 256 | 0.48 ms | 0.51 ms | 0.19 ms | 85.1 µs |
-| 512 x 512 | 3.87 ms | 4.13 ms | 0.78 ms | 0.64 ms |
-| 1024 x 1024 | 32 ms | 33 ms | 5.66 ms | 5.22 ms |
+| 256 x 256 | 0.48 ms | 0.51 ms | 0.10 ms | 85.1 µs |
+| 512 x 512 | 3.87 ms | 4.13 ms | 0.63 ms | 0.64 ms |
+| 1024 x 1024 | 32 ms | 33 ms | 5.59 ms | 5.22 ms |
 
 `matmul_each` on stacks of square matrices, on one thread:
 

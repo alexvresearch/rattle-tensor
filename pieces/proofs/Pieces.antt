@@ -1,8 +1,8 @@
 -- What the work on each piece says about the whole slice.
 mod Pieces where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, min
-from Rattle.inplace.specs use Cuts, EachChunk, Piece, Ran, Visits, chunk
-from Rattle.inplace.crate.proofs.Outputs use chunk-first, chunk-next
+from Rattle.pieces.specs use Cuts, EachChunk, Piece, Ran, Visits, chunk
+from Rattle.pieces.crate.proofs.Outputs use chunk-first, chunk-next
 from RattleLemmas.Proofs.Quantifiers use All-cons, All-head, All-nil, All-tail
 from RattleLemmas.Quantifiers use All, AllZip
 from RattleOwnership.References use MutValue
