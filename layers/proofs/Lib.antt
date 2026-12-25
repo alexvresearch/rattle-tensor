@@ -1,5 +1,6 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+pub mod Images
 use Rattle.layers.crate.needs {𝓁} as goal
 use Rattle.layers.specs as specs
 use Rattle.kernels.specs as kernel_specs

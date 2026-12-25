@@ -1,0 +1,131 @@
+-- What the steps of a convolution come to for each cell.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.kernels.specs use chain, item, number
+from Rattle.layers.specs use blank, framed
+from Rattle.shapes.specs use Inside, cells, place
+from Rattle.tensors.specs use Restored, Sliced, Swapped, Windowed
+from RattleIeee.Arithmetic use mul_add
+from RattleIeee.Float use Float, binary64
+from native.Bool use ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use get_or, length, set
+from native.Nat use div-add-mod, div-lt_iff_lt-mul, mod-lt
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+pub inside-none : Inside [] []
+inside-none = (refl, λ k less. absurd (let no : ⊥ = omega only less in no))
+
+pub inside-more : (size i : ℕ) (sizes index : List ℕ) → i < size → Inside sizes index → Inside (size ∷ sizes) (i ∷ index)
+inside-more size i sizes index less rest = (ap suc rest.0, each)
+  where
+    each : (k : ℕ) → k < length (size ∷ sizes) → get_or (i ∷ index) k 0 < get_or (size ∷ sizes) k 0
+    each zero _ = less
+    each (suc k) small = rest.1 k (omega only small)
+
+pub inside-4 : (a b c d i j k l : ℕ) → i < a → j < b → k < c → l < d → Inside (a ∷ b ∷ c ∷ d ∷ []) (i ∷ j ∷ k ∷ l ∷ [])
+inside-4 a b c d i j k l p q r s =
+    inside-more a i (b ∷ c ∷ d ∷ []) (j ∷ k ∷ l ∷ []) p
+      (inside-more b j (c ∷ d ∷ []) (k ∷ l ∷ []) q (inside-more c k (d ∷ []) (l ∷ []) r (inside-more d l [] [] s inside-none)))
+
+pub inside-6 : (a b c d e f i j k l m n : ℕ) → i < a → j < b → k < c → l < d → m < e → n < f
+    → Inside (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ []) (i ∷ j ∷ k ∷ l ∷ m ∷ n ∷ [])
+inside-6 a b c d e f i j k l m n p q r s t u =
+    inside-more a i (b ∷ c ∷ d ∷ e ∷ f ∷ []) (j ∷ k ∷ l ∷ m ∷ n ∷ []) p
+      (inside-more b j (c ∷ d ∷ e ∷ f ∷ []) (k ∷ l ∷ m ∷ n ∷ []) q (inside-4 c d e f k l m n r s t u))
+
+framed-in : (edge len : ℕ) (cell : ℕ → Float) (y : ℕ) → edge ≤ y → y < edge + len → framed edge len cell y ≡ cell (y - edge)
+framed-in edge len cell y from less =
+    ap (λ it. cond it blank (cond (ltb (y - edge) len) (cell (y - edge)) blank)) ((ltb-eq-false_iff y edge).1 from)
+      ∙ ap (λ it. cond it (cell (y - edge)) blank) ((ltb-eq-true_iff (y - edge) len).1 (omega only (from, less)))
+
+framed-before : (edge len : ℕ) (cell : ℕ → Float) (y : ℕ) → y < edge → framed edge len cell y ≡ blank
+framed-before edge len cell y less =
+    ap (λ it. cond it blank (cond (ltb (y - edge) len) (cell (y - edge)) blank)) ((ltb-eq-true_iff y edge).1 less)
+
+framed-after : (edge len : ℕ) (cell : ℕ → Float) (y : ℕ) → edge + len ≤ y → framed edge len cell y ≡ blank
+framed-after edge len cell y far =
+    ap (λ it. cond it blank (cond (ltb (y - edge) len) (cell (y - edge)) blank)) ((ltb-eq-false_iff y edge).1 (omega only far))
+      ∙ ap (λ it. cond it (cell (y - edge)) blank) ((ltb-eq-false_iff (y - edge) len).1 (omega only far))
+
+-- Zeros before and after axis 2, and then axis 3.
+pub rows-framed : (b c h w edge last : ℕ) (values out : List Float)
+    → Restored 2 edge (edge + h) 1 (b ∷ c ∷ h ∷ w ∷ []) values (b ∷ c ∷ last ∷ w ∷ []) out
+    → (n ch y z : ℕ) → n < b → ch < c → y < last → z < w
+    → item out (place (b ∷ c ∷ last ∷ w ∷ []) (n ∷ ch ∷ y ∷ z ∷ []))
+        ≡ framed edge h (λ y. item values (place (b ∷ c ∷ h ∷ w ∷ []) (n ∷ ch ∷ y ∷ z ∷ []))) y
+rows-framed b c h w edge last values out (_, _, count, steps, _, kept, zeros) n ch y z nb cc yl zw =
+    let cell : ℕ → Float = λ y. item values (place (b ∷ c ∷ h ∷ w ∷ []) (n ∷ ch ∷ y ∷ z ∷ [])) in
+    let cases : ((edge ≤ y) × (y < edge + h)) ⊎ ((y < edge) ⊎ (edge + h ≤ y)) = omega in
+    let empty : (y < edge) ⊎ (edge + h ≤ y) → item out (place (b ∷ c ∷ last ∷ w ∷ []) (n ∷ ch ∷ y ∷ z ∷ [])) ≡ blank =
+      λ off. zeros (n ∷ ch ∷ y ∷ z ∷ []) (inside-4 b c last w n ch y z nb cc yl zw)
+        (λ k less is. let some = (steps k).0 less in omega only (some, is, off)) in
+    elim cases [
+      | inl (from, less) ↦
+          let there : edge + (y - edge) * 1 ≡ y = omega only from in
+          ap (λ it. item out (place (b ∷ c ∷ last ∷ w ∷ []) (n ∷ ch ∷ it ∷ z ∷ []))) (sym there)
+            ∙ kept (n ∷ ch ∷ (y - edge) ∷ z ∷ []) (inside-4 b c h w n ch (y - edge) z nb cc (omega only (from, less)) zw)
+            ∙ sym (framed-in edge h cell y from less)
+      | inr (inl less) ↦ empty (inl less) ∙ sym (framed-before edge h cell y less)
+      | inr (inr far) ↦ empty (inr far) ∙ sym (framed-after edge h cell y far)
+      ]
+
+pub columns-framed : (b c h w edge last : ℕ) (values out : List Float)
+    → Restored 3 edge (edge + w) 1 (b ∷ c ∷ h ∷ w ∷ []) values (b ∷ c ∷ h ∷ last ∷ []) out
+    → (n ch y z : ℕ) → n < b → ch < c → y < h → z < last
+    → item out (place (b ∷ c ∷ h ∷ last ∷ []) (n ∷ ch ∷ y ∷ z ∷ []))
+        ≡ framed edge w (λ z. item values (place (b ∷ c ∷ h ∷ w ∷ []) (n ∷ ch ∷ y ∷ z ∷ []))) z
+columns-framed b c h w edge last values out (_, _, count, steps, _, kept, zeros) n ch y z nb cc yh zl =
+    let cell : ℕ → Float = λ z. item values (place (b ∷ c ∷ h ∷ w ∷ []) (n ∷ ch ∷ y ∷ z ∷ [])) in
+    let cases : ((edge ≤ z) × (z < edge + w)) ⊎ ((z < edge) ⊎ (edge + w ≤ z)) = omega in
+    let empty : (z < edge) ⊎ (edge + w ≤ z) → item out (place (b ∷ c ∷ h ∷ last ∷ []) (n ∷ ch ∷ y ∷ z ∷ [])) ≡ blank =
+      λ off. zeros (n ∷ ch ∷ y ∷ z ∷ []) (inside-4 b c h last n ch y z nb cc yh zl)
+        (λ k less is. let some = (steps k).0 less in omega only (some, is, off)) in
+    elim cases [
+      | inl (from, less) ↦
+          let there : edge + (z - edge) * 1 ≡ z = omega only from in
+          ap (λ it. item out (place (b ∷ c ∷ h ∷ last ∷ []) (n ∷ ch ∷ y ∷ it ∷ []))) (sym there)
+            ∙ kept (n ∷ ch ∷ y ∷ (z - edge) ∷ []) (inside-4 b c h w n ch y (z - edge) nb cc yh (omega only (from, less)))
+            ∙ sym (framed-in edge w cell z from less)
+      | inr (inl less) ↦ empty (inl less) ∙ sym (framed-before edge w cell z less)
+      | inr (inr far) ↦ empty (inr far) ∙ sym (framed-after edge w cell z far)
+      ]
+
+-- The four steps of `patches`, for each cell of each window.
+pub patch-cell : (b c h w down along kr kc step : ℕ) (values one two three out : List Float)
+    → Windowed 2 kr step (b ∷ c ∷ h ∷ w ∷ []) values (b ∷ c ∷ down ∷ w ∷ kr ∷ []) one
+    → Windowed 3 kc step (b ∷ c ∷ down ∷ w ∷ kr ∷ []) one (b ∷ c ∷ down ∷ along ∷ kr ∷ kc ∷ []) two
+    → Swapped 1 2 (b ∷ c ∷ down ∷ along ∷ kr ∷ kc ∷ []) two (b ∷ down ∷ c ∷ along ∷ kr ∷ kc ∷ []) three
+    → Swapped 2 3 (b ∷ down ∷ c ∷ along ∷ kr ∷ kc ∷ []) three (b ∷ down ∷ along ∷ c ∷ kr ∷ kc ∷ []) out
+    → (n r z ch i j : ℕ) → n < b → r < down → z < along → ch < c → i < kr → j < kc → j + z * step < w
+    → item out (place (b ∷ down ∷ along ∷ c ∷ kr ∷ kc ∷ []) (n ∷ r ∷ z ∷ ch ∷ i ∷ j ∷ []))
+        ≡ item values (place (b ∷ c ∷ h ∷ w ∷ []) (n ∷ ch ∷ (i + r * step) ∷ (j + z * step) ∷ []))
+patch-cell b c h w down along kr kc step values one two three out first second third fourth n r z ch i j nb rd za cc ik jk room =
+    fourth.3 (n ∷ r ∷ z ∷ ch ∷ i ∷ j ∷ []) (inside-6 b down along c kr kc n r z ch i j nb rd za cc ik jk)
+      ∙ third.3 (n ∷ r ∷ ch ∷ z ∷ i ∷ j ∷ []) (inside-6 b down c along kr kc n r ch z i j nb rd cc za ik jk)
+      ∙ second.6 (n ∷ ch ∷ r ∷ z ∷ i ∷ j ∷ []) (inside-6 b c down along kr kc n ch r z i j nb cc rd za ik jk)
+      ∙ first.6 (n ∷ ch ∷ r ∷ (j + z * step) ∷ i ∷ [])
+          (inside-more b n (c ∷ down ∷ w ∷ kr ∷ []) (ch ∷ r ∷ (j + z * step) ∷ i ∷ []) nb
+            (inside-4 c down w kr ch r (j + z * step) i cc rd room ik))
+
+pub chain-same : (a b c d : ℕ → Float) (n : ℕ) → ((k : ℕ) → k < n → (number (a k) ≡ number (c k)) × (number (b k) ≡ number (d k)))
+    → chain a b n ≡ chain c d n
+chain-same a b c d zero each = refl
+chain-same a b c d (suc n) each =
+    let here = each n omega in
+    let before : chain a b n ≡ chain c d n = chain-same a b c d n (λ k less. each k (omega only less)) in
+    ap₂ (λ x y. mul_add binary64 x y (chain a b n)) here.0 here.1
+      ∙ ap (mul_add binary64 (number (c n)) (number (d n))) before
+
+-- The place `k` in a row of windows as a channel, a row and a column.
+pub parted : (c kr kc k : ℕ) → 0 < kr → 0 < kc → k < c * kr * kc
+    → (k / kc / kr < c) × (k / kc % kr < kr) × (k % kc < kc) × ((k / kc / kr * kr + k / kc % kr) * kc + k % kc ≡ k)
+parted c kr kc k some-rows some-columns less =
+    let one = (div-lt_iff_lt-mul some-columns).1 less in
+    let two = (div-lt_iff_lt-mul some-rows).1 one in
+    let outer = div-add-mod k kc in
+    let inner = div-add-mod (k / kc) kr in
+    let whole : k / kc / kr * kr + k / kc % kr ≡ k / kc = omega only inner in
+    ( two, mod-lt (k / kc) some-rows, mod-lt k some-columns
+    , ap (λ it. it * kc + k % kc) whole ∙ (let it : k / kc * kc + k % kc ≡ k = omega only outer in it) )

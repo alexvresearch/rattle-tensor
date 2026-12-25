@@ -15,6 +15,8 @@ from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64, neg
 from RattleIntegers.Integer use pos
 from native.List use drop, get_elem?, get_or, length, set, take
+from native.Bool use ltb
+from std.Bool use cond
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
@@ -185,6 +187,13 @@ abbrev pub Unshared : (shape : List ℕ) → Option Error → Type 0
 Unshared shape = Unless (1 < length shape) Mismatch (Unless (Folds 1 shape × Counts shape) Shape Passes)
 
 -- ---- Images
+
+abbrev pub blank : Float
+blank = of_bits binary64 0
+
+-- One axis between `edge` blank places: a zero outside, and else the cell.
+abbrev pub framed : (edge len : ℕ) (cell : ℕ → Float) (y : ℕ) → Float
+framed edge len cell y = cond (ltb y edge) blank (cond (ltb (y - edge) len) (cell (y - edge)) blank)
 
 abbrev pub Viewed : (axis size step a : ℕ) (old new : Tape) (at : ℕ) → Type 0
 Viewed axis size step a old new at =
