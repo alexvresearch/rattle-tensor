@@ -4,10 +4,11 @@
 #![total]
 
 use std::mem;
+use std::num::MaybeNan;
 
 ghost { use Rattle.kernels.specs as kernel_specs };
 ghost { use Rattle.shapes.specs as shape_specs };
-ghost { from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌, ◌≤◌ };
+ghost { from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌ };
 ghost { from RattleGenerated.Prelude use None, Some };
 ghost { from native.List use get_or, length, replicate };
 ghost { from std.Bool use false, true };
@@ -240,4 +241,98 @@ fn source(j: usize, count: usize, start: usize, step: usize) -> Option<usize>
     if j < start || (j - start) % step != 0 { return None; }
     let k = (j - start) / step;
     if k < count { Some(k) } else { None }
+}
+
+/// Add up windows that overlap. Each of `outer` blocks of `values` has `count`
+/// windows of `inner` rows with `size` cells. Window `k` starts at `k * step`, and
+/// each place of the result is the sum of the cells there, one for each window that
+/// reaches it, from the first window to the last.
+#[allow(clippy::too_many_arguments)]
+pub fn overlap(values: &[f64], outer: usize, count: usize, inner: usize, size: usize, len: usize, step: usize) -> Vec<f64>
+    requires some { 0 < size }
+    requires step { 0 < step }
+    requires full { length values.now ≡ outer * (count * (inner * size)) }
+    requires block { inner * size < 2 ^ 64 }
+    requires fits { count * (inner * size) < 2 ^ 64 }
+    ensures { specs.Overlapped values.now outer count inner size len step result }
+{
+    let wide = inner * size;
+    let width = count * wide;
+    let mut out = Vec::new();
+    let mut o = 0usize;
+    while o < outer {
+        overlap_block(values, o * width, count, inner, wide, size, len, step, &mut out);
+        o += 1;
+    }
+    out
+}
+
+/// Append one block of `overlap`. Its windows start at `base` in `values`.
+#[allow(clippy::too_many_arguments)]
+fn overlap_block(values: &[f64], base: usize, count: usize, inner: usize, wide: usize, size: usize, len: usize, step: usize, out: &mut Vec<f64>)
+    requires some { 0 < size }
+    requires step { 0 < step }
+    requires wide { wide ≡ inner * size }
+    requires block { base + wide < 2 ^ 64 }
+    requires inside { base + count * wide ≤ length values.now }
+    ensures {
+        (more : _) × (out.new ≡ out.old ++ more)
+          × specs.Grid (λ l r it. kernel_specs.number it ≡ specs.overlapped (specs.window_cell values.now base wide size r) size step l count) len inner more
+    }
+{
+    let mut l = 0usize;
+    while l < len {
+        overlap_row(values, base, count, inner, wide, size, l, step, out);
+        l += 1;
+    }
+}
+
+/// Append the sums at place `at` of each of the `inner` rows.
+#[allow(clippy::too_many_arguments)]
+fn overlap_row(values: &[f64], base: usize, count: usize, inner: usize, wide: usize, size: usize, at: usize, step: usize, out: &mut Vec<f64>)
+    requires some { 0 < size }
+    requires step { 0 < step }
+    requires wide { wide ≡ inner * size }
+    requires block { base + wide < 2 ^ 64 }
+    requires inside { base + count * wide ≤ length values.now }
+    ensures {
+        (more : _) × (out.new ≡ out.old ++ more)
+          × kernel_specs.Each (λ r. specs.overlapped (specs.window_cell values.now base wide size r) size step at count) inner more
+    }
+{
+    let (first, last) = reaching(count, size, at, step);
+    let mut r = 0usize;
+    while r < inner {
+        out.push(overlap_cell(values, base + r * size, count, wide, size, at, step, first, last));
+        r += 1;
+    }
+}
+
+/// The sum at place `at` of the windows from `first` to before `last`, whose cells
+/// are `wide` apart from `base` on.
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn overlap_cell(values: &[f64], base: usize, count: usize, wide: usize, size: usize, at: usize, step: usize, first: usize, last: usize) -> f64
+    requires reached { specs.Reached count size at step first last }
+    requires inside { (k j : ℕ) → k < count → j < size → base + k * wide + j < length values.now }
+    ensures { kernel_specs.number result ≡ specs.overlapped (λ k j. kernel_specs.item values.now (base + k * wide + j)) size step at count }
+{
+    let mut total = MaybeNan::new(0.0);
+    let mut k = first;
+    while k < last {
+        total = total + MaybeNan::new(values[base + k * wide + (at - k * step)]);
+        k += 1;
+    }
+    f64::from_bits(total.to_bits())
+}
+
+/// The first window that reaches `at`, and the first one after it that starts later.
+fn reaching(count: usize, size: usize, at: usize, step: usize) -> (usize, usize)
+    requires some { 0 < size }
+    requires step { 0 < step }
+    ensures { specs.Reached count size at step result.0 result.1 }
+{
+    let first = if at < size { 0 } else { (at - size) / step + 1 };
+    let last = at / step;
+    (first, if last < count { last + 1 } else { count })
 }

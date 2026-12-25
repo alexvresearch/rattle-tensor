@@ -1,12 +1,13 @@
 pub mod Covering
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
-from Rattle.kernels.specs use item
+from Rattle.kernels.specs use first, item, next, number
+from Rattle.kernels.types use Sum
 from Rattle.shapes.specs use cells
 from RattleGenerated.Prelude use None, Option, Some
 from RattleIeee.Bits use of_bits
 from RattleIeee.Float use Float, binary64
-from native.Bool use eqb
+from native.Bool use eqb, ltb
 from native.List use drop, length, replicate, take
 from std.Bool use cond
 from std.List use List, [], ◌∷◌, ◌++◌
@@ -102,3 +103,37 @@ Scattered values outer count inner len start step out =
           → item out (o * (len * inner) + ((start + k * step) * inner + i)) ≡ item values (o * (count * inner) + (k * inner + i)))
       × ((o j i : ℕ) → o < outer → j < len → i < inner → ((k : ℕ) → k < count → j ≡ start + k * step → ⊥)
           → item out (o * (len * inner) + (j * inner + i)) ≡ nothing)
+
+-- ---- Windows that overlap
+
+-- A cell of window `k` in row `r`.
+abbrev pub window_cell : (values : List Float) (base wide size r : ℕ) → (k j : ℕ) → Float
+window_cell values base wide size r k j = item values (base + r * size + k * wide + j)
+
+-- The sum over the first `count` windows of the cells at place `at`. Window `k`
+-- covers the places from `k * step` to before `k * step + size`, and one that
+-- doesn't cover `at` adds nothing.
+abbrev pub overlapped : (cell : ℕ → ℕ → Float) (size step at : ℕ) (count : ℕ) → Float
+overlapped cell size step at zero = first Sum
+overlapped cell size step at (suc k) =
+    cond (ltb at (k * step)) (overlapped cell size step at k)
+      (cond (ltb at (k * step + size)) (next Sum (overlapped cell size step at k) (cell k (at - k * step))) (overlapped cell size step at k))
+
+-- The windows from `first` to before `last` cover `at`, and no other does.
+abbrev pub Reached : (count size at step first last : ℕ) → Type 0
+Reached count size at step first last =
+    (last ≤ count) × ((k : ℕ) → k < first → k * step + size ≤ at)
+      × ((k : ℕ) → first ≤ k → k < last → (k * step ≤ at) × (at < k * step + size))
+      × ((k : ℕ) → last ≤ k → k < count → at < k * step)
+
+-- `n` rows of `width` cells, each with what `P` says for its row and place.
+abbrev pub Grid : (P : ℕ → ℕ → Float → Type 0) (n width : ℕ) (list : List Float) → Type 0
+Grid P n width list =
+    (length list ≡ n * width) × ((a b : ℕ) → a < n → b < width → P a b (item list (a * width + b)))
+
+abbrev pub Overlapped : (values : List Float) (outer count inner size len step : ℕ) (out : List Float) → Type 0
+Overlapped values outer count inner size len step out =
+    (length out ≡ outer * (len * inner))
+      × ((o l r : ℕ) → o < outer → l < len → r < inner
+          → number (item out (o * (len * inner) + (l * inner + r)))
+              ≡ overlapped (window_cell values (o * (count * (inner * size))) (inner * size) size r) size step l count)

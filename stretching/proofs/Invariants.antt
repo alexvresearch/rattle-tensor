@@ -111,3 +111,45 @@ zeros = record {
   };
   loop-k-measure = λ now. now.count - now.k;
 }
+
+abbrev pub overlap : goal.overlap-given {0}
+overlap = record {
+  loop-o = λ now. record {
+    inside : now.o ≤ now.outer;
+    done : specs.Grid (λ o b it. (l r : ℕ) → l < now.len → r < now.inner → b ≡ l * now.inner + r
+      → kernel_specs.number it ≡ specs.overlapped (specs.window_cell now.values.now (o * now.width) now.wide now.size r) now.size now.step l now.count)
+      now.o (now.len * now.inner) now.out;
+  };
+  loop-o-measure = λ now. now.outer - now.o;
+}
+
+abbrev pub overlap_block : goal.overlap_block-given {0}
+overlap_block = record {
+  loop-l = λ now. record {
+    inside : now.l ≤ now.len;
+    done : (more : _) × (now.out.old ≡ now.args.out.old ++ more)
+      × specs.Grid (λ l r it. kernel_specs.number it
+          ≡ specs.overlapped (specs.window_cell now.values.now now.base now.wide now.size r) now.size now.step l now.count) now.l now.inner more;
+  };
+  loop-l-measure = λ now. now.len - now.l;
+}
+
+abbrev pub overlap_row : goal.overlap_row-given {0}
+overlap_row = record {
+  loop-r = λ now. record {
+    inside : now.r ≤ now.inner;
+    done : (more : _) × (now.out.old ≡ now.args.out.old ++ more)
+      × kernel_specs.Each (λ r. specs.overlapped (specs.window_cell now.values.now now.base now.wide now.size r) now.size now.step now.at now.count) now.r more;
+  };
+  loop-r-measure = λ now. now.inner - now.r;
+}
+
+abbrev pub overlap_cell : goal.overlap_cell-given {0}
+overlap_cell = record {
+  loop-k = λ now. record {
+    from : now.first ≤ now.k;
+    end : (now.k ≤ now.last) ⊎ (now.k ≡ now.first);
+    done : now.total ≡ specs.overlapped (λ k j. kernel_specs.item now.values.now (now.base + k * now.wide + j)) now.size now.step now.at now.k;
+  };
+  loop-k-measure = λ now. now.last - now.k;
+}

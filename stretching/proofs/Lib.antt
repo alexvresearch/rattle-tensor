@@ -6,13 +6,15 @@ use Rattle.kernels.specs as kernel_specs
 use Rattle.shapes.specs as shape_specs
 from Rattle.shapes.specs.Places use cells-next, place-inside, place-next
 from Rattle.stretching.specs.Covering use fits-at, fits-each, padded-long
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.kernels.types use Sum
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, is_nil, take_next
 from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
 from RattleGenerated.Prelude use None, Option, Some
-from RattleIeee.Float use Float
-from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from RattleIeee.Arithmetic use add
+from RattleIeee.Float use Float, binary64
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
 from native.Nat use add-mul, mul-div_right, mul-le-mul_right
 from native.List use
     drop, drop-drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-take, length, replicate,
@@ -1043,3 +1045,275 @@ scatter-returns known =
           at o j i less small tiny
             ∙ ap (λ it. kernel_specs.item (specs.row values (o * (count * inner)) inner it) i) (sourced-none j start step count other)
             ∙ all-same inner specs.nothing i tiny)
+
+-- ---- Windows that overlap
+
+skip-one : (cell : ℕ → ℕ → Float) (size step at k : ℕ) → (at < k * step) ⊎ (k * step + size ≤ at)
+    → specs.overlapped cell size step at (suc k) ≡ specs.overlapped cell size step at k
+skip-one cell size step at k out =
+    let old = specs.overlapped cell size step at k in
+    let new = kernel_specs.next Sum old (cell k (at - k * step)) in
+    elim out [
+      | inl before ↦ ap (λ it. cond it old (cond (ltb at (k * step + size)) new old)) ((ltb-eq-true_iff at (k * step)).1 before)
+      | inr after ↦
+          ap (λ it. cond it old (cond (ltb at (k * step + size)) new old)) ((ltb-eq-false_iff at (k * step)).1 (omega only after))
+            ∙ ap (λ it. cond it new old) ((ltb-eq-false_iff at (k * step + size)).1 after)
+      ]
+
+take-one : (cell : ℕ → ℕ → Float) (size step at k : ℕ) → k * step ≤ at → at < k * step + size
+    → specs.overlapped cell size step at (suc k) ≡ kernel_specs.next Sum (specs.overlapped cell size step at k) (cell k (at - k * step))
+take-one cell size step at k from less =
+    let old = specs.overlapped cell size step at k in
+    let new = kernel_specs.next Sum old (cell k (at - k * step)) in
+    ap (λ it. cond it old (cond (ltb at (k * step + size)) new old)) ((ltb-eq-false_iff at (k * step)).1 from)
+      ∙ ap (λ it. cond it new old) ((ltb-eq-true_iff at (k * step + size)).1 less)
+
+skip-many : (cell : ℕ → ℕ → Float) (size step at a b : ℕ) → a ≤ b
+    → ((k : ℕ) → a ≤ k → k < b → (at < k * step) ⊎ (k * step + size ≤ at))
+    → specs.overlapped cell size step at b ≡ specs.overlapped cell size step at a
+skip-many cell size step at a zero less out =
+    ap (specs.overlapped cell size step at) (let it : 0 ≡ a = omega only less in it)
+skip-many cell size step at a (suc b) less out =
+    let cases : (a ≤ b) ⊎ (suc b ≡ a) = omega only less in
+    elim cases [
+      | inl more ↦
+          skip-one cell size step at b (out b more omega)
+            ∙ skip-many cell size step at a b more (λ k from small. out k from (omega only small))
+      | inr same ↦ ap (specs.overlapped cell size step at) same
+      ]
+
+pub overlap_cell-loop-k-init : goal.overlap_cell-loop-k-init-goal
+overlap_cell-loop-k-init known =
+    let cell : ℕ → ℕ → Float = λ k j. kernel_specs.item known.args.values.now (known.args.base + k * known.args.wide + j) in
+    let zero-is : known.new-total.result ≡ kernel_specs.first Sum = known.new-total.ensures.value in
+    record {
+      from = omega;
+      end = inr refl;
+      done = zero-is ∙ sym (skip-many cell known.args.size known.args.step known.args.at 0 known.args.first omega
+        (λ k _ less. inr (known.requires.reached.1 k less)));
+    }
+
+pub overlap_cell-loop-k-preserved : goal.overlap_cell-loop-k-preserved-goal
+overlap_cell-loop-k-preserved known =
+    let k = known.loop-k.k in
+    let at = known.args.at in
+    let step = known.args.step in
+    let size = known.args.size in
+    let values = known.args.values.now in
+    let cell : ℕ → ℕ → Float = λ k j. kernel_specs.item values (known.args.base + k * known.args.wide + j) in
+    let from = known.loop-k.invariant.from in
+    let test = known.loop-k-test.is in
+    let next = known.k.is in
+    let here = known.requires.reached.2 k from test in
+    let place = known.args.base + k * known.args.wide + (at - k * step) in
+    let read : known.element-values.value ≡ kernel_specs.item values place =
+      let is = known.element-values.is in
+      let some = get_elem?-eq-get_or values kernel_specs.none (at_bound values place is) in grind only (is, some) in
+    record {
+      from = omega only (from, next);
+      end = inl (omega only (test, next));
+      done = known.total.is ∙ ap (λ it. add binary64 known.loop-k.total it) known.new.ensures.value
+        ∙ ap₂ (λ x y. kernel_specs.next Sum x y) known.loop-k.invariant.done read
+        ∙ sym (take-one cell size step at k here.0 here.1)
+        ∙ ap (specs.overlapped cell size step at) (sym (next ∙ (let it : k + 1 ≡ suc k = omega in it)));
+    }
+
+pub overlap_cell-returns : goal.overlap_cell-returns-goal
+overlap_cell-returns known =
+    let k = known.loop-k.k in
+    let at = known.args.at in
+    let step = known.args.step in
+    let size = known.args.size in
+    let count = known.args.count in
+    let cell : ℕ → ℕ → Float = λ k j. kernel_specs.item known.args.values.now (known.args.base + k * known.args.wide + j) in
+    let reached = known.requires.reached in
+    let most = reached.0 in
+    let test = known.loop-k-test.is in
+    let plain : kernel_specs.number known.from_bits.result ≡ known.loop-k.total =
+      ap kernel_specs.number known.from_bits.ensures.value ∙ known.to_bits.ensures.value in
+    let cases : (k ≤ count) ⊎ (count < k) = omega in
+    plain ∙ known.loop-k.invariant.done ∙ elim cases [
+      | inl less ↦ sym (skip-many cell size step at k count less (λ n from small. inl (reached.3 n (omega only (test, from)) small)))
+      | inr past ↦
+          let first-is : k ≡ known.args.first = elim known.loop-k.invariant.end [
+              | inl room ↦ absurd (let no : ⊥ = omega only (room, past, most) in no)
+              | inr is ↦ is
+              ] in
+          skip-many cell size step at count k (omega only past) (λ n _ small. inr (reached.1 n (omega only (small, first-is))))
+      ]
+
+each-more : (gives : ℕ → Float) (n : ℕ) (list : List Float) (x : Float) → kernel_specs.Each gives n list → kernel_specs.number x ≡ gives n
+    → kernel_specs.Each gives (suc n) (list ++ x ∷ [])
+each-more gives n list x is last =
+    let one : length (x ∷ []) ≡ 1 = refl in
+    let long = length-append list (x ∷ []) in
+    let full = is.0 in
+    ( omega only (long, one, full)
+    , λ i less.
+        let cases : (i < n) ⊎ (i ≡ n) = omega only less in
+        elim cases [
+          | inl before ↦
+              ap kernel_specs.number (get_or-append list (x ∷ []) kernel_specs.none i (omega only (before, full))) ∙ is.1 i before
+          | inr same ↦
+              ap kernel_specs.number
+                  (get_or-append_right list (x ∷ []) kernel_specs.none i (omega only (same, full))
+                    ∙ ap (kernel_specs.item (x ∷ [])) (let it : i - length list ≡ 0 = omega only (same, full) in it))
+                ∙ last ∙ ap gives (sym same)
+          ])
+
+grid-more : (P : ℕ → ℕ → Float → Type 0) (n width : ℕ) (list more : List Float) → specs.Grid P n width list → length more ≡ width
+    → ((b : ℕ) → b < width → P n b (kernel_specs.item more b)) → specs.Grid P (suc n) width (list ++ more)
+grid-more P n width list more is long each =
+    let whole = length-append list more in
+    let full = is.0 in
+    let size : suc n * width ≡ n * width + width = omega in
+    ( omega only (whole, full, long, size)
+    , λ a b less small.
+        let cases : (a < n) ⊎ (a ≡ n) = omega only less in
+        elim cases [
+          | inl before ↦
+              let room = row-room a n width before in
+              subst (P a b) (sym (get_or-append list more kernel_specs.none (a * width + b) (omega only (room, small, full)))) (is.1 a b before small)
+          | inr same ↦
+              let start : a * width ≡ n * width = ap (λ it. it * width) same in
+              subst (λ it. P it b (kernel_specs.item (list ++ more) (a * width + b))) (sym same)
+                (subst (P n b)
+                  (sym (get_or-append_right list more kernel_specs.none (a * width + b) (omega only (start, full))
+                    ∙ ap (kernel_specs.item more) (let it : a * width + b - length list ≡ b = omega only (start, full) in it)))
+                  (each b small))
+          ])
+
+grid-none : (P : ℕ → ℕ → Float → Type 0) (width : ℕ) → specs.Grid P 0 width []
+grid-none P width = ((let it : 0 ≡ 0 * width = omega in it), λ a b less. absurd (let no : ⊥ = omega only less in no))
+
+pub overlap_row-loop-r-init : goal.overlap_row-loop-r-init-goal
+overlap_row-loop-r-init known = record {
+    inside = omega;
+    done = ([], sym (append-nil known.args.out.old), (refl, λ i less. absurd (let no : ⊥ = omega only less in no)));
+  }
+
+pub overlap_row-overflow_add-base : goal.overlap_row-overflow_add-base-goal
+overlap_row-overflow_add-base known =
+    let room = row-room known.loop-r.r known.args.inner known.args.size known.loop-r-test.is in
+    let wide = known.requires.wide in
+    let block = known.requires.block in
+    let words = known.wide_words.address_space in
+    let less : known.args.base + known.loop-r.r * known.args.size < 2 ^ 64 = omega only (room, wide, block) in
+    grind (less, words, known.target-width)
+
+pub overlap_row-loop-r-preserved : goal.overlap_row-loop-r-preserved-goal
+overlap_row-loop-r-preserved known =
+    let r = known.loop-r.r in
+    let done = known.loop-r.invariant.done in
+    let test = known.loop-r-test.is in
+    let next = known.r.is in
+    let gives : ℕ → Float = λ r.
+      specs.overlapped (specs.window_cell known.args.values.now known.args.base known.args.wide known.args.size r) known.args.size known.args.step known.args.at known.args.count in
+    let x = known.overlap_cell.result in
+    record {
+      inside = omega only (test, next);
+      done = ( done.0 ++ x ∷ []
+        , known.push.ensures.value ∙ ap (λ it. it ++ x ∷ []) done.1 ∙ joined known.args.out.old done.0 (x ∷ [])
+        , subst (λ n. kernel_specs.Each gives n (done.0 ++ x ∷ [])) (sym (next ∙ (let it : r + 1 ≡ suc r = omega in it)))
+            (each-more gives r done.0 x done.2 known.overlap_cell.ensures.value) );
+    }
+
+pub overlap_block-loop-l-init : goal.overlap_block-loop-l-init-goal
+overlap_block-loop-l-init known = record {
+    inside = omega;
+    done = ([], sym (append-nil known.args.out.old),
+      grid-none (λ l r it. kernel_specs.number it ≡ specs.overlapped
+        (specs.window_cell known.args.values.now known.args.base known.args.wide known.args.size r) known.args.size known.args.step l known.args.count) known.args.inner);
+  }
+
+pub overlap_block-loop-l-preserved : goal.overlap_block-loop-l-preserved-goal
+overlap_block-loop-l-preserved known =
+    let l = known.loop-l.l in
+    let done = known.loop-l.invariant.done in
+    let row = known.overlap_row.ensures.value in
+    let test = known.loop-l-test.is in
+    let next = known.l.is in
+    let P : ℕ → ℕ → Float → Type 0 = λ l r it. kernel_specs.number it ≡ specs.overlapped
+      (specs.window_cell known.args.values.now known.args.base known.args.wide known.args.size r) known.args.size known.args.step l known.args.count in
+    record {
+      inside = omega only (test, next);
+      done = ( done.0 ++ row.0
+        , row.1 ∙ ap (λ it. it ++ row.0) done.1 ∙ joined known.args.out.old done.0 row.0
+        , subst (λ n. specs.Grid P n known.args.inner (done.0 ++ row.0)) (sym (next ∙ (let it : l + 1 ≡ suc l = omega in it)))
+            (grid-more P l known.args.inner done.0 row.0 done.2 row.2.0 row.2.1) );
+    }
+
+pub overlap-overlap_block-requires-clause-block : goal.overlap-overlap_block-requires-clause-block-goal
+overlap-overlap_block-requires-clause-block known =
+    let o = known.loop-o.o in
+    let count = known.args.count in
+    let wide = known.wide.result in
+    let wide-is = known.wide.is in
+    let width-is = known.width.is in
+    let block = known.requires.block in
+    let cases : (count ≡ 0) ⊎ (1 ≤ count) = omega in
+    elim cases [
+      | inl none ↦
+          let width : known.width.result ≡ 0 = width-is ∙ ap (λ it. it * wide) none ∙ (let it : 0 * wide ≡ 0 = omega in it) in
+          let base : o * known.width.result ≡ o * 0 = ap (λ it. o * it) width in
+          omega only (base, block, wide-is)
+      | inr some ↦
+          let room = row-room o known.args.outer known.width.result known.loop-o-test.is in
+          let least : 1 * wide ≤ count * wide = mul-le-mul_right wide some in
+          let full = known.requires.full in
+          let same : known.args.outer * known.width.result ≡ known.args.outer * (count * (known.args.inner * known.args.size)) =
+            ap (λ it. known.args.outer * it) (width-is ∙ ap (λ it. count * it) wide-is) in
+          let long : length known.args.values.now < 2 ^ 64 = grind (known.wide_words.address_space, known.target-width) in
+          omega only (room, least, full, same, width-is, long)
+      ]
+
+pub overlap-overlap_block-requires-clause-inside : goal.overlap-overlap_block-requires-clause-inside-goal
+overlap-overlap_block-requires-clause-inside known =
+    let room = row-room known.loop-o.o known.args.outer known.width.result known.loop-o-test.is in
+    let full = known.requires.full in
+    let width-is = known.width.is in
+    let same : known.args.outer * known.width.result ≡ known.args.outer * (known.args.count * (known.args.inner * known.args.size)) =
+      ap (λ it. known.args.outer * it) (width-is ∙ ap (λ it. known.args.count * it) known.wide.is) in
+    omega only (room, full, same, width-is)
+
+pub overlap-loop-o-preserved : goal.overlap-loop-o-preserved-goal
+overlap-loop-o-preserved known =
+    let o = known.loop-o.o in
+    let before = known.loop-o.invariant in
+    let part = known.overlap_block.ensures.value in
+    let test = known.loop-o-test.is in
+    let next = known.o.is in
+    let width = known.args.len * known.args.inner in
+    let P : ℕ → ℕ → Float → Type 0 = λ o b it. (l r : ℕ) → l < known.args.len → r < known.args.inner → b ≡ l * known.args.inner + r
+      → kernel_specs.number it ≡ specs.overlapped (specs.window_cell known.args.values.now (o * known.width.result) known.wide.result known.args.size r)
+          known.args.size known.args.step l known.args.count in
+    record {
+      inside = omega only (test, next);
+      done = subst (specs.Grid P known.o.result width) (sym (part.1 ∙ refl))
+        (subst (λ n. specs.Grid P n width (known.loop-o.out ++ part.0)) (sym (next ∙ (let it : o + 1 ≡ suc o = omega in it)))
+          (grid-more P o width known.loop-o.out part.0 before.done part.2.0
+            (λ b less l r small tiny is.
+              subst (λ at. kernel_specs.number (kernel_specs.item part.0 at)
+                  ≡ specs.overlapped (specs.window_cell known.args.values.now (o * known.width.result) known.wide.result known.args.size r)
+                      known.args.size known.args.step l known.args.count) (sym is) (part.2.1 l r small tiny))));
+    }
+
+pub overlap-returns : goal.overlap-returns-goal
+overlap-returns known =
+    let outer = known.args.outer in
+    let len = known.args.len in
+    let inner = known.args.inner in
+    let count = known.args.count in
+    let size = known.args.size in
+    let out = known.loop-o.out in
+    let inside = known.loop-o.invariant.inside in
+    let test = known.loop-o-test.is in
+    let end : known.loop-o.o ≡ outer = omega only (inside, test) in
+    let done = known.loop-o.invariant.done in
+    let wide-is = known.wide.is in
+    let width-is : known.width.result ≡ count * (inner * size) = known.width.is ∙ ap (λ it. count * it) wide-is in
+    ( done.0 ∙ ap (λ it. it * (len * inner)) end
+    , λ o l r less small tiny.
+        let far = row-room l len inner small in
+        done.1 o (l * inner + r) (omega only (less, end)) (omega only (far, tiny)) l r small tiny refl
+          ∙ ap₂ (λ x y. specs.overlapped (specs.window_cell known.args.values.now (o * x) y size r) size known.args.step l count) width-is wide-is )
