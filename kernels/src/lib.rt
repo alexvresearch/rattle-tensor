@@ -12,6 +12,10 @@ use std::num::MaybeNan;
 
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
 ghost { from native.List use length };
+ghost { from Rattle.kernels.types use Max, Min };
+ghost { use Rattle.core.specs.Numbers.F64 as f64 };
+ghost { from std.Bool use false };
+ghost { from std.Logic use ◌⊎◌ };
 ghost { from std.Path use ◌≡◌ };
 
 /// A plain float with the same value. Which NaN it gives isn't promised.
@@ -141,8 +145,8 @@ pub fn scale(op: Binary, a: &[f64], b: f64) -> Vec<f64>
         Binary::Sub => scale_loop(Binary::Sub, a, b),
         Binary::Mul => scale_loop(Binary::Mul, a, b),
         Binary::Div => scale_loop(Binary::Div, a, b),
-        Binary::Max => scale_loop(Binary::Max, a, b),
-        Binary::Min => scale_loop(Binary::Min, a, b),
+        Binary::Max => bound(Binary::Max, a, b),
+        Binary::Min => bound(Binary::Min, a, b),
         Binary::Less => scale_loop(Binary::Less, a, b),
         Binary::AtMost => scale_loop(Binary::AtMost, a, b),
         Binary::Equal => scale_loop(Binary::Equal, a, b),
@@ -160,6 +164,37 @@ fn scale_loop(op: Binary, a: &[f64], b: f64) -> Vec<f64>
         i += 1;
     }
     out
+}
+
+/// `scale_loop` for `Max` and `Min`. It looks once whether the number is a NaN,
+/// and not at each cell.
+#[inline(always)]
+fn bound(op: Binary, a: &[f64], b: f64) -> Vec<f64>
+    requires op { (op ≡ Max) ⊎ (op ≡ Min) }
+    ensures { specs.Each (specs.scaled op a.now b) (length a.now) result }
+{
+    if b.is_nan() { return a.to_vec(); }
+    let mut out = Vec::with_capacity(a.len());
+    let mut i = 0usize;
+    while i < a.len() {
+        out.push(nearer(op, a[i], b));
+        i += 1;
+    }
+    out
+}
+
+/// `Max` or `Min` of a cell and a number that isn't a NaN. The test fails for a
+/// cell that is one.
+#[inline(always)]
+fn nearer(op: Binary, a: f64, b: f64) -> f64
+    requires op { (op ≡ Max) ⊎ (op ≡ Min) }
+    requires number { f64.is_nan b ≡ false }
+    ensures { specs.number result ≡ specs.apply op a b }
+{
+    match op {
+        Binary::Max => if a > b { a } else { b },
+        _ => if a < b { a } else { b },
+    }
 }
 
 /// A function of each cell.

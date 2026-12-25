@@ -189,7 +189,7 @@ Functions of each cell, on one thread:
 | `Sigmoid` | 2.0 µs | 5.5 µs | 0.20 ms | 0.35 ms | 1.99 ms | 3.59 ms |
 | `Sqrt` | 0.5 µs | 1.3 µs | 43.0 µs | 86.8 µs | 0.44 ms | 0.89 ms |
 | `Relu` | 0.1 µs | 0.9 µs | 13.5 µs | 21.8 µs | 0.16 ms | 0.21 ms |
-| `Max` with a number | 0.3 µs | 1.0 µs | 31.5 µs | 22.1 µs | 0.33 ms | 0.21 ms |
+| `Max` with a number | 0.1 µs | 1.0 µs | 13.2 µs | 22.1 µs | 0.17 ms | 0.21 ms |
 | `Less` than a number | 0.1 µs | 1.6 µs | 13.4 µs | 53.8 µs | 0.16 ms | 0.53 ms |
 
 Folds of a square matrix along one axis, on one thread:
@@ -206,10 +206,10 @@ copying, and this library can't:
 
 | Copy | 32 x 32 | NumPy | 316 x 316 | NumPy | 1,000 x 1,000 | NumPy |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Exchange the axes | 0.5 µs | 0.8 µs | 45.3 µs | 33.7 µs | 0.59 ms | 0.50 ms |
+| Exchange the axes | 0.4 µs | 0.8 µs | 30.9 µs | 33.7 µs | 0.58 ms | 0.50 ms |
 | Half of the rows | 0.1 µs | 0.6 µs | 6.6 µs | 7.3 µs | 69.3 µs | 60.7 µs |
 | Half of the columns | 0.2 µs | 0.7 µs | 8.2 µs | 9.6 µs | 78.9 µs | 71.9 µs |
-| Every second column | 0.3 µs | 0.7 µs | 22.7 µs | 12.8 µs | 0.22 ms | 0.12 ms |
+| Every second column | 0.3 µs | 0.7 µs | 12.9 µs | 12.8 µs | 0.13 ms | 0.12 ms |
 | Join two one under the other | 0.2 µs | 1.1 µs | 25.9 µs | 27.3 µs | 0.35 ms | 0.28 ms |
 | Join two side by side | 0.2 µs | 1.3 µs | 21.1 µs | 33.6 µs | 0.28 ms | 0.32 ms |
 

@@ -896,6 +896,21 @@ scale_loop-loop-i-preserved known =
           (each-next gives i known.loop-i.out known.apply.result known.loop-i.invariant.each cell));
     }
 
+pub bound-loop-i-preserved : goal.bound-loop-i-preserved-goal
+bound-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let next = known.i.is in
+    let a = read known.args.a.now i known.element-a.value known.element-a.is in
+    let gives = specs.scaled known.args.op known.args.a.now known.args.b in
+    let cell : specs.number known.nearer.result ≡ gives i =
+      known.nearer.ensures.value ∙ ap (λ it. specs.apply known.args.op it known.args.b) (sym a) in
+    record {
+      inside = let less = at_bound known.args.a.now i known.element-a.is in omega only (less, next);
+      each = subst (λ n. specs.Each gives n known.borrow-push.new) (sym next)
+        (subst (specs.Each gives (i + 1)) (sym known.push.ensures.value)
+          (each-next gives i known.loop-i.out known.nearer.result known.loop-i.invariant.each cell));
+    }
+
 pub map_loop-loop-i-preserved : goal.map_loop-loop-i-preserved-goal
 map_loop-loop-i-preserved known =
     let i = known.loop-i.i in

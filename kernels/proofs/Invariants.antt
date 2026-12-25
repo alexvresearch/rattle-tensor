@@ -166,6 +166,15 @@ scale_loop = record {
   loop-i-measure = λ now. length now.a - now.i;
 }
 
+abbrev pub bound : goal.bound-given {0}
+bound = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.a.now;
+    each : specs.Each (specs.scaled now.op now.a.now now.b) now.i now.out;
+  };
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
 abbrev pub map_loop : goal.map_loop-given {0}
 map_loop = record {
   loop-i = λ now. record {

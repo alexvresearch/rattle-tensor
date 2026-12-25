@@ -3,6 +3,8 @@
 #![targets("x86_64-linux")]
 #![total]
 
+use std::mem;
+
 ghost { use Rattle.kernels.specs as kernel_specs };
 ghost { use Rattle.shapes.specs as shape_specs };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
@@ -150,10 +152,14 @@ fn take_block(values: &[f64], shape: &[usize], steps: &[usize], at: usize, out: 
             out.extend_from_slice(values.split_at(at).1.split_at(size).0);
             return;
         }
+        // The loop is much faster on a list of its own than on a borrowed one.
+        let mut list = mem::take(out);
+        list.reserve(size);
         while k < size {
-            out.push(values[at + k * step]);
+            list.push(values[at + k * step]);
             k += 1;
         }
+        *out = list;
         return;
     }
     while k < size {

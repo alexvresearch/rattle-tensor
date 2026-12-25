@@ -96,4 +96,16 @@ fn functions() {
     assert_eq!(scale(Binary::AtMost, &y, 2.0), vec![1.0, 1.0, 0.0, 0.0]);
     assert_eq!(scale(Binary::Equal, &y, 2.0), vec![0.0, 1.0, 0.0, 0.0]);
     assert_eq!(scale(Binary::Equal, &y, nan), vec![0.0; 4]);
+    // A bound looks for a NaN once, and each cell still has to come out the same.
+    let hard = [nan, -big, -1.0, -0.0, 0.0, 1.0, big, nan, 2.0];
+    for op in [Binary::Max, Binary::Min] {
+        for b in hard {
+            let out = scale(op, &hard, b);
+            assert_eq!(out.len(), hard.len());
+            for (a, x) in hard.iter().zip(&out) {
+                let one = apply(op, *a, b);
+                assert!(x.to_bits() == one.to_bits() || (x.is_nan() && one.is_nan()));
+            }
+        }
+    }
 }

@@ -678,7 +678,7 @@ take_block-returns-then-is_empty known =
       ∙ ap (λ it. known.args.out.old ++ specs.gathered values it known.args.steps.now known.args.at) (sym no-shape)
 
 pub take_block-loop-k-init : goal.take_block-loop-k-init-goal
-take_block-loop-k-init known = record { inside = omega; filled = sym (append-nil known.args.out.old); }
+take_block-loop-k-init known = record { inside = omega; filled = known.reserve.ensures.keeps ∙ known.take-list.ensures.taken ∙ sym (append-nil known.args.out.old); }
 
 pub take_block-loop-k-2-init : goal.take_block-loop-k-2-init-goal
 take_block-loop-k-2-init known = record { inside = omega; filled = sym (append-nil known.args.out.old); }

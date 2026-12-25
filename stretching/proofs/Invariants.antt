@@ -61,7 +61,7 @@ abbrev pub take_block : goal.take_block-given {0}
 take_block = record {
   loop-k = λ now. record {
     inside : now.k ≤ now.size;
-    filled : now.out.old ≡ now.args.out.old
+    filled : now.list ≡ now.args.out.old
       ++ specs.repeated (λ k. kernel_specs.item now.values.now (now.at + k * now.step) ∷ []) now.k;
   };
   loop-k-measure = λ now. now.size - now.k;
