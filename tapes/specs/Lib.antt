@@ -1,11 +1,11 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
-from Rattle.gradients.specs use Columns, Left, Multiplied, Right, Rows
+from Rattle.gradients.specs use Columns, Left, Multiplied, Right, Rows, UnpassedColumns, UnpassedMap, UnpassedPair, UnpassedRows
 from Rattle.kernels.specs use Each, Mapped, item, number, one
 from Rattle.kernels.types use Add, Binary, Sum, Unary
 from Rattle.slopes.specs use backs
 from Rattle.tapes.types use Along, Cells, Fixed, Input, Pairs, Product, Shaped, Step, Turned
-from Rattle.tensors.specs use Combined, Folded, Spread, Swapped
-from Rattle.tensors.types use Tensor
+from Rattle.tensors.specs use After, Combined, Folded, Passes as Succeeds, Spread, Swapped, Uncombined, Unfolded, Unless, Unmade, Unmultiplied, Unspread, Unswapped
+from Rattle.tensors.types use Error, Mismatch, Tensor
 from RattleGenerated.Prelude use None, Option, Some
 from native.List use get_elem?, length, replicate, set
 from std.List use List, [], ◌∷◌, ◌++◌
@@ -145,3 +145,130 @@ abbrev pub Recorded : (step : Step) (Made : Tensor → Type 0) (steps : List Ste
 Recorded step Made steps values steps-new values-new at =
     (made : Tensor) × Made made × (at ≡ length values)
       × (steps-new ≡ steps ++ step ∷ []) × (values-new ≡ values ++ made ∷ [])
+
+-- ---- Which errors a step on the tape can meet
+
+-- The first call's error, and else what comes next with what it found.
+abbrev pub With : {A : Type 0} (first : Option Error → Type 0) (Found : A → Type 0) (next : A → Option Error → Type 0) → Option Error → Type 0
+With {A = A} first Found next fault =
+    ((error : Error) × first (Some error) × (fault ≡ Some error)) ⊎ (first None × (found : A) × Found found × next found fault)
+
+-- There is an array at `a`, and then what comes next with it.
+abbrev pub Reads : (a : ℕ) (values : List Tensor) (next : Tensor → Option Error → Type 0) → Option Error → Type 0
+Reads a values next = Unless (a < length values) Mismatch (λ fault. (x : Tensor) × (get_elem? values a ≡ Some x) × next x fault)
+
+abbrev pub Unmapped : (a : ℕ) (values : List Tensor) → Option Error → Type 0
+Unmapped a values = Unless (a < length values) Mismatch Succeeds
+
+abbrev pub Uncombines : (a b : ℕ) (values : List Tensor) → Option Error → Type 0
+Uncombines a b values = Reads a values (λ x. Reads b values (λ z. Uncombined x.shape z.shape))
+
+abbrev pub Unmultiplies : (a b : ℕ) (values : List Tensor) → Option Error → Type 0
+Unmultiplies a b values = Reads a values (λ x. Reads b values (λ z. Unmultiplied x.shape z.shape))
+
+abbrev pub Unadds : (axis a : ℕ) (values : List Tensor) → Option Error → Type 0
+Unadds axis a values = Reads a values (λ x. Unfolded axis x.shape)
+
+abbrev pub Unreshapes : (a : ℕ) (shape : List ℕ) (values : List Tensor) → Option Error → Type 0
+Unreshapes a shape values = Reads a values (λ x. Unmade shape (length x.values))
+
+abbrev pub Unturns : (first second a : ℕ) (values : List Tensor) → Option Error → Type 0
+Unturns first second a values = Reads a values (λ x. Unswapped first second x.shape)
+
+-- ---- Which errors `backward` can meet
+
+abbrev pub Unadded : (at : ℕ) (change : Tensor) (old : Changes) → Option Error → Type 0
+Unadded at change old =
+    Unless (at < length old) Mismatch
+      (λ fault. ((get_elem? old at ≡ Some None) × (fault ≡ None))
+        ⊎ ((before : Tensor) × (get_elem? old at ≡ Some (Some before)) × Uncombined before.shape change.shape fault))
+
+abbrev pub Unpassed : (at : ℕ) (change : Option Tensor) (old : Changes) → Option Error → Type 0
+Unpassed at None old = Succeeds
+Unpassed at (Some change) old = Unadded at change old
+
+-- An array that needs no gradient has no error either.
+abbrev pub Unwanted : (steps : List Step) (at : ℕ) (next : Option Error → Type 0) → Option Error → Type 0
+Unwanted steps at next fault =
+    ((get_elem? steps at ≡ Some Fixed) × (fault ≡ None)) ⊎ ((get_elem? steps at ≢ Some Fixed) × next fault)
+
+abbrev pub UntoCells : (steps : List Step) (values : List Tensor) (a : ℕ) (y g : Tensor) → Option Error → Type 0
+UntoCells steps values a y g =
+    Unless ((a < length values) × (a < length steps)) Mismatch
+      (Unwanted steps a (λ fault. (x : Tensor) × (get_elem? values a ≡ Some x)
+        × UnpassedMap x.shape (length x.values) (length y.values) (length g.values) fault))
+
+abbrev pub UntoPair : (steps : List Step) (values : List Tensor) (a b at : ℕ) (next : Tensor → Tensor → Option Error → Type 0) → Option Error → Type 0
+UntoPair steps values a b at next =
+    Unless ((a < length values) × (b < length values) × (at < length steps)) Mismatch
+      (Unwanted steps at (λ fault. (x : Tensor) × (z : Tensor) × (get_elem? values a ≡ Some x) × (get_elem? values b ≡ Some z) × next x z fault))
+
+abbrev pub UntoLeft : (steps : List Step) (values : List Tensor) (a b : ℕ) (y g : Tensor) → Option Error → Type 0
+UntoLeft steps values a b y g = UntoPair steps values a b a (λ x z. UnpassedPair x.shape z.shape y.shape (length g.values) x.shape)
+
+abbrev pub UntoRight : (steps : List Step) (values : List Tensor) (a b : ℕ) (y g : Tensor) → Option Error → Type 0
+UntoRight steps values a b y g = UntoPair steps values a b b (λ x z. UnpassedPair x.shape z.shape y.shape (length g.values) z.shape)
+
+abbrev pub UntoRows : (steps : List Step) (values : List Tensor) (a b : ℕ) (g : Tensor) → Option Error → Type 0
+UntoRows steps values a b g = UntoPair steps values a b a (λ x z. UnpassedRows z.shape g.shape)
+
+abbrev pub UntoColumns : (steps : List Step) (values : List Tensor) (a b : ℕ) (g : Tensor) → Option Error → Type 0
+UntoColumns steps values a b g = UntoPair steps values a b b (λ x z. UnpassedColumns x.shape g.shape)
+
+abbrev pub UntoSum : (steps : List Step) (values : List Tensor) (a : ℕ) (g : Tensor) → Option Error → Type 0
+UntoSum steps values a g =
+    Unless ((a < length values) × (a < length steps)) Mismatch
+      (Unwanted steps a (λ fault. (x : Tensor) × (get_elem? values a ≡ Some x) × Unspread g.shape x.shape fault))
+
+abbrev pub UntoShaped : (steps : List Step) (values : List Tensor) (a : ℕ) (g : Tensor) → Option Error → Type 0
+UntoShaped steps values a g =
+    Unless ((a < length values) × (a < length steps)) Mismatch
+      (Unwanted steps a (λ fault. (x : Tensor) × (get_elem? values a ≡ Some x) × Unmade x.shape (length g.values) fault))
+
+abbrev pub UntoTurned : (steps : List Step) (first second a : ℕ) (g : Tensor) → Option Error → Type 0
+UntoTurned steps first second a g =
+    Unless (a < length steps) Mismatch (Unwanted steps a (Unswapped first second g.shape))
+
+-- Both changes are found before either is added.
+abbrev pub Untwo : (a b : ℕ) (one two : Option Error → Type 0) (Left-one Right-one : Option Tensor → Type 0) (old : Changes) → Option Error → Type 0
+Untwo a b one two Left-one Right-one old =
+    With one Left-one (λ left. With two Right-one (λ right.
+      With (Unpassed a left old) (Passed a left old) (λ mid. Unpassed b right mid)))
+
+abbrev pub Unpasses : (steps : List Step) (step : Step) (values : List Tensor) (y g : Tensor) (old : Changes) → Option Error → Type 0
+Unpasses steps Input values y g old = Succeeds
+Unpasses steps Fixed values y g old = Succeeds
+Unpasses steps (Cells op a) values y g old =
+    With (UntoCells steps values a y g) (ToCells steps values op a y g) (λ change. Unpassed a change old)
+Unpasses steps (Pairs op a b) values y g old =
+    Untwo a b (UntoLeft steps values a b y g) (UntoRight steps values a b y g)
+      (ToLeft steps values op a b y g) (ToRight steps values op a b y g) old
+Unpasses steps (Product a b) values y g old =
+    Untwo a b (UntoRows steps values a b g) (UntoColumns steps values a b g)
+      (ToRows steps values a b g) (ToColumns steps values a b g) old
+Unpasses steps (Along axis a) values y g old =
+    With (UntoSum steps values a g) (ToSum steps values a g) (λ change. Unpassed a change old)
+Unpasses steps (Shaped a) values y g old =
+    With (UntoShaped steps values a g) (ToShaped steps values a g) (λ change. Unpassed a change old)
+Unpasses steps (Turned first second a) values y g old =
+    With (UntoTurned steps first second a g) (ToTurned steps first second a g) (λ change. Unpassed a change old)
+
+abbrev pub Unsent : (steps : List Step) (values : List Tensor) (k : ℕ) (old : Changes) → Option Error → Type 0
+Unsent steps values k old =
+    Unless ((k < length steps) × (k < length values) × (k < length old)) Mismatch
+      (λ fault. ((get_elem? old k ≡ Some None) × (fault ≡ None))
+        ⊎ ((step : Step) × (y : Tensor) × (g : Tensor)
+            × (get_elem? steps k ≡ Some step) × (get_elem? values k ≡ Some y) × (get_elem? old k ≡ Some (Some g))
+            × Unpasses steps step values y g old fault))
+
+-- The error of the first step that has one, from the last to the first.
+abbrev pub Unwalked : (steps : List Step) (values : List Tensor) (count : ℕ) (old : Changes) → Option Error → Type 0
+Unwalked steps values zero old = Succeeds
+Unwalked steps values (suc k) old = With (Unsent steps values k old) (Sent steps values k old) (Unwalked steps values k)
+
+abbrev pub Unbacked : (steps : List Step) (values : List Tensor) (from : ℕ) → Option Error → Type 0
+Unbacked steps values from =
+    Reads from values (λ y.
+      With (Unmade y.shape 1)
+        (λ seed. (seed.shape ≡ y.shape) × (length seed.values ≡ 1) × (number (item seed.values 0) ≡ one))
+        (λ seed. Unwalked steps values (suc from) (set (replicate (length values) None) from (Some seed))))

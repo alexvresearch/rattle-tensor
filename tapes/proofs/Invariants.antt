@@ -16,6 +16,8 @@ impl-Tape-backward = record {
   loop-k = λ now. record {
     inside : now.k ≤ suc now.from;
     long : length now.grads ≡ length now.self.now.values;
+    told : (fault : _) → specs.Unwalked now.self.now.steps now.self.now.values now.k now.grads fault
+      → specs.Unwalked now.self.now.steps now.self.now.values (suc now.from) now.grads-initial fault;
     rest : (new : specs.Changes) → specs.Walked now.self.now.steps now.self.now.values now.k now.grads new
       → specs.Walked now.self.now.steps now.self.now.values (suc now.from) now.grads-initial new;
   };

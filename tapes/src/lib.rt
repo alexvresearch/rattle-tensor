@@ -7,9 +7,10 @@ use kernels::{Binary, Fold, Unary};
 use tensors::{Error, Tensor};
 
 ghost { use Rattle.tapes.specs as specs };
-ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌ };
+ghost { use Rattle.tensors.specs as tensor_specs };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
 ghost { from Rattle.tapes.types use Along, Cells, Fixed, Input, Pairs, Product, Shaped, Turned };
-ghost { from RattleGenerated.Prelude use None, Ok, Some };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from native.List use get_elem?, length, replicate, set };
 ghost { from std.List use [], ◌∷◌, ◌++◌ };
 ghost { from std.Logic use ◌≢◌ };
@@ -81,6 +82,8 @@ impl Tape {
             (at : _) → result ≡ Ok at → specs.Recorded (Cells op x)
               (specs.Maps op x self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
         }
+        ensures told { tensor_specs.Told (specs.Unmapped x self.old.values) result }
+        ensures kept { (error : _) → result ≡ Err error → (self.new.steps ≡ self.old.steps) × (self.new.values ≡ self.old.values) }
     {
         let Some(x_value) = self.values.get(x) else { return Err(Error::Mismatch); };
         let made = x_value.map(op);
@@ -93,6 +96,8 @@ impl Tape {
             (at : _) → result ≡ Ok at → specs.Recorded (Pairs op a b)
               (specs.Combines op a b self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
         }
+        ensures told { tensor_specs.Told (specs.Uncombines a b self.old.values) result }
+        ensures kept { (error : _) → result ≡ Err error → (self.new.steps ≡ self.old.steps) × (self.new.values ≡ self.old.values) }
     {
         let Some(a_value) = self.values.get(a) else { return Err(Error::Mismatch); };
         let Some(b_value) = self.values.get(b) else { return Err(Error::Mismatch); };
@@ -106,6 +111,8 @@ impl Tape {
             (at : _) → result ≡ Ok at → specs.Recorded (Product a b)
               (specs.Multiplies a b self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
         }
+        ensures told { tensor_specs.Told (specs.Unmultiplies a b self.old.values) result }
+        ensures kept { (error : _) → result ≡ Err error → (self.new.steps ≡ self.old.steps) × (self.new.values ≡ self.old.values) }
     {
         let Some(a_value) = self.values.get(a) else { return Err(Error::Mismatch); };
         let Some(b_value) = self.values.get(b) else { return Err(Error::Mismatch); };
@@ -120,6 +127,8 @@ impl Tape {
             (at : _) → result ≡ Ok at → specs.Recorded (Along axis x)
               (specs.Adds axis x self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
         }
+        ensures told { tensor_specs.Told (specs.Unadds axis x self.old.values) result }
+        ensures kept { (error : _) → result ≡ Err error → (self.new.steps ≡ self.old.steps) × (self.new.values ≡ self.old.values) }
     {
         let Some(x_value) = self.values.get(x) else { return Err(Error::Mismatch); };
         let made = match x_value.fold(Fold::Sum, axis) { Ok(it) => it, Err(error) => return Err(error) };
@@ -132,6 +141,8 @@ impl Tape {
             (at : _) → result ≡ Ok at → specs.Recorded (Shaped x)
               (specs.Reshapes x «shape» self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
         }
+        ensures told { tensor_specs.Told (specs.Unreshapes x «shape» self.old.values) result }
+        ensures kept { (error : _) → result ≡ Err error → (self.new.steps ≡ self.old.steps) × (self.new.values ≡ self.old.values) }
     {
         let Some(x_value) = self.values.get(x) else { return Err(Error::Mismatch); };
         let made = match Tensor::new(shape, x_value.data().to_vec()) { Ok(it) => it, Err(error) => return Err(error) };
@@ -144,6 +155,8 @@ impl Tape {
             (at : _) → result ≡ Ok at → specs.Recorded (Turned first second x)
               (specs.Turns first second x self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
         }
+        ensures told { tensor_specs.Told (specs.Unturns first second x self.old.values) result }
+        ensures kept { (error : _) → result ≡ Err error → (self.new.steps ≡ self.old.steps) × (self.new.values ≡ self.old.values) }
     {
         let Some(x_value) = self.values.get(x) else { return Err(Error::Mismatch); };
         let made = match x_value.swap_axes(first, second) { Ok(it) => it, Err(error) => return Err(error) };
@@ -152,7 +165,7 @@ impl Tape {
 
     /// The array at a place, or none.
     pub fn value(&self, at: usize) -> Option<&Tensor>
-        ensures { (it : _) → result ≡ Some it → get_elem? self.now.values at ≡ Some it.now }
+        ensures { elim result [ Some it ↦ get_elem? self.now.values at ≡ Some it.now | None ↦ length self.now.values ≤ at ] }
     { self.values.get(at) }
 
     /// Pass a change of one back from the array at `from`, which must have one
@@ -161,6 +174,7 @@ impl Tape {
         ensures walked {
             (it : _) → result ≡ Ok it → specs.Backward self.now.steps self.now.values from it
         }
+        ensures told { tensor_specs.Told (specs.Unbacked self.now.steps self.now.values from) result }
     {
         if from >= self.values.len() { return Err(Error::Mismatch); }
         let shape = self.values[from].shape().to_vec();
@@ -188,6 +202,7 @@ impl Tape {
 fn send(steps: &[Step], values: &[Tensor], k: usize, grads: Vec<Option<Tensor>>, threads: usize) -> Result<Vec<Option<Tensor>>, Error>
     ensures long { (it : _) → result ≡ Ok it → length it ≡ length «grads» }
     ensures sent { (it : _) → result ≡ Ok it → specs.Sent steps.now values.now k «grads» it }
+    ensures told { tensor_specs.Told (specs.Unsent steps.now values.now k «grads») result }
 {
     if k >= steps.len() || k >= values.len() || k >= grads.len() { return Err(Error::Mismatch); }
     let Some(g) = &grads[k] else { return Ok(grads); };
@@ -245,6 +260,7 @@ fn fixed(step: Step) -> bool
 /// The change of the array that a function was applied to.
 fn to_cells(steps: &[Step], values: &[Tensor], op: Unary, x: usize, y: &Tensor, g: &Tensor) -> Result<Option<Tensor>, Error>
     ensures found { (it : _) → result ≡ Ok it → specs.ToCells steps.now values.now op x y.now g.now it }
+    ensures told { tensor_specs.Told (specs.UntoCells steps.now values.now x y.now g.now) result }
 {
     if x >= values.len() || x >= steps.len() { return Err(Error::Mismatch); }
     if fixed(steps[x]) { return Ok(None); }
@@ -257,6 +273,7 @@ fn to_cells(steps: &[Step], values: &[Tensor], op: Unary, x: usize, y: &Tensor, 
 /// The change of the left array of `combine`.
 fn to_left(steps: &[Step], values: &[Tensor], op: Binary, a: usize, b: usize, y: &Tensor, g: &Tensor) -> Result<Option<Tensor>, Error>
     ensures found { (it : _) → result ≡ Ok it → specs.ToLeft steps.now values.now op a b y.now g.now it }
+    ensures told { tensor_specs.Told (specs.UntoLeft steps.now values.now a b y.now g.now) result }
 {
     if a >= values.len() || b >= values.len() || a >= steps.len() { return Err(Error::Mismatch); }
     if fixed(steps[a]) { return Ok(None); }
@@ -269,6 +286,7 @@ fn to_left(steps: &[Step], values: &[Tensor], op: Binary, a: usize, b: usize, y:
 /// The change of the right array of `combine`.
 fn to_right(steps: &[Step], values: &[Tensor], op: Binary, a: usize, b: usize, y: &Tensor, g: &Tensor) -> Result<Option<Tensor>, Error>
     ensures found { (it : _) → result ≡ Ok it → specs.ToRight steps.now values.now op a b y.now g.now it }
+    ensures told { tensor_specs.Told (specs.UntoRight steps.now values.now a b y.now g.now) result }
 {
     if a >= values.len() || b >= values.len() || b >= steps.len() { return Err(Error::Mismatch); }
     if fixed(steps[b]) { return Ok(None); }
@@ -281,6 +299,7 @@ fn to_right(steps: &[Step], values: &[Tensor], op: Binary, a: usize, b: usize, y
 /// The change of the left matrix of a product.
 fn to_rows(steps: &[Step], values: &[Tensor], a: usize, b: usize, g: &Tensor, threads: usize) -> Result<Option<Tensor>, Error>
     ensures found { (it : _) → result ≡ Ok it → specs.ToRows steps.now values.now a b g.now it }
+    ensures told { tensor_specs.Told (specs.UntoRows steps.now values.now a b g.now) result }
 {
     if a >= values.len() || b >= values.len() || a >= steps.len() { return Err(Error::Mismatch); }
     if fixed(steps[a]) { return Ok(None); }
@@ -293,6 +312,7 @@ fn to_rows(steps: &[Step], values: &[Tensor], a: usize, b: usize, g: &Tensor, th
 /// The change of the right matrix of a product.
 fn to_columns(steps: &[Step], values: &[Tensor], a: usize, b: usize, g: &Tensor, threads: usize) -> Result<Option<Tensor>, Error>
     ensures found { (it : _) → result ≡ Ok it → specs.ToColumns steps.now values.now a b g.now it }
+    ensures told { tensor_specs.Told (specs.UntoColumns steps.now values.now a b g.now) result }
 {
     if a >= values.len() || b >= values.len() || b >= steps.len() { return Err(Error::Mismatch); }
     if fixed(steps[b]) { return Ok(None); }
@@ -305,6 +325,7 @@ fn to_columns(steps: &[Step], values: &[Tensor], a: usize, b: usize, g: &Tensor,
 /// The change of an array that was added up along an axis.
 fn to_sum(steps: &[Step], values: &[Tensor], x: usize, g: &Tensor) -> Result<Option<Tensor>, Error>
     ensures found { (it : _) → result ≡ Ok it → specs.ToSum steps.now values.now x g.now it }
+    ensures told { tensor_specs.Told (specs.UntoSum steps.now values.now x g.now) result }
 {
     if x >= values.len() || x >= steps.len() { return Err(Error::Mismatch); }
     if fixed(steps[x]) { return Ok(None); }
@@ -317,6 +338,7 @@ fn to_sum(steps: &[Step], values: &[Tensor], x: usize, g: &Tensor) -> Result<Opt
 /// The change of an array that got another shape.
 fn to_shaped(steps: &[Step], values: &[Tensor], x: usize, g: &Tensor) -> Result<Option<Tensor>, Error>
     ensures found { (it : _) → result ≡ Ok it → specs.ToShaped steps.now values.now x g.now it }
+    ensures told { tensor_specs.Told (specs.UntoShaped steps.now values.now x g.now) result }
 {
     if x >= values.len() || x >= steps.len() { return Err(Error::Mismatch); }
     if fixed(steps[x]) { return Ok(None); }
@@ -329,6 +351,7 @@ fn to_shaped(steps: &[Step], values: &[Tensor], x: usize, g: &Tensor) -> Result<
 /// The change of an array that had two axes exchanged.
 fn to_turned(steps: &[Step], first: usize, second: usize, x: usize, g: &Tensor) -> Result<Option<Tensor>, Error>
     ensures found { (it : _) → result ≡ Ok it → specs.ToTurned steps.now first second x g.now it }
+    ensures told { tensor_specs.Told (specs.UntoTurned steps.now first second x g.now) result }
 {
     if x >= steps.len() { return Err(Error::Mismatch); }
     if fixed(steps[x]) { return Ok(None); }
@@ -342,6 +365,7 @@ fn to_turned(steps: &[Step], first: usize, second: usize, x: usize, g: &Tensor) 
 fn pass(grads: Vec<Option<Tensor>>, at: usize, change: Option<Tensor>) -> Result<Vec<Option<Tensor>>, Error>
     ensures long { (it : _) → result ≡ Ok it → length it ≡ length «grads» }
     ensures passed { (it : _) → result ≡ Ok it → specs.Passed at «change» «grads» it }
+    ensures told { tensor_specs.Told (specs.Unpassed at «change» «grads») result }
 {
     match change {
         None => return Ok(grads),
@@ -353,6 +377,7 @@ fn pass(grads: Vec<Option<Tensor>>, at: usize, change: Option<Tensor>) -> Result
 fn add(grads: Vec<Option<Tensor>>, at: usize, change: Tensor) -> Result<Vec<Option<Tensor>>, Error>
     ensures long { (it : _) → result ≡ Ok it → length it ≡ length «grads» }
     ensures added { (it : _) → result ≡ Ok it → specs.Added at «change» «grads» it }
+    ensures told { tensor_specs.Told (specs.Unadded at «change» «grads») result }
 {
     if at >= grads.len() { return Err(Error::Mismatch); }
     let mut grads = grads;
