@@ -1,6 +1,7 @@
 pub mod Places
 
-from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from RattleGenerated.Prelude use None, Option, Some
 from native.Bool use ltb
 from native.List use get_or, length, set
 from std.Bool use cond
@@ -16,6 +17,21 @@ scaled total (size ∷ sizes) = scaled (total * size) sizes
 -- How many cells a shape has. A shape without axes has one.
 abbrev pub cells : List ℕ → ℕ
 cells = scaled 1
+
+-- How many cells a shape has, or none if a product on the way from left to
+-- right doesn't fit in 64 bits. That can happen even if a later axis is empty.
+abbrev pub counted : ℕ → List ℕ → Option ℕ
+counted total [] = Some total
+counted total (size ∷ sizes) = cond (ltb (total * size) (2 ^ 64)) (counted (total * size) sizes) None
+
+-- The same from the last axis to the first.
+abbrev pub counted_with : ℕ → Option ℕ → Option ℕ
+counted_with size None = None
+counted_with size (Some block) = cond (ltb (size * block) (2 ^ 64)) (Some (size * block)) None
+
+abbrev pub counted_back : List ℕ → Option ℕ
+counted_back [] = Some 1
+counted_back (size ∷ sizes) = counted_with size (counted_back sizes)
 
 -- The place of an index in row-major order, from the first axis to the last.
 abbrev pub walked : ℕ → List ℕ → List ℕ → ℕ

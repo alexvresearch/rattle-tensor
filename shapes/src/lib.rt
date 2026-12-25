@@ -3,14 +3,15 @@
 #![targets("x86_64-linux")]
 #![total]
 
-ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌ };
-ghost { from RattleGenerated.Prelude use Some };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from RattleGenerated.Prelude use None, Some };
 ghost { from native.List use get_elem?, get_or, length };
 ghost { from std.Path use ◌≡◌ };
 
 /// How many cells a shape has, or none if a product on the way overflows.
 pub fn count(shape: &[usize]) -> Option<usize>
-    ensures { (it : ℕ) → result ≡ Some it → it ≡ specs.cells shape.now }
+    ensures value { (it : ℕ) → result ≡ Some it → it ≡ specs.cells shape.now }
+    ensures told { result ≡ specs.counted 1 shape.now }
 {
     let mut total = 1usize;
     let mut k = 0usize;
@@ -30,6 +31,7 @@ pub fn place(shape: &[usize], index: &[usize]) -> Option<usize>
         (it : ℕ) → result ≡ Some it → (k : ℕ) → k < length shape.now → get_or index.now k 0 < get_or shape.now k 0
     }
     ensures bounded { (it : ℕ) → result ≡ Some it → it < specs.cells shape.now }
+    ensures told { result ≡ None → specs.Inside shape.now index.now → 2 ^ 64 ≤ specs.cells shape.now }
 {
     if index.len() != shape.len() { return None; }
     let mut at = 0usize;
@@ -57,7 +59,8 @@ fn extent(shape: &[usize], rank: usize, k: usize) -> usize
 /// The shape that two shapes broadcast to, as in NumPy. Axes are matched from
 /// the last one, and an axis of length one is repeated.
 pub fn broadcast(a: &[usize], b: &[usize]) -> Option<Vec<usize>>
-    ensures { (it : _) → result ≡ Some it → specs.Broadcast a.now b.now it }
+    ensures value { (it : _) → result ≡ Some it → specs.Broadcast a.now b.now it }
+    ensures told { result ≡ None → (shape : _) → specs.Broadcast a.now b.now shape → ⊥ }
 {
     let rank = if a.len() < b.len() { b.len() } else { a.len() };
     let mut out = Vec::new();
@@ -75,7 +78,8 @@ pub fn broadcast(a: &[usize], b: &[usize]) -> Option<Vec<usize>>
 /// How far apart neighbors on each axis are. None if the cells after an axis
 /// overflow.
 pub fn strides(shape: &[usize]) -> Option<Vec<usize>>
-    ensures { (it : _) → result ≡ Some it → it ≡ specs.strides shape.now }
+    ensures value { (it : _) → result ≡ Some it → it ≡ specs.strides shape.now }
+    ensures told { elim result [ None ↦ specs.counted_back shape.now ≡ None | Some _ ↦ specs.counted_back shape.now ≡ Some (specs.cells shape.now) ] }
 {
     let mut out = vec![0; shape.len()];
     let mut block = 1usize;

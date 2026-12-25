@@ -2,15 +2,15 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.shapes.crate.needs {𝓁} as goal
 use Rattle.shapes.specs as specs
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.shapes.specs.Places use cells-next
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
-from RattleGenerated.Prelude use Some
+from RattleGenerated.Prelude use None, Option, Some
 from native.Bool use ltb-eq-false_iff, ltb-eq-true_iff
 from native.Nat use mul-le-mul_right
 from native.List use
-    drop, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, length, length-append, length-set, set
+    drop, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-drop, length, length-append, length-drop, length-set, set
 from std.Bool use cond
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -144,6 +144,93 @@ place-returns-clause-bounded known it is =
       (walked-inside shape index 0 1 (omega only (equal, long, long-2)) omega
         (λ k inside. before.below k (omega only (inside, done))))
 
+-- Later axes of an inside index only move its place on.
+walked-least : (sizes index : List ℕ) (at : ℕ) → length index ≡ length sizes
+    → ((k : ℕ) → k < length sizes → get_or index k 0 < get_or sizes k 0) → at ≤ specs.walked at sizes index
+walked-least [] index at long each = omega
+walked-least (size ∷ sizes) [] at long each = omega
+walked-least (size ∷ sizes) (i ∷ index) at long each =
+    let here : i < size = each 0 omega in
+    let far : at * 1 ≤ at * size = grind only here in
+    let rest = walked-least sizes index (at * size + i) (omega only long) (λ k inside. each (suc k) (omega only inside)) in
+    omega only (far, rest)
+
+-- One step of the walk is before the end, if the index is inside.
+walked-step : (shape index : List ℕ) (k at size i : ℕ) → specs.Inside shape index → get_elem? shape k ≡ Some size → get_elem? index k ≡ Some i
+    → specs.walked at (drop k shape) (drop k index) ≡ specs.place shape index → at * size + i < specs.cells shape
+walked-step shape index k at size i inside here there walk =
+    let whole : specs.place shape index < specs.cells shape = walked-inside shape index 0 1 inside.0 omega inside.1 in
+    let in-shape = at_bound shape k here in
+    let in-index = at_bound index k there in
+    let one = length-drop (suc k) shape in
+    let two = length-drop (suc k) index in
+    let same = inside.0 in
+    let open-shape : drop k shape ≡ size ∷ drop (suc k) shape = drop_next shape k here ∙ ap (λ it. size ∷ drop it shape) (let it : k + 1 ≡ suc k = omega in it) in
+    let open-index : drop k index ≡ i ∷ drop (suc k) index = drop_next index k there ∙ ap (λ it. i ∷ drop it index) (let it : k + 1 ≡ suc k = omega in it) in
+    let stepped : specs.walked (at * size + i) (drop (suc k) shape) (drop (suc k) index) ≡ specs.place shape index =
+      sym (ap₂ (specs.walked at) open-shape open-index) ∙ walk in
+    let least = walked-least (drop (suc k) shape) (drop (suc k) index) (at * size + i) (omega only (one, two, same))
+      (λ j less.
+        let far : suc k + j < length shape = omega only (less, one) in
+        subst (λ it. it < get_or (drop (suc k) shape) j 0) (sym (get_or-drop (suc k) index j 0))
+          (subst (λ it. get_or index (suc k + j) 0 < it) (sym (get_or-drop (suc k) shape j 0)) (inside.1 (suc k + j) far))) in
+    omega only (whole, stepped, least)
+
+pub place-returns-then-index-shape-clause-told : goal.place-returns-then-index-shape-clause-told-goal
+place-returns-then-index-shape-clause-told known _ inside =
+    let shape = known.args.shape.now in
+    let index = known.args.index.now in
+    let k = known.loop-k.k in
+    let size = at_zero shape k known.element-shape.value known.element-shape.is in
+    let i = at_zero index k known.element-index.value known.element-index.is in
+    let test = known.if-index-shape.is in
+    let less = inside.1 k (at_bound shape k known.element-shape.is) in
+    absurd (let no : ⊥ = omega only (size, i, test, less) in no)
+
+pub place-returns-else-checked_mul-clause-told : goal.place-returns-else-checked_mul-clause-told-goal
+place-returns-else-checked_mul-clause-told known _ inside =
+    let before = walked-step known.args.shape.now known.args.index.now known.loop-k.k known.loop-k.at known.element-shape.value known.element-index.value
+      inside known.element-shape.is known.element-index.is known.loop-k.invariant.at in
+    let value = known.checked_mul-start.ensures.value in
+    let none = known.in-None.is in
+    let much : 2 ^ 64 ≤ known.loop-k.at * known.element-shape.value = grind (value, none, known.wide_words.address_space, known.target-width) in
+    omega only (before, much)
+
+pub place-returns-else-checked_add-clause-told : goal.place-returns-else-checked_add-clause-told-goal
+place-returns-else-checked_add-clause-told known _ inside =
+    let before = walked-step known.args.shape.now known.args.index.now known.loop-k.k known.loop-k.at known.element-shape.value known.element-index.value
+      inside known.element-shape.is known.element-index.is known.loop-k.invariant.at in
+    let start = known.checked_mul-start.ensures.value in
+    let some = known.in-Some.is in
+    let same : known.in-Some.field-0 ≡ known.loop-k.at * known.element-shape.value = grind only (start, some) in
+    let value = known.checked_add-next.ensures.value in
+    let none = known.in-None-checked_add.is in
+    let much : 2 ^ 64 ≤ known.in-Some.field-0 + known.element-index.value = grind (value, none, known.wide_words.address_space, known.target-width) in
+    omega only (before, much, same)
+
+-- If the last axes have too many cells, so has the shape.
+counted-none : (shape : List ℕ) (k : ℕ) → specs.counted_back (drop k shape) ≡ None → specs.counted_back shape ≡ None
+counted-none shape zero none = none
+counted-none [] (suc k) none = none
+counted-none (size ∷ sizes) (suc k) none = ap (specs.counted_with size) (counted-none sizes k none)
+
+pub strides-returns-else-checked_mul-clause-told : goal.strides-returns-else-checked_mul-clause-told-goal
+strides-returns-else-checked_mul-clause-told known =
+    let shape = known.args.shape.now in
+    let size = known.element-shape.value in
+    let block = known.loop-k.block in
+    let next = known.k.is in
+    let test = known.loop-k-test.is in
+    let up-one : known.k.result + 1 ≡ known.loop-k.k = omega only (next, test) in
+    let here : drop known.k.result shape ≡ size ∷ drop known.loop-k.k shape =
+      drop_next shape known.k.result known.element-shape.is ∙ ap (λ it. size ∷ drop it shape) up-one in
+    let value = known.checked_mul-next.ensures.value in
+    let is = known.in-None.is in
+    let much : 2 ^ 64 ≤ size * block = grind (value, is, known.wide_words.address_space, known.target-width) in
+    let none : specs.counted_with size (Some block) ≡ None =
+      ap (λ it. cond it (Some (size * block)) None) ((ltb-eq-false_iff (size * block) (2 ^ 64)).1 much) in
+    counted-none shape known.k.result (ap specs.counted_back here ∙ ap (specs.counted_with size) known.loop-k.invariant.told ∙ none)
+
 drop-set : (list : List ℕ) (i x : ℕ) → i < length list → drop i (set list i x) ≡ x ∷ drop (suc i) list
 drop-set [] i x less = absurd (let no : ⊥ = omega only less in no)
 drop-set (_ ∷ list) zero x less = refl
@@ -173,6 +260,13 @@ strides-loop-k-preserved known =
     record {
       inside = omega only (inside, next);
       long = ap length made ∙ length-set old j block ∙ long;
+      told =
+        let value = known.checked_mul-next.ensures.value in
+        let is = known.in-Some.is in
+        let few : size * block < 2 ^ 64 = grind (value, is, known.wide_words.address_space, known.target-width) in
+        let some : specs.counted_with size (Some block) ≡ Some known.in-Some.field-0 =
+          ap (λ it. cond it (Some (size * block)) None) ((ltb-eq-true_iff (size * block) (2 ^ 64)).1 few) ∙ ap (λ it. Some it) (sym product) in
+        ap specs.counted_back here ∙ ap (specs.counted_with size) before.told ∙ some;
       block = product ∙ ap (λ it. size * it) before.block ∙ sym (ap specs.cells here ∙ cells-next size (drop k shape));
       out = ap (drop j) made ∙ drop-set old j block (omega only (inside, long, up)) ∙ ap (λ it. block ∷ drop it old) up
         ∙ ap₂ (λ a b. a ∷ b) before.block before.out ∙ ap specs.strides (sym here);
