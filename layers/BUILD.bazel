@@ -2,7 +2,6 @@ load("@rattle//bazel:rules.bzl", "rattle_library")
 
 rattle_library(
     name = "layers",
-    logic = "@rattle//compiler:front_logic",
     visibility = ["//visibility:public"],
     deps = [
         "//kernels:kernels",

@@ -1,75 +1,33 @@
-use crew::{Pool, Started};
-use pieces::{
-    for_each_chunk_aside, for_each_chunk_mut, for_each_mut, map_chunks, map_into, map_windows,
-    visit_mut, zip_map_into,
-};
-
-fn numbers(count: usize) -> Vec<usize> {
-    (0..count).map(|i| i * 7919 % 1009).collect()
-}
+use pieces::{each_chunk, map};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn main() {
-    let started = Started::new();
-    for threads in [1usize, 2, 5] {
-        let pool = Pool::noting(threads, &started);
-        for count in [0usize, 1, 2, 7, 8, 9, 100, 1001] {
-            let input = numbers(count);
-            for width in [1usize, 2, 3, 8, 100, 5000] {
-                // Each part gets its own number, and the last one may be short.
-                let right: Vec<usize> = input.iter().enumerate().map(|(i, x)| x * 10 + i / width).collect();
-                for serial in [false, true] {
-                    let mut cells = input.clone();
-                    for_each_chunk_mut(&pool, serial, &mut cells, width, |index, part| {
-                        for cell in part { *cell = *cell * 10 + index; }
-                    });
-                    assert_eq!(cells, right);
-                }
-                if count <= 100 {
-                    let mut cells = input.clone();
-                    for_each_chunk_aside(&pool, false, &mut cells, width, |index, part| {
-                        for cell in part { *cell = *cell * 10 + index; }
-                    });
-                    assert_eq!(cells, right);
-                }
-                let parts = map_chunks(&pool, &input, width, |index, part| (index, part.to_vec()));
-                let right: Vec<(usize, Vec<usize>)> = input.chunks(width).map(|part| part.to_vec()).enumerate().collect();
-                assert_eq!(parts, right);
-
-                let mut cells = input.clone();
-                visit_mut(&pool, width, &mut cells, |index, cell| *cell = *cell * 3 + index);
-                let right: Vec<usize> = input.iter().enumerate().map(|(i, x)| x * 3 + i).collect();
-                assert_eq!(cells, right);
-
-                let mut cells = input.clone();
-                for_each_mut(&pool, width, &mut cells, |cell| *cell += 5);
-                let right: Vec<usize> = input.iter().map(|x| x + 5).collect();
-                assert_eq!(cells, right);
-
-                let mut outputs = vec![0usize; count];
-                assert_eq!(map_into(&pool, width, &input, &mut outputs, |x| x + 5), Ok(()));
-                assert_eq!(outputs, right);
-
-                let others: Vec<usize> = (0..count).collect();
-                let mut outputs = vec![0usize; count];
-                assert_eq!(zip_map_into(&pool, width, &input, &others, &mut outputs, |x, y| x * 2 + y), Ok(()));
-                let right: Vec<usize> = input.iter().enumerate().map(|(i, x)| x * 2 + i).collect();
-                assert_eq!(outputs, right);
-
-                for size in [0usize, 1, 7, 5000] {
-                    let found = map_windows(&pool, size, &input, width, |index, window| (index, window.to_vec()));
-                    let right: Vec<(usize, Vec<usize>)> =
-                        input.windows(width).map(|window| window.to_vec()).enumerate().collect();
-                    assert_eq!(found, right);
-                }
-            }
+    for count in [0usize, 1, 2, 3, 7, 8, 9, 100, 1001] {
+        let input: Vec<usize> = (0..count).map(|i| i * 7919 % 1009).collect();
+        for width in [1usize, 2, 3, 8, 100, 5000] {
+            if count / width > 100 { continue; }
+            // Each part gets its own number, one call, and the last one may be short.
+            let calls = AtomicUsize::new(0);
+            let mut cells = input.clone();
+            each_chunk(&mut cells, width, &|index: usize, part: &mut [usize]| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                assert!(part.len() == width || index == count / width);
+                for cell in part { *cell = *cell * 10 + index; }
+            });
+            let right: Vec<usize> = input.iter().enumerate().map(|(i, x)| x * 10 + i / width).collect();
+            assert_eq!(cells, right);
+            assert_eq!(calls.load(Ordering::Relaxed), count.div_ceil(width));
         }
-
-        // Wrong lengths are refused, and the outputs stay as they were.
-        let mut outputs = vec![1usize, 2];
-        assert_eq!(map_into(&pool, 1, &[7usize, 8, 9], &mut outputs, |x| x + 1), Err((3, 2)));
-        assert_eq!(zip_map_into(&pool, 1, &[7usize, 8], &[9usize], &mut outputs, |x, y| x + y), Err((2, 1)));
-        assert_eq!(zip_map_into(&pool, 1, &[7usize], &[9usize], &mut outputs, |x, y| x + y), Err((1, 2)));
-        assert_eq!(outputs, vec![1, 2]);
+        let right: Vec<String> = input.iter().map(|x| format!("{x}")).collect();
+        for threads in [0usize, 1, 2, 3, 5, 8, 64] {
+            let calls = AtomicUsize::new(0);
+            let found = map(threads, &input, &|x: &usize| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                format!("{x}")
+            });
+            assert_eq!(found, right);
+            assert_eq!(calls.load(Ordering::Relaxed), count);
+        }
     }
     println!("pieces ok");
 }

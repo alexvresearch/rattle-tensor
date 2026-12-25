@@ -3,13 +3,10 @@ load("@rattle//bazel:rules.bzl", "rattle_library")
 rattle_library(
     name = "workers",
     const_eval = True,
-    logic = "@rattle//compiler:front_logic",
     visibility = ["//visibility:public"],
     deps = [
-        "//crew",
         "//kernels",
         "//pieces",
-        "@rattle//compiler/lemmas/goals:goal_lemmas",
         "@rattle//library/std",
     ],
 )

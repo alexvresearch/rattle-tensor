@@ -4,7 +4,6 @@
 #![never_panics]
 
 use kernels::{Binary, Panel};
-use std::sync::OnceLock;
 
 ghost { use Rattle.kernels.specs as kernel_specs };
 ghost { use Rattle.workers.specs as specs };
@@ -13,35 +12,17 @@ ghost { from native.List use length };
 ghost { from std.Logic use ◌⊎◌ };
 ghost { from std.Path use ◌≡◌ };
 
-/// The fewest steps that are worth waking threads for.
+/// The fewest steps that are worth starting threads for.
 const LEAST: usize = 2_000_000;
 
 /// The fewest cells that are worth packing on several threads.
 const LEAST_PACKED: usize = 150_000;
 
-/// The fewest cells that are worth waking threads for.
+/// The fewest cells that are worth starting threads for.
 pub const LEAST_CELLS: usize = 300_000;
 
-/// Threads that sleep between products, so that a product needn't start any.
-struct Crew {
-    pool: crew::Pool,
-    started: crew::Started,
-}
-
-static CREW: OnceLock<Crew> = OnceLock::new();
-
-/// The crew, with at least `threads` threads if the system allows that many.
-fn crew_of(threads: usize) -> &'static Crew {
-    let crew = CREW.get_or_init(|| {
-        let started = crew::Started::new();
-        Crew { pool: crew::Pool::noting(threads, &started), started }
-    });
-    if crew.pool.threads() < threads { crew.pool.grow(threads, &crew.started); }
-    crew
-}
-
 /// The matrix product on up to `threads` threads. It is the same on any number.
-/// The threads stay for later products. Packing `right` may use all of them.
+/// Packing `right` may use all of them.
 pub fn matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usize, threads: usize) -> Vec<f64>
     requires left { length left.now ≡ rows * inner }
     requires right { length right.now ≡ inner * cols }
@@ -52,14 +33,12 @@ pub fn matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usiz
         return kernels::matmul(left, right, rows, inner, cols);
     }
     let threads = threads.min(256);
-    let crew = crew_of(threads);
-
-    let alone = crew.pool.alone();
-    let packers = if right.len() < LEAST_PACKED { &alone } else { &crew.pool };
+    let packers = if right.len() < LEAST_PACKED { 1 } else { threads };
     let cuts = kernels::cuts(cols);
-    let panels = packers.map(
+    let panels = pieces::map(
+        packers,
         &cuts,
-        |cut|
+        &|cut: &(usize, usize)|
             requires long { length right.now ≡ inner.now * cols.now }
             requires inside { cut.now.0 + cut.now.1 ≤ cols.now }
             requires small { (cut.now.1 ≡ 12) ⊎ (cut.now.1 ≤ 8) }
@@ -71,12 +50,10 @@ pub fn matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usiz
     // Each thread takes the same number of rows, and whole fours of them.
     let height = ((rows - 1) / threads / 4 * 4).saturating_add(4).min(rows);
     let mut out = vec![0.0; rows * cols];
-    pieces::for_each_chunk_mut(
-        &crew.pool,
-        false,
+    pieces::each_chunk(
         &mut out,
         height * cols,
-        |index, part|
+        &|index: usize, part: &mut [f64]|
             requires left { length left.now ≡ rows.now * inner.now }
             requires panels { kernel_specs.Packs inner.now cols.now right.now 0 panels.now }
             requires cols { 0 < cols.now }
@@ -111,15 +88,12 @@ pub fn change<F: Drop + Fn<0>(usize, &mut [f64]) + Sync>(a: &mut [f64], least: u
 {
     if threads < 2 || a.len() < least || a.len() == 0 { f(0, a); return; }
     let threads = threads.min(256);
-    let crew = crew_of(threads);
     // Each thread takes the same number of cells, and whole eights of them.
     let width = ((a.len() - 1) / threads / 8 * 8).saturating_add(8);
-    pieces::for_each_chunk_mut(
-        &crew.pool,
-        false,
+    pieces::each_chunk(
         a,
         width,
-        |index, part|
+        &|index: usize, part: &mut [f64]|
             requires accepts { (arguments : _) → F-Fn.pre f.now arguments }
             ensures { index * width.now < 2 ^ 64 → F-Fn.post f.now (index * width.now, part) tt }
             panics_only_if { (it : _) × (arguments : _) × F-Fn.call-allows this-call it arguments panic }

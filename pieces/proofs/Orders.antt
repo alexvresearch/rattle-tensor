@@ -1,0 +1,21 @@
+-- What holds of both parts of a list holds of all of it.
+from Rattle.pieces.specs use Every, Paired
+from std.List use List, [], ◌++◌, ◌∷◌
+
+mod _ {𝓁} {A : Type 0} (P : A → Type 𝓁) where
+  pub every_front : (front rest : List A) → Every P (front ++ rest) → Every P front
+  every_front [] rest _ = tt
+  every_front (item ∷ front) rest (here, more) = (here, every_front front rest more)
+
+  pub every_rest : (front rest : List A) → Every P (front ++ rest) → Every P rest
+  every_rest [] rest all = all
+  every_rest (item ∷ front) rest (_, more) = every_rest front rest more
+
+mod _ {𝓁} {A B : Type 0} (P : A → B → Type 𝓁) where
+  pub paired_both : (front rest : List A) (one two : List B)
+      → Paired P front one → Paired P rest two → Paired P (front ++ rest) (one ++ two)
+  paired_both [] rest [] two _ later = later
+  paired_both [] rest (_ ∷ _) two none _ = absurd none.lower
+  paired_both (_ ∷ _) rest [] two none _ = absurd none.lower
+  paired_both (item ∷ front) rest (out ∷ one) two (here, more) later =
+      (here, paired_both front rest one two more later)

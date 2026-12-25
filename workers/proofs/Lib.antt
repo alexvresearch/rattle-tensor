@@ -6,13 +6,10 @@ use Rattle.workers.specs as stack_specs
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
-from Rattle.goal_lemmas.specs.Bridge {𝓁} use maps_each
-from Rattle.pieces.specs use chunk
+from Rattle.pieces.specs use Every, Paired, chunk
 from Rattle.kernels.specs.Sums use same-chain
 from Rattle.kernels.types use product-Panel as Panel
 from RattleIeee.Float use Float
-from RattleLemmas.Proofs.Quantifiers use All-cons, All-nil
-from RattleLemmas.Quantifiers use All, AllZip
 from native.List use
     drop, drop-append_of_le, drop_left, get_or-drop, get_or-take, length, length-append, length-drop, length-take_of_le, take,
     take-append_of_le, take-length, take_of_length-le
@@ -32,48 +29,52 @@ before-row width row rows at less inside =
 -- ---- Packing
 
 -- Each span of a table can be packed.
-all-fit : {Fits : ℕ × ℕ → Type 0} (cols from : ℕ) (cuts listed : List (ℕ × ℕ)) → listed ≡ cuts → specs.Tiled from cols cuts
+all-fit : (Fits : ℕ × ℕ → Type 𝓁) (cols from : ℕ) (cuts : List (ℕ × ℕ)) → specs.Tiled from cols cuts
     → ((cut : ℕ × ℕ) → cut.0 + cut.1 ≤ cols → (cut.1 ≡ 12) ⊎ (cut.1 ≤ 8) → Fits cut)
-    → All Fits listed
-all-fit {Fits} cols from [] listed same _ fit = subst (All Fits) (sym same) (All-nil Fits)
-all-fit {Fits} cols from (cut ∷ cuts) listed same (start, inside, small, later) fit =
-    subst (All Fits) (sym same)
-      (All-cons Fits cut cuts (fit cut (omega only (start, inside)) small) (all-fit cols (from + cut.1) cuts cuts refl later fit))
+    → Every Fits cuts
+all-fit Fits cols from [] _ fit = tt
+all-fit Fits cols from (cut ∷ cuts) (start, inside, small, later) fit =
+    (fit cut (omega only (start, inside)) small, all-fit Fits cols (from + cut.1) cuts later fit)
+
+-- What follows for each two follows for all.
+each-so : {A B : Type 0} (P : A → B → Type 𝓁) (Q : A → B → Type 0) (items : List A) (outputs : List B)
+    → ((item : A) (output : B) → P item output → Q item output) → Paired P items outputs → Paired Q items outputs
+each-so P Q [] [] _ _ = tt
+each-so P Q [] (_ ∷ _) _ none = absurd none.lower
+each-so P Q (_ ∷ _) [] _ none = absurd none.lower
+each-so P Q (item ∷ items) (output ∷ outputs) so (here, more) = (so item output here, each-so P Q items outputs so more)
 
 abbrev Packed-as : (inner cols : ℕ) (right : List Float) → ℕ × ℕ → Panel → Type 0
 Packed-as inner cols right cut it = (it.wide ≡ cut.1) × specs.Holds inner cols cut.0 right it
 
 -- The panels of all spans, in order, hold the whole table.
 all-packed : (inner cols : ℕ) (right : List Float) (from : ℕ) (cuts : List (ℕ × ℕ)) (panels : List Panel)
-    → specs.Tiled from cols cuts → AllZip (Packed-as inner cols right) cuts panels → specs.Packs inner cols right from panels
+    → specs.Tiled from cols cuts → Paired (Packed-as inner cols right) cuts panels → specs.Packs inner cols right from panels
 all-packed inner cols right from [] [] is _ = is
-all-packed inner cols right from [] (_ ∷ _) _ none = absurd none
-all-packed inner cols right from (_ ∷ _) [] _ none = absurd none
+all-packed inner cols right from [] (_ ∷ _) _ none = absurd none.lower
+all-packed inner cols right from (_ ∷ _) [] _ none = absurd none.lower
 all-packed inner cols right from (cut ∷ cuts) (it ∷ panels) (start, inside, _, later) ((wide, holds), more) =
     ( omega only (inside, wide)
     , subst (λ at. specs.Holds inner cols at right it) start holds
     , all-packed inner cols right (from + it.wide) cuts panels
         (subst (λ w. specs.Tiled (from + w) cols cuts) (sym wide) later) more )
 
-pub matmul-map-panels-requires-clause-accepts : goal.matmul-map-panels-requires-clause-accepts-goal
-matmul-map-panels-requires-clause-accepts known =
+pub matmul-map-panels-requires : goal.matmul-map-panels-requires-goal
+matmul-map-panels-requires known =
     let cols = known.args.cols in
-    let Fits : ℕ × ℕ → Type 0 = λ cut. (cut.0 + cut.1 ≤ cols) × ((cut.1 ≡ 12) ⊎ (cut.1 ≤ 8)) in
-    let fit = all-fit {Fits = Fits} cols 0 known.cuts-cuts.result known.deref.result.now known.deref.ensures.value
-      known.cuts-cuts.ensures.value (λ cut inside small. (inside, small)) in
-    λ i default less reference is.
-      let it = subst Fits (sym is) (fit i default less) in
-      record { lower = record { long = known.requires.right; inside = it.0; small = it.1; } }
+    all-fit _ cols 0 known.deref.result.now
+      (subst (specs.Tiled 0 cols) (sym known.deref.ensures.value) known.cuts-cuts.ensures.value)
+      (λ cut inside small. record { lower = record { long = known.requires.right; inside = inside; small = small; } })
 
-pub matmul-for_each_chunk_mut-requires-clause-accepts : goal.matmul-for_each_chunk_mut-requires-clause-accepts-goal
-matmul-for_each_chunk_mut-requires-clause-accepts known =
+pub matmul-each_chunk-requires-clause-is_ready : goal.matmul-each_chunk-requires-clause-is_ready-goal
+matmul-each_chunk-requires-clause-is_ready known =
     let cols = known.args.cols in
     let right = known.args.right.now in
     let packs = all-packed known.args.inner cols right 0 known.deref.result.now known.map-panels.result
       (subst (specs.Tiled 0 cols) (sym known.deref.ensures.value) known.cuts-cuts.ensures.value)
-      (maps_each (Packed-as known.args.inner cols right) (λ input output it. (it.lower.wide, it.lower.cells))
-        known.deref.result.now known.map-panels.result known.map-panels.ensures.value) in
-    λ arguments. record { lower = record {
+      (each-so _ (Packed-as known.args.inner cols right) known.deref.result.now known.map-panels.result
+        (λ input output it. (it.lower.wide, it.lower.cells)) known.map-panels.ensures.value) in
+    λ place inside new. record { lower = record {
       left = known.requires.left;
       panels = packs;
       cols = let it = known.if-cols-eq0.is in omega only it;
@@ -195,12 +196,15 @@ matmul-returns known =
     let low = known.min-height.ensures.value in
     let many = known.if-rows-lt8.is in
     let some = known.if-cols-eq0.is in
-    let each = known.for_each_chunk_mut.ensures.value in
+    let each = known.each_chunk.ensures.value in
     let made = known.vec!from_zero-out.ensures.len in
     subst (specs.Product rows known.args.inner cols known.args.left.now known.args.right.now) known.deref_mut.ensures.after
       (gathered rows height known.args.inner cols known.args.left.now known.args.right.now known.deref_mut.result.old known.deref_mut.result.new
         (omega only (enough, low, many)) (omega only some)
-        (ap length known.deref_mut.ensures.before ∙ made) each.0 (λ index it. (each.1 index it).lower))
+        (ap length known.deref_mut.ensures.before ∙ made) known.deref_mut.range-last_length
+        (λ index it. subst (λ n. stack_specs.Part rows height known.args.inner cols known.args.left.now known.args.right.now n
+            (chunk (height * cols) index known.deref_mut.result.old) (chunk (height * cols) index known.deref_mut.result.new))
+          (let same : 0 + index ≡ index = omega in same) (each index it).lower))
 
 -- ---- Changing each cell
 
@@ -254,14 +258,15 @@ change-returns generics known = λ cell parts.
     let start = known.args.a.old in
     let width = known.saturating_add-width.result in
     let enough = known.saturating_add-width.ensures.bounds.1 in
-    let each = known.for_each_chunk_mut.ensures.value in
+    let each = known.each_chunk.ensures.value in
     let gives : ℕ → Float = λ i. cell i (specs.item start i) in
     subst (specs.Each gives (length start)) (sym known.end-a)
-      (each-of-parts gives width start known.borrow-for_each_chunk_mut.new (omega only enough) each.0
+      (each-of-parts gives width start known.borrow-each_chunk.new (omega only enough) known.borrow-each_chunk.length
         (λ q r inside less small.
           let room = chunk-long width q start inside in
-          let bits : q * width < 2 ^ 64 = (let top = known.ranges.a-length in let size = known.target-width in grind) in
-          (parts (q * width) (chunk width q start) (chunk width q known.borrow-for_each_chunk_mut.new) room ((each.1 q inside).lower bits)).1 r small
+          let bits : (0 + q) * width < 2 ^ 64 = (let top = known.ranges.a-length in let size = known.target-width in grind) in
+          (parts (q * width) (chunk width q start) (chunk width q known.borrow-each_chunk.new) room (subst (λ n. generics.F-Fn.post known.args.f (n * width, record { old = chunk width q start; new = chunk width q known.borrow-each_chunk.new }) tt)
+            (let same : 0 + q ≡ q = omega in same) ((each q inside).lower bits))).1 r small
             ∙ ap (cell (q * width + r)) (chunk-cell width q r start less)))
 
 pub within-returns : goal.within-returns-goal
