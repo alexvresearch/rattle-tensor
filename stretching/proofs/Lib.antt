@@ -808,6 +808,64 @@ take_block-returns-then-step-eq1 known =
       (all_equal same-number _ _ grown.1 ∙ taken ∙ sym (run values at size room) ∙ repeated-same one part size each
         ∙ sym (split-gathered values shape steps size step at known.element-shape.is known.element-steps.is))
 
+-- ---- Two axes in one loop
+
+none-each : (n : ℕ) → specs.repeated (λ k. []) n ≡ []
+none-each zero = refl
+none-each (suc n) = append-nil (specs.repeated (λ k. []) n) ∙ none-each n
+
+pub take_rows-returns-then-inner-eq0 : goal.take_rows-returns-then-inner-eq0-goal
+take_rows-returns-then-inner-eq0 known =
+    let one : ℕ → ℕ → List Float = λ k j. kernel_specs.item known.args.values.now (known.args.at + k * known.args.step + j * known.args.stride) ∷ [] in
+    known.end-out ∙ sym (ap (λ it. known.args.out.old ++ it)
+      (ap (λ n. specs.repeated (λ k. specs.repeated (one k) n) known.args.size) known.if-inner-eq0.is ∙ none-each known.args.size)
+      ∙ append-nil known.args.out.old)
+
+pub take_rows-loop-k-init : goal.take_rows-loop-k-init-goal
+take_rows-loop-k-init known = record { inside = omega; filled = known.take-list.ensures.taken ∙ sym (append-nil known.args.out.old); }
+
+pub take_rows-loop-j-init : goal.take_rows-loop-j-init-goal
+take_rows-loop-j-init known = record { inside = omega; filled = known.loop-k.invariant.filled ∙ sym (append-nil _); }
+
+pub take_rows-loop-j-preserved : goal.take_rows-loop-j-preserved-goal
+take_rows-loop-j-preserved known =
+    let values = known.args.values.now in
+    let k = known.loop-k.k in
+    let j = known.loop-j.j in
+    let one : ℕ → ℕ → List Float = λ k j. kernel_specs.item values (known.args.at + k * known.args.step + j * known.args.stride) ∷ [] in
+    let whole : List Float = known.args.out.old ++ specs.repeated (λ k. specs.repeated (one k) known.args.inner) k in
+    let base-is = known.base.is in
+    let place-is : known.base.result + j * known.args.stride ≡ known.args.at + k * known.args.step + j * known.args.stride = omega only base-is in
+    let test = known.loop-j-test.is in
+    let next = known.j.is in
+    record {
+      inside = omega only (test, next);
+      filled = known.push.ensures.value
+        ∙ ap₂ (λ a b. a ++ b ∷ []) known.loop-j.invariant.filled
+            (sym (read values (known.base.result + j * known.args.stride) known.element-values.value known.element-values.is) ∙ ap (kernel_specs.item values) place-is)
+        ∙ joined whole (specs.repeated (one k) j) (one k j)
+        ∙ ap (λ it. whole ++ specs.repeated (one k) it) (sym (next ∙ (let it : j + 1 ≡ suc j = omega in it)));
+    }
+
+pub take_rows-loop-k-preserved : goal.take_rows-loop-k-preserved-goal
+take_rows-loop-k-preserved known =
+    let values = known.args.values.now in
+    let k = known.loop-k.k in
+    let one : ℕ → ℕ → List Float = λ k j. kernel_specs.item values (known.args.at + k * known.args.step + j * known.args.stride) ∷ [] in
+    let row : ℕ → List Float = λ k. specs.repeated (one k) known.args.inner in
+    let inside = known.loop-j.invariant.inside in
+    let test = known.loop-j-test.is in
+    let end : known.loop-j.j ≡ known.args.inner = omega only (inside, test) in
+    let outer = known.loop-k-test.is in
+    let next = known.k.is in
+    record {
+      inside = omega only (outer, next);
+      filled = known.loop-j.invariant.filled
+        ∙ ap (λ it. known.args.out.old ++ specs.repeated row k ++ specs.repeated (one k) it) end
+        ∙ joined known.args.out.old (specs.repeated row k) (row k)
+        ∙ ap (λ it. known.args.out.old ++ specs.repeated row it) (sym (next ∙ (let it : k + 1 ≡ suc k = omega in it)));
+    }
+
 -- ---- Joining rows
 
 -- Row `o` of a table is inside it.

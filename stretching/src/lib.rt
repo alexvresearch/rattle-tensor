@@ -165,10 +165,37 @@ fn take_block(values: &[f64], shape: &[usize], steps: &[usize], at: usize, out: 
         *out = list;
         return;
     }
+    if rest.len() == 1 && (more[0] != 1 || rest[0] < 16) {
+        take_rows(values, size, step, rest[0], more[0], at, out);
+        return;
+    }
     while k < size {
         take_block(values, rest, more, at + k * step, out);
         k += 1;
     }
+}
+
+/// Append `size` rows of `inner` cells: `step` apart from row to row, and
+/// `stride` apart inside a row.
+fn take_rows(values: &[f64], size: usize, step: usize, inner: usize, stride: usize, at: usize, out: &mut Vec<f64>)
+    requires within { (k j : ℕ) → k < size → j < inner → at + k * step + j * stride < length values.now }
+    ensures {
+        out.new ≡ out.old ++ specs.repeated (λ k. specs.repeated (λ j. kernel_specs.item values.now (at + k * step + j * stride) ∷ []) inner) size
+    }
+{
+    if inner == 0 { return; }
+    let mut list = mem::take(out);
+    let mut k = 0usize;
+    while k < size {
+        let base = at + k * step;
+        let mut j = 0usize;
+        while j < inner {
+            list.push(values[base + j * stride]);
+            j += 1;
+        }
+        k += 1;
+    }
+    *out = list;
 }
 
 /// Rows of `left` cells from `a`, each followed by `right` cells from `b`.

@@ -73,6 +73,23 @@ take_block = record {
   loop-k-2-measure = λ now. now.size - now.k;
 }
 
+abbrev pub take_rows : goal.take_rows-given {0}
+take_rows = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ now.size;
+    filled : now.list ≡ now.args.out.old
+      ++ specs.repeated (λ k. specs.repeated (λ j. kernel_specs.item now.values.now (now.at + k * now.step + j * now.stride) ∷ []) now.inner) now.k;
+  };
+  loop-k-measure = λ now. now.size - now.k;
+  loop-j = λ now. record {
+    inside : now.j ≤ now.inner;
+    filled : now.list ≡ now.args.out.old
+      ++ specs.repeated (λ k. specs.repeated (λ j. kernel_specs.item now.values.now (now.at + k * now.step + j * now.stride) ∷ []) now.inner) now.k
+      ++ specs.repeated (λ j. kernel_specs.item now.values.now (now.at + now.k * now.step + j * now.stride) ∷ []) now.j;
+  };
+  loop-j-measure = λ now. now.inner - now.j;
+}
+
 abbrev pub join : goal.join-given {0}
 join = record {
   loop-o = λ now. record {
