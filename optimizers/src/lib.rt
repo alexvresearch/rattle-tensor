@@ -8,6 +8,8 @@ use tensors::{Error, Tensor};
 
 ghost { use Rattle.kernels.specs as kernel_specs };
 ghost { use Rattle.optimizers.specs as specs };
+ghost { use Rattle.tensors.specs as tensor_specs };
+ghost { use Rattle.tensors.types as tensor_types };
 ghost { use Rattle.workers.specs as worker_specs };
 ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌ };
 ghost { from RattleGenerated.Prelude use Err, Ok };
@@ -33,22 +35,6 @@ fn descend_cell(w: f64, g: f64, rate: f64) -> f64
 {
     let (w, g, rate) = (MaybeNan::new(w), MaybeNan::new(g), MaybeNan::new(rate));
     plain(w - rate * g)
-}
-
-/// Each cell less `rate` times its gradient.
-fn descend(w: &[f64], g: &[f64], rate: f64) -> Vec<f64>
-    requires { (length g.now ≡ length w.now) }
-    ensures {
-        kernel_specs.Each (specs.each_descend w.now g.now rate) (length w.now) result
-    }
-{
-    let mut out: Vec<f64> = Vec::with_capacity(w.len());
-    let mut i = 0usize;
-    while i < w.len() {
-        out.push(descend_cell(w[i], g[i], rate));
-        i += 1;
-    }
-    out
 }
 
 /// Each cell less `rate` times its gradient, written over the cells. It does
@@ -192,22 +178,6 @@ fn adapt_cell(w: f64, m: f64, s: f64, rate: f64, scale: f64, small: f64) -> f64
     plain(w - rate * m / (s.sqrt() / scale + small))
 }
 
-/// Each cell less `rate` times its mean change, over the usual size of a change.
-fn adapt(w: &[f64], m: &[f64], s: &[f64], rate: f64, scale: f64, small: f64) -> Vec<f64>
-    requires { (length m.now ≡ length w.now) × (length s.now ≡ length w.now) }
-    ensures {
-        kernel_specs.Each (specs.each_adapt w.now m.now s.now rate scale small) (length w.now) result
-    }
-{
-    let mut out: Vec<f64> = Vec::with_capacity(w.len());
-    let mut i = 0usize;
-    while i < w.len() {
-        out.push(adapt_cell(w[i], m[i], s[i], rate, scale, small));
-        i += 1;
-    }
-    out
-}
-
 /// Each cell less `rate` times its mean change, over the usual size of a change, written over the cells. It does
 /// nothing if the lengths differ.
 fn adapt_in(w: &mut [f64], m: &[f64], s: &[f64], rate: f64, scale: f64, small: f64)
@@ -255,9 +225,13 @@ pub fn descent(weights: &Tensor, gradient: &Tensor, rate: f64) -> Result<Tensor,
           → (it.shape ≡ weights.now.shape)
             × kernel_specs.Each (specs.each_descend weights.now.values gradient.now.values rate) (length weights.now.values) it.values
     }
+    ensures told { tensor_specs.Told (tensor_specs.Unless (length gradient.now.values ≡ length weights.now.values) tensor_types.Mismatch tensor_specs.Passes) result }
 {
-    if gradient.data().len() != weights.data().len() { return Err(Error::Mismatch); }
-    Tensor::new(weights.shape().to_vec(), descend(weights.data(), gradient.data(), rate))
+    let mut moved = weights.clone();
+    match descent_in_place(&mut moved, gradient, rate, 1) {
+        Ok(_) => Ok(moved),
+        Err(error) => Err(error),
+    }
 }
 
 /// `descent`, written over the weights, on up to `threads` threads.
@@ -268,6 +242,7 @@ pub fn descent_in_place(weights: &mut Tensor, gradient: &Tensor, rate: f64, thre
           → kernel_specs.Each (specs.each_descend weights.old.values gradient.now.values rate) (length weights.old.values) weights.new.values
     }
     ensures kept { (error : _) → result ≡ Err error → weights.new.values ≡ weights.old.values }
+    ensures told { tensor_specs.Told (tensor_specs.Unless (length gradient.now.values ≡ length weights.old.values) tensor_types.Mismatch tensor_specs.Passes) result }
 {
     if gradient.data().len() != weights.data().len() { return Err(Error::Mismatch); }
     descend_on(weights.data_mut(), gradient.data(), rate, threads);
@@ -302,11 +277,14 @@ impl Momentum {
                 × kernel_specs.Each (specs.each_descend weights.now.values self.new.speed self.old.rate)
                     (length weights.now.values) it.values
         }
+        ensures told { tensor_specs.Told (tensor_specs.Unless ((length gradient.now.values ≡ length weights.now.values) × (length self.old.speed ≡ length weights.now.values)) tensor_types.Mismatch tensor_specs.Passes) result }
+        ensures kept { (error : _) → result ≡ Err error → self.new ≡ self.old }
     {
-        let count = weights.data().len();
-        if gradient.data().len() != count || self.speed.len() != count { return Err(Error::Mismatch); }
-        blend_on(&mut self.speed, gradient.data(), self.keep, 1.0, 1);
-        Tensor::new(weights.shape().to_vec(), descend(weights.data(), &self.speed, self.rate))
+        let mut moved = weights.clone();
+        match self.step_in_place(&mut moved, gradient, 1) {
+            Ok(_) => Ok(moved),
+            Err(error) => Err(error),
+        }
     }
 
     /// `step`, written over the weights, on up to `threads` threads.
@@ -321,6 +299,7 @@ impl Momentum {
                     (length weights.old.values) weights.new.values
         }
         ensures kept { (error : _) → result ≡ Err error → (weights.new.values ≡ weights.old.values) × (self.new ≡ self.old) }
+        ensures told { tensor_specs.Told (tensor_specs.Unless ((length gradient.now.values ≡ length weights.old.values) × (length self.old.speed ≡ length weights.old.values)) tensor_types.Mismatch tensor_specs.Passes) result }
     {
         let count = weights.data().len();
         if gradient.data().len() != count || self.speed.len() != count { return Err(Error::Mismatch); }
@@ -365,11 +344,14 @@ impl Adam {
             (it : _) → result ≡ Ok it → (it.shape ≡ weights.now.shape)
               × specs.Adapted weights.now.values gradient.now.values self.old self.new it.values
         }
+        ensures told { tensor_specs.Told (tensor_specs.Unless ((length gradient.now.values ≡ length weights.now.values) × (length self.old.means ≡ length weights.now.values) × (length self.old.squares ≡ length weights.now.values)) tensor_types.Mismatch tensor_specs.Passes) result }
+        ensures kept { (error : _) → result ≡ Err error → self.new ≡ self.old }
     {
-        let count = weights.data().len();
-        if gradient.data().len() != count || self.means.len() != count || self.squares.len() != count { return Err(Error::Mismatch); }
-        let (rate, scale) = self.learn(gradient.data(), 1);
-        Tensor::new(weights.shape().to_vec(), adapt(weights.data(), &self.means, &self.squares, rate, scale, SMALL))
+        let mut moved = weights.clone();
+        match self.step_in_place(&mut moved, gradient, 1) {
+            Ok(_) => Ok(moved),
+            Err(error) => Err(error),
+        }
     }
 
     /// `step`, written over the weights, on up to `threads` threads.
@@ -379,6 +361,7 @@ impl Adam {
             (it : _) → result ≡ Ok it → specs.Adapted weights.old.values gradient.now.values self.old self.new weights.new.values
         }
         ensures kept { (error : _) → result ≡ Err error → (weights.new.values ≡ weights.old.values) × (self.new ≡ self.old) }
+        ensures told { tensor_specs.Told (tensor_specs.Unless ((length gradient.now.values ≡ length weights.old.values) × (length self.old.means ≡ length weights.old.values) × (length self.old.squares ≡ length weights.old.values)) tensor_types.Mismatch tensor_specs.Passes) result }
     {
         let count = weights.data().len();
         if gradient.data().len() != count || self.means.len() != count || self.squares.len() != count { return Err(Error::Mismatch); }

@@ -3,22 +3,80 @@ mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.layers.crate.needs {𝓁} as goal
 use Rattle.layers.specs as specs
 use Rattle.kernels.specs as kernel_specs
-from Prim.Native.Nat use ℕ
+use Rattle.shapes.specs as shape_specs
+use Rattle.tapes.specs as tape_specs
+use Rattle.tensors.specs as tensor_specs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.kernels.types use Div, Exp, Largest, Ln, Mul, Sub
+from Rattle.tapes.types use Along, Cells, Fixed, Pairs, Product, Step, Tape
+from Rattle.tensors.specs.Faults use equal-at, folds, passed, told-err, told-map, told-ok
+from Rattle.tensors.types use Error, Shape, Tensor
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
-from RattleGenerated.Prelude use Some
+from RattleGenerated.Prelude use None, Option, Some
+from RattleOwnership.References use RefValue
 from RattleIeee.Convert use of_int
-from RattleIeee.Float use binary64
+from RattleIeee.Float use Float, binary64
 from RattleIntegers.Integer use pos
-from native.List use get_elem?, get_elem?-eq-get_or, get_or
-from std.List use List
-from std.Path use ◌≡◌, ◌∙◌, ap, sym
+from native.Bool use ltb-eq-false_iff
+from native.List use
+    get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-set-ne, get_or-set_same, length, length-append, length-set, set
+from std.Bool use cond
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
 
 pub ruleset default_tactic = (auto)
 
 read : (list : List ℕ) (i x : ℕ) → get_elem? list i ≡ Some x → get_or list i 0 ≡ x
 read list i x at =
     let same = get_elem?-eq-get_or list 0 (at_bound list i at) in grind only (same, at)
+
+-- ---- Tapes only grow
+
+append-none : {A : Type 0} (list : List A) → list ++ [] ≡ list
+append-none [] = refl
+append-none (x ∷ list) = ap (λ it. x ∷ it) (append-none list)
+
+append-more : {A : Type 0} (a b c : List A) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+append-more [] b c = refl
+append-more (x ∷ a) b c = ap (λ it. x ∷ it) (append-more a b c)
+
+unchanged : (old new : Tape) → (new.steps ≡ old.steps) × (new.values ≡ old.values) → specs.Longer old new
+unchanged old new same = ([], [], same.0 ∙ sym (append-none old.steps), same.1 ∙ sym (append-none old.values))
+
+grown : (step : Step) (Made : Tensor → Type 0) (old new : Tape) (at : ℕ)
+    → tape_specs.Recorded step Made old.steps old.values new.steps new.values at → specs.Longer old new
+grown step Made old new at is = (step ∷ [], is.0 ∷ [], is.3, is.4)
+
+longer : (old mid new : Tape) → specs.Longer old mid → specs.Longer mid new → specs.Longer old new
+longer old mid new first next =
+    ( first.0 ++ next.0, first.1 ++ next.1
+    , next.2 ∙ ap (λ it. it ++ next.0) first.2 ∙ append-more old.steps first.0 next.0
+    , next.3 ∙ ap (λ it. it ++ next.1) first.3 ∙ append-more old.values first.1 next.1 )
+
+ends : (old new now : Tape) → now ≡ new → specs.Longer old new → specs.Longer old now
+ends old new now is = subst (specs.Longer old) (sym is)
+
+-- ---- Which places have an array
+
+found : (values : List Tensor) (at : ℕ) (result : Option (RefValue Tensor)) (it : RefValue Tensor)
+    → elim result [ Some it ↦ get_elem? values at ≡ Some it.now | None ↦ length values ≤ at ] → result ≡ Some it → get_elem? values at ≡ Some it.now
+found values at (Some x) it told is = told ∙ ap (λ x. Some x.now) (let same : x ≡ it = grind only is in same)
+found values at None it told is = absurd (grind only is)
+
+missing : (values : List Tensor) (at : ℕ) (result : Option (RefValue Tensor)) (x : Tensor)
+    → elim result [ Some it ↦ get_elem? values at ≡ Some it.now | None ↦ length values ≤ at ] → result ≡ None → get_elem? values at ≡ Some x → ⊥
+missing values at (Some y) x told is there = absurd (grind only is)
+missing values at None x told is there = let less = at_bound values at there in omega only (less, told)
+
+pub alike-returns-else-value-clause-told : goal.alike-returns-else-value-clause-told-goal
+alike-returns-else-value-clause-told known _ same =
+    missing known.args.tape.now.values known.args.a known.value-a.result same.0 known.value-a.ensures.value known.in-None.is same.2
+
+pub alike-returns-else-value-2-clause-told : goal.alike-returns-else-value-2-clause-told-goal
+alike-returns-else-value-2-clause-told known _ same =
+    missing known.args.tape.now.values known.args.b known.value-b.result same.1 known.value-b.ensures.value known.in-None-value.is same.3
 
 pub cross_entropy-returns-clause-recorded : goal.cross_entropy-returns-clause-recorded-goal
 cross_entropy-returns-clause-recorded known at is =
@@ -38,7 +96,7 @@ cross_entropy-returns-clause-recorded known at is =
     , known.borrow-map-2.new, known.borrow-combine-2.new, known.borrow-combine-3.new
     , known.constant-top.result, low.field-0, sizes.field-0, total.field-0, log.field-0, logs.field-0, each.field-0
     , table, known.count_of.result
-    , known.value.ensures.value known.in-Some.field-0 known.in-Some.is
+    , found known.args.tape.old.values known.args.scores known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is
     , (top, known.fold.ensures.folded top known.in-Ok.is, first.0, first.1, first.2)
     , known.combine.ensures.combined low.field-0 low.is
     , known.map.ensures.mapped sizes.field-0 sizes.is
@@ -48,3 +106,344 @@ cross_entropy-returns-clause-recorded known at is =
     , known.combine-3.ensures.combined each.field-0 each.is
     , known.count_of.ensures.value ∙ ap (λ n. kernel_specs.number (of_int binary64 (pos n))) (sym rows)
     , known.average.ensures.added at is)
+
+-- ---- Shares
+
+default : (list : List ℕ) (k a b : ℕ) → k < length list → get_or list k a ≡ get_or list k b
+default [] k a b less = absurd (let no : ⊥ = omega only less in no)
+default (x ∷ list) zero a b less = refl
+default (x ∷ list) (suc k) a b less = default list k a b (omega only less)
+
+extent-own : (shape : List ℕ) (rank k : ℕ) → rank ≡ length shape → k < rank → shape_specs.extent shape rank k ≡ get_or shape k 0
+extent-own shape rank k is less =
+    ap (λ it. cond it 1 (get_or shape (k + length shape - rank) 1)) ((ltb-eq-false_iff (k + length shape) rank).1 (omega only is))
+      ∙ ap (λ it. get_or shape it 1) (let it : k + length shape - rank ≡ k = omega only is in it)
+      ∙ default shape k 1 0 (omega only (is, less))
+
+-- A row's result has the same length or length one.
+row-at : (shape : List ℕ) (k : ℕ) → 1 < length shape → (get_or (set shape 1 1) k 0 ≡ get_or shape k 0) ⊎ (get_or (set shape 1 1) k 0 ≡ 1)
+row-at shape k more =
+    let cases : (1 ≡ k) ⊎ (1 ≢ k) = omega in
+    elim cases [
+      | inl here ↦ inr (subst (λ it. get_or (set shape 1 1) it 0 ≡ 1) here (get_or-set_same shape 1 1 0 more))
+      | inr other ↦ inl (get_or-set-ne shape 1 k 1 0 other)
+      ]
+
+row-shape : (shape to : List ℕ) → 1 < length shape → shape_specs.Broadcast shape (set shape 1 1) to → to ≡ shape
+row-shape shape to more is =
+    let same = length-set shape 1 1 in
+    let long : length to ≡ length shape = elim is.2 [ | inl it ↦ it | inr it ↦ it ∙ same ] in
+    equal-at to shape long (λ k less.
+      let one = extent-own shape (length to) k long less in
+      let two = extent-own (set shape 1 1) (length to) k (long ∙ sym same) less in
+      elim (is.3 k less) [
+        | inl both ↦ sym both.0 ∙ one
+        | inr (inl left) ↦ elim (row-at shape k more) [
+            | inl kept ↦ sym left.1 ∙ two ∙ kept
+            | inr single ↦ sym left.1 ∙ two ∙ single ∙ sym left.0 ∙ one
+            ]
+        | inr (inr right) ↦ sym right.1 ∙ one
+        ])
+
+row-fits : (shape : List ℕ) → 1 < length shape → shape_specs.Broadcast shape (set shape 1 1) shape
+row-fits shape more =
+    let same = length-set shape 1 1 in
+    ( omega, omega only same, inl refl
+    , λ k less.
+        let one = extent-own shape (length shape) k refl less in
+        let two = extent-own (set shape 1 1) (length shape) k (sym same) less in
+        elim (row-at shape k more) [
+          | inl kept ↦ inl (one, two ∙ kept)
+          | inr single ↦ inr (inr (two ∙ single, one))
+          ] )
+
+-- Rows combine with their results unless they have too many cells.
+row-fault : (shape : List ℕ) (fault : Option Error) → 1 < length shape → tensor_specs.Uncombined shape (set shape 1 1) fault
+    → tensor_specs.Unless (tensor_specs.Counts shape) Shape tensor_specs.Passes fault
+row-fault shape fault more (inl bad) = absurd (bad.0 (shape, row-fits shape more))
+row-fault shape fault more (inr good) =
+    subst (λ it. tensor_specs.Unless (tensor_specs.Counts it) Shape tensor_specs.Passes fault) (row-shape shape good.1.0 more good.1.1) good.1.2
+
+counted-row : (shape : List ℕ) → tensor_specs.Unless (tensor_specs.Counts shape) Shape tensor_specs.Passes None → tensor_specs.Counts shape
+counted-row shape fault = (passed (tensor_specs.Counts shape) Shape tensor_specs.Passes fault).0
+
+fold-fault : (shape : List ℕ) (error : Error) → tensor_specs.Unfolded 1 shape (Some error) → specs.Unshared shape (Some error)
+fold-fault shape error (inl bad) = inl bad
+fold-fault shape error (inr (more, inl bad)) = inr (more, inl ((λ fine. bad.0 fine.0), bad.1))
+fold-fault shape error (inr (more, inr good)) = absurd (let no : Some error ≡ None = good.1 in grind only no)
+
+combine-fault : (shape : List ℕ) (fault : Option Error) → 1 < length shape → tensor_specs.Folds 1 shape
+    → tensor_specs.Uncombined shape (set shape 1 1) fault → specs.Unshared shape fault
+combine-fault shape fault more folds is = elim (row-fault shape fault more is) [
+    | inl bad ↦ inr (more, inl ((λ fine. bad.0 fine.1), bad.1))
+    | inr good ↦ inr (more, inr ((folds, good.0), good.1))
+    ]
+
+pub softmax-returns-in-Err-clause-told : goal.softmax-returns-in-Err-clause-told-goal
+softmax-returns-in-Err-clause-told known =
+    let shape = known.args.scores.now.shape in
+    fold-fault shape known.in-Err.field-0 (told-err (tensor_specs.Unfolded 1 shape) known.fold.result known.in-Err.field-0 known.fold.ensures.told known.in-Err.is)
+
+pub softmax-returns-in-Err-2-clause-told : goal.softmax-returns-in-Err-2-clause-told-goal
+softmax-returns-in-Err-2-clause-told known =
+    let shape = known.args.scores.now.shape in
+    let top = known.in-Ok.field-0 in
+    let folded = known.fold.ensures.folded top known.in-Ok.is in
+    let more = folded.0 in
+    let fine = folds 1 shape (told-ok (tensor_specs.Unfolded 1 shape) known.fold.result top known.fold.ensures.told known.in-Ok.is) in
+    let error = known.in-Err-combine.field-0 in
+    combine-fault shape (Some error) more fine (subst (λ it. tensor_specs.Uncombined shape it (Some error)) folded.1
+      (told-err (tensor_specs.Uncombined shape top.shape) known.combine.result error known.combine.ensures.told known.in-Err-combine.is))
+
+pub softmax-returns-in-Err-3-clause-told : goal.softmax-returns-in-Err-3-clause-told-goal
+softmax-returns-in-Err-3-clause-told known =
+    let shape = known.args.scores.now.shape in
+    let top = known.in-Ok.field-0 in
+    let folded = known.fold.ensures.folded top known.in-Ok.is in
+    let more = folded.0 in
+    let fine = folds 1 shape (told-ok (tensor_specs.Unfolded 1 shape) known.fold.result top known.fold.ensures.told known.in-Ok.is) in
+    let low = known.in-Ok-combine.field-0 in
+    let made = known.combine.ensures.combined low known.in-Ok-combine.is in
+    let same : known.map-sizes.result.shape ≡ shape =
+      known.map-sizes.ensures.shape ∙ row-shape shape low.shape more (subst (λ it. shape_specs.Broadcast shape it low.shape) folded.1 made.0) in
+    let error = known.in-Err-fold.field-0 in
+    fold-fault shape error (subst (λ it. tensor_specs.Unfolded 1 it (Some error)) same
+      (told-err (tensor_specs.Unfolded 1 known.map-sizes.result.shape) known.fold-2.result error known.fold-2.ensures.told known.in-Err-fold.is))
+
+pub softmax-returns-clause-told : goal.softmax-returns-clause-told-goal
+softmax-returns-clause-told known =
+    let shape = known.args.scores.now.shape in
+    let top = known.in-Ok.field-0 in
+    let folded = known.fold.ensures.folded top known.in-Ok.is in
+    let more = folded.0 in
+    let fine = folds 1 shape (told-ok (tensor_specs.Unfolded 1 shape) known.fold.result top known.fold.ensures.told known.in-Ok.is) in
+    let low = known.in-Ok-combine.field-0 in
+    let made = known.combine.ensures.combined low known.in-Ok-combine.is in
+    let same : known.map-sizes.result.shape ≡ shape =
+      known.map-sizes.ensures.shape ∙ row-shape shape low.shape more (subst (λ it. shape_specs.Broadcast shape it low.shape) folded.1 made.0) in
+    let total = known.in-Ok-fold.field-0 in
+    let sum = known.fold-2.ensures.folded total known.in-Ok-fold.is in
+    told-map (tensor_specs.Uncombined known.map-sizes.result.shape total.shape) (specs.Unshared shape) known.combine-2.result
+      (λ fault bad. combine-fault shape fault more fine
+        (subst (λ it. tensor_specs.Uncombined it (set it 1 1) fault) same
+          (subst (λ it. tensor_specs.Uncombined known.map-sizes.result.shape it fault) sum.1 bad)))
+      known.combine-2.ensures.told
+
+-- ---- Random numbers
+
+last-item : (list : List Float) (x : Float) (i : ℕ) → i ≡ length list → kernel_specs.item (list ++ [ x ]) i ≡ x
+last-item list x i is =
+    get_or-append_right list [ x ] kernel_specs.none i (omega only is)
+      ∙ ap (λ it. get_or [ x ] it kernel_specs.none) (let it : i - length list ≡ 0 = omega only is in it)
+
+each-next : (gives : ℕ → Float) (i : ℕ) (out : List Float) (x : Float)
+    → kernel_specs.Each gives i out → kernel_specs.number x ≡ gives i → kernel_specs.Each gives (suc i) (out ++ [ x ])
+each-next gives i out x before now =
+    let long = before.0 in
+    ( length-append out [ x ] ∙ (let it : length out + 1 ≡ suc i = omega only long in it)
+    , λ k less.
+        let cases : (k < i) ⊎ (k ≡ i) = omega only less in
+        elim cases [
+          | inl old ↦ ap kernel_specs.number (get_or-append out [ x ] kernel_specs.none k (omega only (old, long))) ∙ before.1 k old
+          | inr new ↦ ap kernel_specs.number (last-item out x k (omega only (new, long))) ∙ now ∙ ap gives (sym new)
+          ] )
+
+pub random-loop-cells-preserved : goal.random-loop-cells-preserved-goal
+random-loop-cells-preserved known =
+    let cells = known.loop-cells.cells in
+    let seed = known.args.seed in
+    let limit = known.args.limit in
+    let pushed = known.push.ensures.value in
+    let long : length known.borrow-push.new ≡ suc (length cells) =
+      ap length pushed ∙ length-append cells [ known.cell.result ] ∙ (let it : length cells + 1 ≡ suc (length cells) = omega in it) in
+    let state : known.wrapping_add-state.result ≡ specs.stepped seed (suc (length cells)) =
+      known.wrapping_add-state.ensures.value ∙ ap (λ it. (it + 0x9e3779b97f4a7c15) % 2 ^ 64) known.loop-cells.invariant.state in
+    let new : kernel_specs.number known.cell.result ≡ specs.cell seed limit (length cells) =
+      known.cell.ensures.value ∙ ap (λ it. specs.scaled it limit) (known.mix.ensures.value ∙ ap specs.mixed state) in
+    record {
+      inside = let test = known.loop-cells-test.is in let now = known.len.ensures.value in omega only (long, test, now);
+      state = state ∙ ap (specs.stepped seed) (sym long);
+      each = subst (λ n. kernel_specs.Each (specs.cell seed limit) n known.borrow-push.new) (sym long)
+        (subst (kernel_specs.Each (specs.cell seed limit) (suc (length cells))) (sym pushed)
+          (each-next (specs.cell seed limit) (length cells) cells known.cell.result known.loop-cells.invariant.each new));
+    }
+
+-- ---- When a layer can't be recorded
+
+pub average-returns-in-Err-clause-kept : goal.average-returns-in-Err-clause-kept-goal
+average-returns-in-Err-clause-kept known _ _ =
+    ends known.args.tape.old known.borrow-sum.new known.args.tape.new known.end-tape (unchanged known.args.tape.old known.borrow-sum.new (known.sum.ensures.kept known.in-Err.field-0 known.in-Err.is))
+
+pub average-returns-in-Err-2-clause-kept : goal.average-returns-in-Err-2-clause-kept-goal
+average-returns-in-Err-2-clause-kept known _ _ =
+    ends known.args.tape.old known.borrow-sum-2.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-sum.new known.borrow-sum-2.new (grown (Along 1 known.args.x) (tape_specs.Adds 1 known.args.x known.args.tape.old.values) known.args.tape.old known.borrow-sum.new known.in-Ok.field-0 (known.sum.ensures.added known.in-Ok.field-0 known.in-Ok.is)) (unchanged known.borrow-sum.new known.borrow-sum-2.new (known.sum-2.ensures.kept known.in-Err-sum.field-0 known.in-Err-sum.is)))
+
+pub average-returns-clause-told : goal.average-returns-clause-told-goal
+average-returns-clause-told known =
+    told-map (tape_specs.Uncombines known.in-Ok-sum.field-0 known.constant-by.result known.borrow-constant.new.values) (specs.Unaveraged known.args.x known.args.tape.old) known.combine.result
+      (λ fault bad. inr (told-ok (tape_specs.Unadds 1 known.args.x known.args.tape.old.values) known.sum.result known.in-Ok.field-0 known.sum.ensures.told known.in-Ok.is, known.borrow-sum.new, known.in-Ok.field-0, known.sum.ensures.added known.in-Ok.field-0 known.in-Ok.is,
+      inr (told-ok (tape_specs.Unadds 0 known.in-Ok.field-0 known.borrow-sum.new.values) known.sum-2.result known.in-Ok-sum.field-0 known.sum-2.ensures.told known.in-Ok-sum.is, known.borrow-sum-2.new, known.in-Ok-sum.field-0, known.sum-2.ensures.added known.in-Ok-sum.field-0 known.in-Ok-sum.is,
+      (known.args.by, known.borrow-constant.new, known.constant-by.result, ((known.in-Ok-single.field-0, known.single.ensures.kept known.in-Ok-single.field-0 known.in-Ok-single.is, known.constant-by.ensures.value.0, known.constant-by.ensures.value.1, known.constant-by.ensures.value.2)), bad))))
+      known.combine.ensures.told
+
+pub average-returns-clause-kept : goal.average-returns-clause-kept-goal
+average-returns-clause-kept known error is =
+    longer known.args.tape.old known.borrow-constant.new known.args.tape.new (longer known.args.tape.old known.borrow-sum-2.new known.borrow-constant.new (longer known.args.tape.old known.borrow-sum.new known.borrow-sum-2.new (grown (Along 1 known.args.x) (tape_specs.Adds 1 known.args.x known.args.tape.old.values) known.args.tape.old known.borrow-sum.new known.in-Ok.field-0 (known.sum.ensures.added known.in-Ok.field-0 known.in-Ok.is)) (grown (Along 0 known.in-Ok.field-0) (tape_specs.Adds 0 known.in-Ok.field-0 known.borrow-sum.new.values) known.borrow-sum.new known.borrow-sum-2.new known.in-Ok-sum.field-0 (known.sum-2.ensures.added known.in-Ok-sum.field-0 known.in-Ok-sum.is))) (grown Fixed (specs.Single known.args.by) known.borrow-sum-2.new known.borrow-constant.new known.constant-by.result ((known.in-Ok-single.field-0, known.single.ensures.kept known.in-Ok-single.field-0 known.in-Ok-single.is, known.constant-by.ensures.value.0, known.constant-by.ensures.value.1, known.constant-by.ensures.value.2)))) (unchanged known.borrow-constant.new known.args.tape.new (known.combine.ensures.kept error is))
+
+pub dense-returns-in-Err-clause-kept : goal.dense-returns-in-Err-clause-kept-goal
+dense-returns-in-Err-clause-kept known _ _ =
+    ends known.args.tape.old known.borrow-matmul.new known.args.tape.new known.end-tape (unchanged known.args.tape.old known.borrow-matmul.new (known.matmul.ensures.kept known.in-Err.field-0 known.in-Err.is))
+
+pub mean_squares-returns-then-not-alike-clause-kept : goal.mean_squares-returns-then-not-alike-clause-kept-goal
+mean_squares-returns-then-not-alike-clause-kept known _ _ = unchanged known.args.tape.old known.args.tape.new (ap (λ it. it.steps) known.end-tape, ap (λ it. it.values) known.end-tape)
+
+pub mean_squares-returns-in-None-clause-kept : goal.mean_squares-returns-in-None-clause-kept-goal
+mean_squares-returns-in-None-clause-kept known _ _ = unchanged known.args.tape.old known.args.tape.new (ap (λ it. it.steps) known.end-tape, ap (λ it. it.values) known.end-tape)
+
+pub cross_entropy-returns-then-not-alike-clause-kept : goal.cross_entropy-returns-then-not-alike-clause-kept-goal
+cross_entropy-returns-then-not-alike-clause-kept known _ _ = unchanged known.args.tape.old known.args.tape.new (ap (λ it. it.steps) known.end-tape, ap (λ it. it.values) known.end-tape)
+
+pub cross_entropy-returns-in-None-clause-kept : goal.cross_entropy-returns-in-None-clause-kept-goal
+cross_entropy-returns-in-None-clause-kept known _ _ = unchanged known.args.tape.old known.args.tape.new (ap (λ it. it.steps) known.end-tape, ap (λ it. it.values) known.end-tape)
+
+pub cross_entropy-returns-then-len-ne2-clause-kept : goal.cross_entropy-returns-then-len-ne2-clause-kept-goal
+cross_entropy-returns-then-len-ne2-clause-kept known _ _ = unchanged known.args.tape.old known.args.tape.new (ap (λ it. it.steps) known.end-tape, ap (λ it. it.values) known.end-tape)
+
+pub mean_squares-returns-in-Err-clause-kept : goal.mean_squares-returns-in-Err-clause-kept-goal
+mean_squares-returns-in-Err-clause-kept known _ _ =
+    ends known.args.tape.old known.borrow-combine.new known.args.tape.new known.end-tape (unchanged known.args.tape.old known.borrow-combine.new (known.combine.ensures.kept known.in-Err.field-0 known.in-Err.is))
+
+pub mean_squares-returns-in-Err-2-clause-told : goal.mean_squares-returns-in-Err-2-clause-told-goal
+mean_squares-returns-in-Err-2-clause-told known =
+    inr (known.alike.ensures.value known.if-not-alike.is, inr (told-ok (tape_specs.Uncombines known.args.guess known.args.want known.args.tape.old.values) known.combine.result known.in-Ok.field-0 known.combine.ensures.told known.in-Ok.is, known.borrow-combine.new, known.in-Ok.field-0, known.combine.ensures.combined known.in-Ok.field-0 known.in-Ok.is,
+      inl (known.in-Err-combine.field-0, told-err (tape_specs.Uncombines known.in-Ok.field-0 known.in-Ok.field-0 known.borrow-combine.new.values) known.combine-2.result known.in-Err-combine.field-0 known.combine-2.ensures.told known.in-Err-combine.is, refl)))
+
+pub mean_squares-returns-clause-told : goal.mean_squares-returns-clause-told-goal
+mean_squares-returns-clause-told known =
+    told-map (specs.Unaveraged known.in-Ok-combine.field-0 known.borrow-combine-2.new) (specs.Unsquared known.args.guess known.args.want known.args.tape.old) known.average.result
+      (λ fault bad. inr (known.alike.ensures.value known.if-not-alike.is, inr (told-ok (tape_specs.Uncombines known.args.guess known.args.want known.args.tape.old.values) known.combine.result known.in-Ok.field-0 known.combine.ensures.told known.in-Ok.is, known.borrow-combine.new, known.in-Ok.field-0, known.combine.ensures.combined known.in-Ok.field-0 known.in-Ok.is,
+      inr (told-ok (tape_specs.Uncombines known.in-Ok.field-0 known.in-Ok.field-0 known.borrow-combine.new.values) known.combine-2.result known.in-Ok-combine.field-0 known.combine-2.ensures.told known.in-Ok-combine.is, known.borrow-combine-2.new, known.in-Ok-combine.field-0, known.combine-2.ensures.combined known.in-Ok-combine.field-0 known.in-Ok-combine.is,
+      bad))))
+      known.average.ensures.told
+
+pub mean_squares-returns-clause-kept : goal.mean_squares-returns-clause-kept-goal
+mean_squares-returns-clause-kept known error is =
+    longer known.args.tape.old known.borrow-combine-2.new known.args.tape.new (longer known.args.tape.old known.borrow-combine.new known.borrow-combine-2.new (grown (Pairs Sub known.args.guess known.args.want) (tape_specs.Combines Sub known.args.guess known.args.want known.args.tape.old.values) known.args.tape.old known.borrow-combine.new known.in-Ok.field-0 (known.combine.ensures.combined known.in-Ok.field-0 known.in-Ok.is)) (grown (Pairs Mul known.in-Ok.field-0 known.in-Ok.field-0) (tape_specs.Combines Mul known.in-Ok.field-0 known.in-Ok.field-0 known.borrow-combine.new.values) known.borrow-combine.new known.borrow-combine-2.new known.in-Ok-combine.field-0 (known.combine-2.ensures.combined known.in-Ok-combine.field-0 known.in-Ok-combine.is))) (known.average.ensures.kept error is)
+
+pub cross_entropy-returns-in-Err-2-clause-told : goal.cross_entropy-returns-in-Err-2-clause-told-goal
+cross_entropy-returns-in-Err-2-clause-told known =
+    let table = known.in-Some.field-0.now in
+    let top = known.in-Ok.field-0 in
+    let table-is = found known.args.tape.old.values known.args.scores known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let first = known.constant-top.ensures.value in
+    let two : length table.shape ≡ 2 = ap length (sym known.shape.ensures.value) ∙ sym known.len.ensures.value ∙ known.if-len-ne2.is in
+    let start : specs.Constant (λ it. tensor_specs.Folded Largest 1 table.shape table.values it.shape it.values) known.args.tape.old known.borrow-constant.new known.constant-top.result =
+      (top, known.fold.ensures.folded top known.in-Ok.is, first.0, first.1, first.2) in
+    inr (known.alike.ensures.value known.if-not-alike.is, inr (at_bound known.args.tape.old.values known.args.scores table-is, (table, table-is, inr (two, inr (told-ok (tensor_specs.Unfolded 1 table.shape) known.fold.result top known.fold.ensures.told known.in-Ok.is, (known.borrow-constant.new, known.constant-top.result, start, inl (known.in-Err-combine.field-0, told-err (tape_specs.Uncombines known.args.scores known.constant-top.result known.borrow-constant.new.values) known.combine.result known.in-Err-combine.field-0 known.combine.ensures.told known.in-Err-combine.is, refl)))))))
+
+pub cross_entropy-returns-in-Err-4-clause-told : goal.cross_entropy-returns-in-Err-4-clause-told-goal
+cross_entropy-returns-in-Err-4-clause-told known =
+    let table = known.in-Some.field-0.now in
+    let top = known.in-Ok.field-0 in
+    let table-is = found known.args.tape.old.values known.args.scores known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let first = known.constant-top.ensures.value in
+    let two : length table.shape ≡ 2 = ap length (sym known.shape.ensures.value) ∙ sym known.len.ensures.value ∙ known.if-len-ne2.is in
+    let start : specs.Constant (λ it. tensor_specs.Folded Largest 1 table.shape table.values it.shape it.values) known.args.tape.old known.borrow-constant.new known.constant-top.result =
+      (top, known.fold.ensures.folded top known.in-Ok.is, first.0, first.1, first.2) in
+    inr (known.alike.ensures.value known.if-not-alike.is, inr (at_bound known.args.tape.old.values known.args.scores table-is, (table, table-is, inr (two, inr (told-ok (tensor_specs.Unfolded 1 table.shape) known.fold.result top known.fold.ensures.told known.in-Ok.is, (known.borrow-constant.new, known.constant-top.result, start, inr (told-ok (tape_specs.Uncombines known.args.scores known.constant-top.result known.borrow-constant.new.values) known.combine.result known.in-Ok-combine.field-0 known.combine.ensures.told known.in-Ok-combine.is, known.borrow-combine.new, known.in-Ok-combine.field-0, known.combine.ensures.combined known.in-Ok-combine.field-0 known.in-Ok-combine.is,
+      inr (told-ok (tape_specs.Unmapped known.in-Ok-combine.field-0 known.borrow-combine.new.values) known.map.result known.in-Ok-map.field-0 known.map.ensures.told known.in-Ok-map.is, known.borrow-map.new, known.in-Ok-map.field-0, known.map.ensures.mapped known.in-Ok-map.field-0 known.in-Ok-map.is,
+      inl (known.in-Err-sum.field-0, told-err (tape_specs.Unadds 1 known.in-Ok-map.field-0 known.borrow-map.new.values) known.sum.result known.in-Err-sum.field-0 known.sum.ensures.told known.in-Err-sum.is, refl)))))))))
+
+pub cross_entropy-returns-in-Err-6-clause-told : goal.cross_entropy-returns-in-Err-6-clause-told-goal
+cross_entropy-returns-in-Err-6-clause-told known =
+    let table = known.in-Some.field-0.now in
+    let top = known.in-Ok.field-0 in
+    let table-is = found known.args.tape.old.values known.args.scores known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let first = known.constant-top.ensures.value in
+    let two : length table.shape ≡ 2 = ap length (sym known.shape.ensures.value) ∙ sym known.len.ensures.value ∙ known.if-len-ne2.is in
+    let start : specs.Constant (λ it. tensor_specs.Folded Largest 1 table.shape table.values it.shape it.values) known.args.tape.old known.borrow-constant.new known.constant-top.result =
+      (top, known.fold.ensures.folded top known.in-Ok.is, first.0, first.1, first.2) in
+    inr (known.alike.ensures.value known.if-not-alike.is, inr (at_bound known.args.tape.old.values known.args.scores table-is, (table, table-is, inr (two, inr (told-ok (tensor_specs.Unfolded 1 table.shape) known.fold.result top known.fold.ensures.told known.in-Ok.is, (known.borrow-constant.new, known.constant-top.result, start, inr (told-ok (tape_specs.Uncombines known.args.scores known.constant-top.result known.borrow-constant.new.values) known.combine.result known.in-Ok-combine.field-0 known.combine.ensures.told known.in-Ok-combine.is, known.borrow-combine.new, known.in-Ok-combine.field-0, known.combine.ensures.combined known.in-Ok-combine.field-0 known.in-Ok-combine.is,
+      inr (told-ok (tape_specs.Unmapped known.in-Ok-combine.field-0 known.borrow-combine.new.values) known.map.result known.in-Ok-map.field-0 known.map.ensures.told known.in-Ok-map.is, known.borrow-map.new, known.in-Ok-map.field-0, known.map.ensures.mapped known.in-Ok-map.field-0 known.in-Ok-map.is,
+      inr (told-ok (tape_specs.Unadds 1 known.in-Ok-map.field-0 known.borrow-map.new.values) known.sum.result known.in-Ok-sum.field-0 known.sum.ensures.told known.in-Ok-sum.is, known.borrow-sum.new, known.in-Ok-sum.field-0, known.sum.ensures.added known.in-Ok-sum.field-0 known.in-Ok-sum.is,
+      inr (told-ok (tape_specs.Unmapped known.in-Ok-sum.field-0 known.borrow-sum.new.values) known.map-2.result known.in-Ok-map-2.field-0 known.map-2.ensures.told known.in-Ok-map-2.is, known.borrow-map-2.new, known.in-Ok-map-2.field-0, known.map-2.ensures.mapped known.in-Ok-map-2.field-0 known.in-Ok-map-2.is,
+      inl (known.in-Err-combine-2.field-0, told-err (tape_specs.Uncombines known.in-Ok-combine.field-0 known.in-Ok-map-2.field-0 known.borrow-map-2.new.values) known.combine-2.result known.in-Err-combine-2.field-0 known.combine-2.ensures.told known.in-Err-combine-2.is, refl)))))))))))
+
+pub cross_entropy-returns-in-Err-7-clause-told : goal.cross_entropy-returns-in-Err-7-clause-told-goal
+cross_entropy-returns-in-Err-7-clause-told known =
+    let table = known.in-Some.field-0.now in
+    let top = known.in-Ok.field-0 in
+    let table-is = found known.args.tape.old.values known.args.scores known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let first = known.constant-top.ensures.value in
+    let two : length table.shape ≡ 2 = ap length (sym known.shape.ensures.value) ∙ sym known.len.ensures.value ∙ known.if-len-ne2.is in
+    let start : specs.Constant (λ it. tensor_specs.Folded Largest 1 table.shape table.values it.shape it.values) known.args.tape.old known.borrow-constant.new known.constant-top.result =
+      (top, known.fold.ensures.folded top known.in-Ok.is, first.0, first.1, first.2) in
+    inr (known.alike.ensures.value known.if-not-alike.is, inr (at_bound known.args.tape.old.values known.args.scores table-is, (table, table-is, inr (two, inr (told-ok (tensor_specs.Unfolded 1 table.shape) known.fold.result top known.fold.ensures.told known.in-Ok.is, (known.borrow-constant.new, known.constant-top.result, start, inr (told-ok (tape_specs.Uncombines known.args.scores known.constant-top.result known.borrow-constant.new.values) known.combine.result known.in-Ok-combine.field-0 known.combine.ensures.told known.in-Ok-combine.is, known.borrow-combine.new, known.in-Ok-combine.field-0, known.combine.ensures.combined known.in-Ok-combine.field-0 known.in-Ok-combine.is,
+      inr (told-ok (tape_specs.Unmapped known.in-Ok-combine.field-0 known.borrow-combine.new.values) known.map.result known.in-Ok-map.field-0 known.map.ensures.told known.in-Ok-map.is, known.borrow-map.new, known.in-Ok-map.field-0, known.map.ensures.mapped known.in-Ok-map.field-0 known.in-Ok-map.is,
+      inr (told-ok (tape_specs.Unadds 1 known.in-Ok-map.field-0 known.borrow-map.new.values) known.sum.result known.in-Ok-sum.field-0 known.sum.ensures.told known.in-Ok-sum.is, known.borrow-sum.new, known.in-Ok-sum.field-0, known.sum.ensures.added known.in-Ok-sum.field-0 known.in-Ok-sum.is,
+      inr (told-ok (tape_specs.Unmapped known.in-Ok-sum.field-0 known.borrow-sum.new.values) known.map-2.result known.in-Ok-map-2.field-0 known.map-2.ensures.told known.in-Ok-map-2.is, known.borrow-map-2.new, known.in-Ok-map-2.field-0, known.map-2.ensures.mapped known.in-Ok-map-2.field-0 known.in-Ok-map-2.is,
+      inr (told-ok (tape_specs.Uncombines known.in-Ok-combine.field-0 known.in-Ok-map-2.field-0 known.borrow-map-2.new.values) known.combine-2.result known.in-Ok-combine-2.field-0 known.combine-2.ensures.told known.in-Ok-combine-2.is, known.borrow-combine-2.new, known.in-Ok-combine-2.field-0, known.combine-2.ensures.combined known.in-Ok-combine-2.field-0 known.in-Ok-combine-2.is,
+      inl (known.in-Err-combine-3.field-0, told-err (tape_specs.Uncombines known.args.want known.in-Ok-combine-2.field-0 known.borrow-combine-2.new.values) known.combine-3.result known.in-Err-combine-3.field-0 known.combine-3.ensures.told known.in-Err-combine-3.is, refl))))))))))))
+
+pub cross_entropy-returns-in-Err-4-clause-kept : goal.cross_entropy-returns-in-Err-4-clause-kept-goal
+cross_entropy-returns-in-Err-4-clause-kept known _ _ =
+    let table = known.in-Some.field-0.now in
+    let top = known.in-Ok.field-0 in
+    let table-is = found known.args.tape.old.values known.args.scores known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let first = known.constant-top.ensures.value in
+    let two : length table.shape ≡ 2 = ap length (sym known.shape.ensures.value) ∙ sym known.len.ensures.value ∙ known.if-len-ne2.is in
+    let start : specs.Constant (λ it. tensor_specs.Folded Largest 1 table.shape table.values it.shape it.values) known.args.tape.old known.borrow-constant.new known.constant-top.result =
+      (top, known.fold.ensures.folded top known.in-Ok.is, first.0, first.1, first.2) in
+    ends known.args.tape.old known.borrow-sum.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-map.new known.borrow-sum.new (longer known.args.tape.old known.borrow-combine.new known.borrow-map.new (longer known.args.tape.old known.borrow-constant.new known.borrow-combine.new (grown Fixed (λ it. tensor_specs.Folded Largest 1 table.shape table.values it.shape it.values) known.args.tape.old known.borrow-constant.new known.constant-top.result start) (grown (Pairs Sub known.args.scores known.constant-top.result) (tape_specs.Combines Sub known.args.scores known.constant-top.result known.borrow-constant.new.values) known.borrow-constant.new known.borrow-combine.new known.in-Ok-combine.field-0 (known.combine.ensures.combined known.in-Ok-combine.field-0 known.in-Ok-combine.is))) (grown (Cells Exp known.in-Ok-combine.field-0) (tape_specs.Maps Exp known.in-Ok-combine.field-0 known.borrow-combine.new.values) known.borrow-combine.new known.borrow-map.new known.in-Ok-map.field-0 (known.map.ensures.mapped known.in-Ok-map.field-0 known.in-Ok-map.is))) (unchanged known.borrow-map.new known.borrow-sum.new (known.sum.ensures.kept known.in-Err-sum.field-0 known.in-Err-sum.is)))
+
+pub cross_entropy-returns-in-Err-6-clause-kept : goal.cross_entropy-returns-in-Err-6-clause-kept-goal
+cross_entropy-returns-in-Err-6-clause-kept known _ _ =
+    let table = known.in-Some.field-0.now in
+    let top = known.in-Ok.field-0 in
+    let table-is = found known.args.tape.old.values known.args.scores known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let first = known.constant-top.ensures.value in
+    let two : length table.shape ≡ 2 = ap length (sym known.shape.ensures.value) ∙ sym known.len.ensures.value ∙ known.if-len-ne2.is in
+    let start : specs.Constant (λ it. tensor_specs.Folded Largest 1 table.shape table.values it.shape it.values) known.args.tape.old known.borrow-constant.new known.constant-top.result =
+      (top, known.fold.ensures.folded top known.in-Ok.is, first.0, first.1, first.2) in
+    ends known.args.tape.old known.borrow-combine-2.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-map-2.new known.borrow-combine-2.new (longer known.args.tape.old known.borrow-sum.new known.borrow-map-2.new (longer known.args.tape.old known.borrow-map.new known.borrow-sum.new (longer known.args.tape.old known.borrow-combine.new known.borrow-map.new (longer known.args.tape.old known.borrow-constant.new known.borrow-combine.new (grown Fixed (λ it. tensor_specs.Folded Largest 1 table.shape table.values it.shape it.values) known.args.tape.old known.borrow-constant.new known.constant-top.result start) (grown (Pairs Sub known.args.scores known.constant-top.result) (tape_specs.Combines Sub known.args.scores known.constant-top.result known.borrow-constant.new.values) known.borrow-constant.new known.borrow-combine.new known.in-Ok-combine.field-0 (known.combine.ensures.combined known.in-Ok-combine.field-0 known.in-Ok-combine.is))) (grown (Cells Exp known.in-Ok-combine.field-0) (tape_specs.Maps Exp known.in-Ok-combine.field-0 known.borrow-combine.new.values) known.borrow-combine.new known.borrow-map.new known.in-Ok-map.field-0 (known.map.ensures.mapped known.in-Ok-map.field-0 known.in-Ok-map.is))) (grown (Along 1 known.in-Ok-map.field-0) (tape_specs.Adds 1 known.in-Ok-map.field-0 known.borrow-map.new.values) known.borrow-map.new known.borrow-sum.new known.in-Ok-sum.field-0 (known.sum.ensures.added known.in-Ok-sum.field-0 known.in-Ok-sum.is))) (grown (Cells Ln known.in-Ok-sum.field-0) (tape_specs.Maps Ln known.in-Ok-sum.field-0 known.borrow-sum.new.values) known.borrow-sum.new known.borrow-map-2.new known.in-Ok-map-2.field-0 (known.map-2.ensures.mapped known.in-Ok-map-2.field-0 known.in-Ok-map-2.is))) (unchanged known.borrow-map-2.new known.borrow-combine-2.new (known.combine-2.ensures.kept known.in-Err-combine-2.field-0 known.in-Err-combine-2.is)))
+
+pub cross_entropy-returns-in-Err-7-clause-kept : goal.cross_entropy-returns-in-Err-7-clause-kept-goal
+cross_entropy-returns-in-Err-7-clause-kept known _ _ =
+    let table = known.in-Some.field-0.now in
+    let top = known.in-Ok.field-0 in
+    let table-is = found known.args.tape.old.values known.args.scores known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let first = known.constant-top.ensures.value in
+    let two : length table.shape ≡ 2 = ap length (sym known.shape.ensures.value) ∙ sym known.len.ensures.value ∙ known.if-len-ne2.is in
+    let start : specs.Constant (λ it. tensor_specs.Folded Largest 1 table.shape table.values it.shape it.values) known.args.tape.old known.borrow-constant.new known.constant-top.result =
+      (top, known.fold.ensures.folded top known.in-Ok.is, first.0, first.1, first.2) in
+    ends known.args.tape.old known.borrow-combine-3.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-combine-2.new known.borrow-combine-3.new (longer known.args.tape.old known.borrow-map-2.new known.borrow-combine-2.new (longer known.args.tape.old known.borrow-sum.new known.borrow-map-2.new (longer known.args.tape.old known.borrow-map.new known.borrow-sum.new (longer known.args.tape.old known.borrow-combine.new known.borrow-map.new (longer known.args.tape.old known.borrow-constant.new known.borrow-combine.new (grown Fixed (λ it. tensor_specs.Folded Largest 1 table.shape table.values it.shape it.values) known.args.tape.old known.borrow-constant.new known.constant-top.result start) (grown (Pairs Sub known.args.scores known.constant-top.result) (tape_specs.Combines Sub known.args.scores known.constant-top.result known.borrow-constant.new.values) known.borrow-constant.new known.borrow-combine.new known.in-Ok-combine.field-0 (known.combine.ensures.combined known.in-Ok-combine.field-0 known.in-Ok-combine.is))) (grown (Cells Exp known.in-Ok-combine.field-0) (tape_specs.Maps Exp known.in-Ok-combine.field-0 known.borrow-combine.new.values) known.borrow-combine.new known.borrow-map.new known.in-Ok-map.field-0 (known.map.ensures.mapped known.in-Ok-map.field-0 known.in-Ok-map.is))) (grown (Along 1 known.in-Ok-map.field-0) (tape_specs.Adds 1 known.in-Ok-map.field-0 known.borrow-map.new.values) known.borrow-map.new known.borrow-sum.new known.in-Ok-sum.field-0 (known.sum.ensures.added known.in-Ok-sum.field-0 known.in-Ok-sum.is))) (grown (Cells Ln known.in-Ok-sum.field-0) (tape_specs.Maps Ln known.in-Ok-sum.field-0 known.borrow-sum.new.values) known.borrow-sum.new known.borrow-map-2.new known.in-Ok-map-2.field-0 (known.map-2.ensures.mapped known.in-Ok-map-2.field-0 known.in-Ok-map-2.is))) (grown (Pairs Sub known.in-Ok-combine.field-0 known.in-Ok-map-2.field-0) (tape_specs.Combines Sub known.in-Ok-combine.field-0 known.in-Ok-map-2.field-0 known.borrow-map-2.new.values) known.borrow-map-2.new known.borrow-combine-2.new known.in-Ok-combine-2.field-0 (known.combine-2.ensures.combined known.in-Ok-combine-2.field-0 known.in-Ok-combine-2.is))) (unchanged known.borrow-combine-2.new known.borrow-combine-3.new (known.combine-3.ensures.kept known.in-Err-combine-3.field-0 known.in-Err-combine-3.is)))
+
+pub cross_entropy-returns-clause-told : goal.cross_entropy-returns-clause-told-goal
+cross_entropy-returns-clause-told known =
+    let table = known.in-Some.field-0.now in
+    let top = known.in-Ok.field-0 in
+    let table-is = found known.args.tape.old.values known.args.scores known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let first = known.constant-top.ensures.value in
+    let two : length table.shape ≡ 2 = ap length (sym known.shape.ensures.value) ∙ sym known.len.ensures.value ∙ known.if-len-ne2.is in
+    let start : specs.Constant (λ it. tensor_specs.Folded Largest 1 table.shape table.values it.shape it.values) known.args.tape.old known.borrow-constant.new known.constant-top.result =
+      (top, known.fold.ensures.folded top known.in-Ok.is, first.0, first.1, first.2) in
+    told-map (specs.Unaveraged known.in-Ok-combine-3.field-0 known.borrow-combine-3.new) (specs.Uncrossed known.args.scores known.args.want known.args.tape.old) known.average.result
+      (λ fault bad. inr (known.alike.ensures.value known.if-not-alike.is, inr (at_bound known.args.tape.old.values known.args.scores table-is, (table, table-is, inr (two, inr (told-ok (tensor_specs.Unfolded 1 table.shape) known.fold.result top known.fold.ensures.told known.in-Ok.is, (known.borrow-constant.new, known.constant-top.result, start, inr (told-ok (tape_specs.Uncombines known.args.scores known.constant-top.result known.borrow-constant.new.values) known.combine.result known.in-Ok-combine.field-0 known.combine.ensures.told known.in-Ok-combine.is, known.borrow-combine.new, known.in-Ok-combine.field-0, known.combine.ensures.combined known.in-Ok-combine.field-0 known.in-Ok-combine.is,
+      inr (told-ok (tape_specs.Unmapped known.in-Ok-combine.field-0 known.borrow-combine.new.values) known.map.result known.in-Ok-map.field-0 known.map.ensures.told known.in-Ok-map.is, known.borrow-map.new, known.in-Ok-map.field-0, known.map.ensures.mapped known.in-Ok-map.field-0 known.in-Ok-map.is,
+      inr (told-ok (tape_specs.Unadds 1 known.in-Ok-map.field-0 known.borrow-map.new.values) known.sum.result known.in-Ok-sum.field-0 known.sum.ensures.told known.in-Ok-sum.is, known.borrow-sum.new, known.in-Ok-sum.field-0, known.sum.ensures.added known.in-Ok-sum.field-0 known.in-Ok-sum.is,
+      inr (told-ok (tape_specs.Unmapped known.in-Ok-sum.field-0 known.borrow-sum.new.values) known.map-2.result known.in-Ok-map-2.field-0 known.map-2.ensures.told known.in-Ok-map-2.is, known.borrow-map-2.new, known.in-Ok-map-2.field-0, known.map-2.ensures.mapped known.in-Ok-map-2.field-0 known.in-Ok-map-2.is,
+      inr (told-ok (tape_specs.Uncombines known.in-Ok-combine.field-0 known.in-Ok-map-2.field-0 known.borrow-map-2.new.values) known.combine-2.result known.in-Ok-combine-2.field-0 known.combine-2.ensures.told known.in-Ok-combine-2.is, known.borrow-combine-2.new, known.in-Ok-combine-2.field-0, known.combine-2.ensures.combined known.in-Ok-combine-2.field-0 known.in-Ok-combine-2.is,
+      inr (told-ok (tape_specs.Uncombines known.args.want known.in-Ok-combine-2.field-0 known.borrow-combine-2.new.values) known.combine-3.result known.in-Ok-combine-3.field-0 known.combine-3.ensures.told known.in-Ok-combine-3.is, known.borrow-combine-3.new, known.in-Ok-combine-3.field-0, known.combine-3.ensures.combined known.in-Ok-combine-3.field-0 known.in-Ok-combine-3.is,
+      bad)))))))))))))
+      known.average.ensures.told
+
+pub cross_entropy-returns-clause-kept : goal.cross_entropy-returns-clause-kept-goal
+cross_entropy-returns-clause-kept known error is =
+    let table = known.in-Some.field-0.now in
+    let top = known.in-Ok.field-0 in
+    let table-is = found known.args.tape.old.values known.args.scores known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let first = known.constant-top.ensures.value in
+    let two : length table.shape ≡ 2 = ap length (sym known.shape.ensures.value) ∙ sym known.len.ensures.value ∙ known.if-len-ne2.is in
+    let start : specs.Constant (λ it. tensor_specs.Folded Largest 1 table.shape table.values it.shape it.values) known.args.tape.old known.borrow-constant.new known.constant-top.result =
+      (top, known.fold.ensures.folded top known.in-Ok.is, first.0, first.1, first.2) in
+    longer known.args.tape.old known.borrow-combine-3.new known.args.tape.new (longer known.args.tape.old known.borrow-combine-2.new known.borrow-combine-3.new (longer known.args.tape.old known.borrow-map-2.new known.borrow-combine-2.new (longer known.args.tape.old known.borrow-sum.new known.borrow-map-2.new (longer known.args.tape.old known.borrow-map.new known.borrow-sum.new (longer known.args.tape.old known.borrow-combine.new known.borrow-map.new (longer known.args.tape.old known.borrow-constant.new known.borrow-combine.new (grown Fixed (λ it. tensor_specs.Folded Largest 1 table.shape table.values it.shape it.values) known.args.tape.old known.borrow-constant.new known.constant-top.result start) (grown (Pairs Sub known.args.scores known.constant-top.result) (tape_specs.Combines Sub known.args.scores known.constant-top.result known.borrow-constant.new.values) known.borrow-constant.new known.borrow-combine.new known.in-Ok-combine.field-0 (known.combine.ensures.combined known.in-Ok-combine.field-0 known.in-Ok-combine.is))) (grown (Cells Exp known.in-Ok-combine.field-0) (tape_specs.Maps Exp known.in-Ok-combine.field-0 known.borrow-combine.new.values) known.borrow-combine.new known.borrow-map.new known.in-Ok-map.field-0 (known.map.ensures.mapped known.in-Ok-map.field-0 known.in-Ok-map.is))) (grown (Along 1 known.in-Ok-map.field-0) (tape_specs.Adds 1 known.in-Ok-map.field-0 known.borrow-map.new.values) known.borrow-map.new known.borrow-sum.new known.in-Ok-sum.field-0 (known.sum.ensures.added known.in-Ok-sum.field-0 known.in-Ok-sum.is))) (grown (Cells Ln known.in-Ok-sum.field-0) (tape_specs.Maps Ln known.in-Ok-sum.field-0 known.borrow-sum.new.values) known.borrow-sum.new known.borrow-map-2.new known.in-Ok-map-2.field-0 (known.map-2.ensures.mapped known.in-Ok-map-2.field-0 known.in-Ok-map-2.is))) (grown (Pairs Sub known.in-Ok-combine.field-0 known.in-Ok-map-2.field-0) (tape_specs.Combines Sub known.in-Ok-combine.field-0 known.in-Ok-map-2.field-0 known.borrow-map-2.new.values) known.borrow-map-2.new known.borrow-combine-2.new known.in-Ok-combine-2.field-0 (known.combine-2.ensures.combined known.in-Ok-combine-2.field-0 known.in-Ok-combine-2.is))) (grown (Pairs Mul known.args.want known.in-Ok-combine-2.field-0) (tape_specs.Combines Mul known.args.want known.in-Ok-combine-2.field-0 known.borrow-combine-2.new.values) known.borrow-combine-2.new known.borrow-combine-3.new known.in-Ok-combine-3.field-0 (known.combine-3.ensures.combined known.in-Ok-combine-3.field-0 known.in-Ok-combine-3.is))) (known.average.ensures.kept error is)

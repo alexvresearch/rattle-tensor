@@ -11,9 +11,12 @@ use tensors::{Error, Tensor};
 
 ghost { use Rattle.kernels.specs as kernel_specs };
 ghost { use Rattle.layers.specs as specs };
+ghost { use Rattle.shapes.specs as shape_specs };
+ghost { use Rattle.tensors.specs as tensor_specs };
+ghost { use Rattle.tensors.types as tensor_types };
 ghost { from RattleIntegers.Integer use pos };
-ghost { from RattleGenerated.Prelude use Ok };
-ghost { from std.Bool use true };
+ghost { from RattleGenerated.Prelude use Err, Ok };
+ghost { from std.Bool use false, true };
 ghost { from RattleIeee.Convert use of_int };
 ghost { from RattleIeee.Float use binary64 };
 ghost { from std.List use [], ◌∷◌ };
@@ -22,6 +25,7 @@ ghost { from std.Path use ◌≡◌ };
 /// A number as an array without axes.
 fn single(value: f64) -> Result<Tensor, Error>
     ensures kept { (it : _) → result ≡ Ok it → (it.shape ≡ []) × (it.values ≡ value ∷ []) }
+    ensures told { tensor_specs.Told (tensor_specs.Passes) result }
 {
     let mut cells = Vec::new();
     cells.push(value);
@@ -41,6 +45,8 @@ fn average(tape: &mut Tape, x: usize, by: f64) -> Result<usize, Error>
     ensures added {
         (at : _) → result ≡ Ok at → specs.Average x by tape.old tape.new at
     }
+    ensures told { tensor_specs.Told (specs.Unaveraged x tape.old) result }
+    ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
 {
     let rows = match tape.sum(x, 1) { Ok(it) => it, Err(error) => return Err(error) };
     let all = match tape.sum(rows, 0) { Ok(it) => it, Err(error) => return Err(error) };
@@ -53,6 +59,8 @@ fn average(tape: &mut Tape, x: usize, by: f64) -> Result<usize, Error>
 /// Returns the place of the result.
 pub fn dense(tape: &mut Tape, x: usize, weights: usize, start: usize, threads: usize) -> Result<usize, Error>
     ensures recorded { (at : _) → result ≡ Ok at → specs.Dense x weights start tape.old tape.new at }
+    ensures told { tensor_specs.Told (specs.Undense x weights start tape.old) result }
+    ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
 {
     let product = match tape.matmul(x, weights, threads) { Ok(it) => it, Err(error) => return Err(error) };
     tape.combine(Binary::Add, product, start)
@@ -60,7 +68,8 @@ pub fn dense(tape: &mut Tape, x: usize, weights: usize, start: usize, threads: u
 
 /// Whether a tape has arrays at both places and their shapes are the same.
 fn alike(tape: &Tape, a: usize, b: usize) -> bool
-    ensures { result ≡ true → specs.Alike a b tape.now.values }
+    ensures value { result ≡ true → specs.Alike a b tape.now.values }
+    ensures told { result ≡ false → specs.Alike a b tape.now.values → ⊥ }
 {
     let Some(a) = tape.value(a) else { return false };
     let Some(b) = tape.value(b) else { return false };
@@ -72,6 +81,8 @@ fn alike(tape: &Tape, a: usize, b: usize) -> bool
 pub fn mean_squares(tape: &mut Tape, guess: usize, want: usize) -> Result<usize, Error>
     ensures recorded { (at : _) → result ≡ Ok at → specs.MeanSquares guess want tape.old tape.new at }
     ensures alike { (at : _) → result ≡ Ok at → specs.Alike guess want tape.old.values }
+    ensures told { tensor_specs.Told (specs.Unsquared guess want tape.old) result }
+    ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
 {
     if !alike(tape, guess, want) { return Err(Error::Mismatch); }
     let count = match tape.value(guess) { Some(it) => it.data().len(), None => return Err(Error::Mismatch) };
@@ -86,6 +97,8 @@ pub fn mean_squares(tape: &mut Tape, guess: usize, want: usize) -> Result<usize,
 pub fn cross_entropy(tape: &mut Tape, scores: usize, want: usize) -> Result<usize, Error>
     ensures recorded { (at : _) → result ≡ Ok at → specs.CrossEntropy scores want tape.old tape.new at }
     ensures alike { (at : _) → result ≡ Ok at → specs.Alike scores want tape.old.values }
+    ensures told { tensor_specs.Told (specs.Uncrossed scores want tape.old) result }
+    ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
 {
     if !alike(tape, scores, want) { return Err(Error::Mismatch); }
     let table = match tape.value(scores) { Some(it) => it, None => return Err(Error::Mismatch) };
@@ -105,6 +118,7 @@ pub fn cross_entropy(tape: &mut Tape, scores: usize, want: usize) -> Result<usiz
 /// Each row of scores as shares that add up to about one.
 pub fn softmax(scores: &Tensor) -> Result<Tensor, Error>
     ensures shares { (it : _) → result ≡ Ok it → specs.Softmax scores.now it }
+    ensures told { tensor_specs.Told (specs.Unshared scores.now.shape) result }
 {
     let top = match scores.fold(Fold::Largest, 1) { Ok(it) => it, Err(error) => return Err(error) };
     let low = match scores.combine(Binary::Sub, &top) { Ok(it) => it, Err(error) => return Err(error) };
@@ -113,24 +127,40 @@ pub fn softmax(scores: &Tensor) -> Result<Tensor, Error>
     sizes.combine(Binary::Div, &total)
 }
 
+/// The bits of a state, stirred.
+fn mix(state: u64) -> u64
+    ensures { result ≡ specs.mixed state }
+{
+    let first = (state ^ (state >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let second = (first ^ (first >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    second ^ (second >> 31)
+}
+
+/// A number between `-limit` and `limit` from random bits.
+fn cell(bits: u64, limit: f64) -> f64
+    ensures { kernel_specs.number result ≡ specs.scaled bits limit }
+{
+    // Twelve bits make the number lie from one to two.
+    let near = MaybeNan::new(f64::from_bits((bits >> 12) | 0x3FF0_0000_0000_0000));
+    let cell = (near - MaybeNan::new(1.5)) * MaybeNan::new(2.0) * MaybeNan::new(limit);
+    f64::from_bits(cell.to_bits())
+}
+
 /// Numbers between `-limit` and `limit` to start weights with. The same seed
 /// gives the same numbers.
 pub fn random(shape: Vec<usize>, limit: f64, seed: u64) -> Result<Tensor, Error>
-    ensures shaped { (it : _) → result ≡ Ok it → it.shape ≡ «shape» }
+    ensures drawn {
+        (it : _) → result ≡ Ok it
+          → (it.shape ≡ «shape») × kernel_specs.Each (specs.cell seed limit) (shape_specs.cells «shape») it.values
+    }
+    ensures told { tensor_specs.Told (tensor_specs.Unless (tensor_specs.Counts «shape») tensor_types.Shape tensor_specs.Passes) result }
 {
     let Some(count) = shapes::count(&shape) else { return Err(Error::Shape); };
     let mut state = seed;
     let mut cells: Vec<f64> = Vec::new();
     while cells.len() < count {
         state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut mixed = state;
-        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        mixed = mixed ^ (mixed >> 31);
-        // Twelve bits make the number lie from one to two.
-        let near = MaybeNan::new(f64::from_bits((mixed >> 12) | 0x3FF0_0000_0000_0000));
-        let cell = (near - MaybeNan::new(1.5)) * MaybeNan::new(2.0) * MaybeNan::new(limit);
-        cells.push(f64::from_bits(cell.to_bits()));
+        cells.push(cell(mix(state), limit));
     }
     Tensor::new(shape, cells)
 }

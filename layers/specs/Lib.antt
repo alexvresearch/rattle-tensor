@@ -1,16 +1,19 @@
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use bit_or, bit_xor, suc, zero, ℕ, ◌+◌, ◌*◌, ◌%◌, ◌/◌, ◌^◌, ◌<◌
 from Rattle.kernels.types use Add, Binary, Div, Exp, Largest, Ln, Mul, Sub, Sum, Unary
-from Rattle.tapes.specs use Adds, Combines, Maps, Multiplies, Recorded
+from Rattle.tapes.specs use Adds, Combines, Maps, Multiplies, Reads, Recorded, Unadds, Uncombines, Unmapped, Unmultiplies
 from Rattle.tapes.types use Along, Cells, Fixed, Pairs, Product, Step, Tape
-from Rattle.tensors.specs use Combined, Folded
-from Rattle.tensors.types use Tensor
+from Rattle.tensors.specs use After, Combined, Counts, Folded, Folds, Passes, Unfolded, Unless
+from Rattle.tensors.types use Error, Mismatch, Shape, Tensor
+from RattleIeee.Arithmetic use mul, sub
+from RattleIeee.Bits use of_bits
 from Rattle.kernels.specs use Mapped, number
-from RattleGenerated.Prelude use Some
+from RattleGenerated.Prelude use None, Option, Some
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64, neg
 from RattleIntegers.Integer use pos
 from native.List use get_elem?, get_or, length
 from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
 -- One operation takes a tape from `old` to `new`, with its result at `at`.
@@ -76,3 +79,79 @@ Softmax scores out =
       × (sizes.shape ≡ low.shape) × Mapped Exp low.values sizes.values
       × Folded Sum 1 sizes.shape sizes.values total.shape total.values
       × Combined Div sizes.shape sizes.values total.shape total.values out.shape out.values
+
+-- ---- Which errors they can meet
+
+-- The error of the first step, and else what comes next on the longer tape.
+abbrev pub Then : (first : Option Error → Type 0) (Found : Tape → ℕ → Type 0) (next : Tape → ℕ → Option Error → Type 0) → Option Error → Type 0
+Then first Found next fault =
+    ((error : Error) × first (Some error) × (fault ≡ Some error))
+      ⊎ (first None × (new : Tape) × (at : ℕ) × Found new at × next new at fault)
+
+-- A tape after more steps. What it had is still there.
+abbrev pub Longer : (old new : Tape) → Type 0
+Longer old new =
+    (steps : List Step) × (values : List Tensor) × (new.steps ≡ old.steps ++ steps) × (new.values ≡ old.values ++ values)
+
+abbrev pub Unaveraged : (x : ℕ) (old : Tape) → Option Error → Type 0
+Unaveraged x old =
+    Then (Unadds 1 x old.values) (Added 1 x old) (λ one rows.
+      Then (Unadds 0 rows one.values) (Added 0 rows one) (λ two all fault.
+        (by : Float) × (three : Tape) × (under : ℕ) × Constant (Single by) two three under × Uncombines all under three.values fault))
+
+abbrev pub Undense : (x weights start : ℕ) (old : Tape) → Option Error → Type 0
+Undense x weights start old =
+    Then (Unmultiplies x weights old.values) (Multiplied x weights old) (λ one product. Uncombines product start one.values)
+
+abbrev pub Unsquared : (guess want : ℕ) (old : Tape) → Option Error → Type 0
+Unsquared guess want old =
+    Unless (Alike guess want old.values) Mismatch
+      (Then (Uncombines guess want old.values) (Paired Sub guess want old) (λ one miss.
+        Then (Uncombines miss miss one.values) (Paired Mul miss miss one) (λ two squares. Unaveraged squares two)))
+
+abbrev pub Uncrossed : (scores want : ℕ) (old : Tape) → Option Error → Type 0
+Uncrossed scores want old =
+    Unless (Alike scores want old.values) Mismatch
+      (Reads scores old.values (λ table.
+        Unless (length table.shape ≡ 2) Mismatch
+          (After (Unfolded 1 table.shape) (λ fault.
+            (t1 : Tape) × (top : ℕ) × Constant (λ it. Folded Largest 1 table.shape table.values it.shape it.values) old t1 top
+              × Then (Uncombines scores top t1.values) (Paired Sub scores top t1) (λ t2 low.
+                  Then (Unmapped low t2.values) (Applied Exp low t2) (λ t3 sizes.
+                    Then (Unadds 1 sizes t3.values) (Added 1 sizes t3) (λ t4 total.
+                      Then (Unmapped total t4.values) (Applied Ln total t4) (λ t5 log.
+                        Then (Uncombines low log t5.values) (Paired Sub low log t5) (λ t6 logs.
+                          Then (Uncombines want logs t6.values) (Paired Mul want logs t6) (λ t7 each. Unaveraged each t7)))))) fault))))
+
+-- The sums over the rows and the scores can be counted.
+abbrev pub Unshared : (shape : List ℕ) → Option Error → Type 0
+Unshared shape = Unless (1 < length shape) Mismatch (Unless (Folds 1 shape × Counts shape) Shape Passes)
+
+-- ---- Random numbers
+
+-- The state after `count` numbers.
+abbrev pub stepped : (seed count : ℕ) → ℕ
+stepped seed zero = seed
+stepped seed (suc count) = (stepped seed count + 0x9e3779b97f4a7c15) % 2 ^ 64
+
+abbrev pub stirred : (shift factor n : ℕ) → ℕ
+stirred shift factor n = bit_xor n (n / 2 ^ shift) * factor % 2 ^ 64
+
+-- The bits of a state, stirred.
+abbrev pub mixed : ℕ → ℕ
+mixed state =
+    let n = stirred 27 0x94d049bb133111eb (stirred 30 0xbf58476d1ce4e5b9 state) in
+    bit_xor n (n / 2 ^ 31)
+
+-- The first 52 bits make a number from one to two. Less 1.5 and doubled, it is
+-- from minus one to one.
+abbrev pub scaled : (bits : ℕ) (limit : Float) → Float
+scaled bits limit =
+    mul binary64
+      (mul binary64
+        (sub binary64 (number (of_bits binary64 (bit_or (bits / 2 ^ 12) 0x3ff0000000000000))) (number (of_bits binary64 0x3ff8000000000000)))
+        (number (of_bits binary64 0x4000000000000000)))
+      (number limit)
+
+abbrev pub cell : (seed : ℕ) (limit : Float) (k : ℕ) → Float
+cell seed limit k = scaled (mixed (stepped seed (suc k))) limit

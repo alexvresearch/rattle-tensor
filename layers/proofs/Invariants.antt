@@ -1,0 +1,17 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.layers.crate.given {𝓁} as goal
+use Rattle.layers.specs as specs
+use Rattle.kernels.specs as kernel_specs
+from Prim.Native.Nat use ◌≤◌
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub random : goal.random-given {0}
+random = record {
+  loop-cells = λ now. record {
+    inside : length now.cells ≤ now.count;
+    state : now.state ≡ specs.stepped now.seed (length now.cells);
+    each : kernel_specs.Each (specs.cell now.seed now.limit) (length now.cells) now.cells;
+  };
+}

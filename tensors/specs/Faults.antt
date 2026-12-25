@@ -110,7 +110,7 @@ flat-at own shape (suc count) k less =
           , (λ other. next ∙ before.1 other) )
       ]
 
-equal-at : (a b : List ℕ) → length a ≡ length b → ((k : ℕ) → k < length a → get_or a k 0 ≡ get_or b k 0) → a ≡ b
+pub equal-at : (a b : List ℕ) → length a ≡ length b → ((k : ℕ) → k < length a → get_or a k 0 ≡ get_or b k 0) → a ≡ b
 equal-at [] [] long each = refl
 equal-at [] (_ ∷ _) long each = absurd (let no : ⊥ = omega only long in no)
 equal-at (_ ∷ _) [] long each = absurd (let no : ⊥ = omega only long in no)
