@@ -1,0 +1,60 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The walks over the open loops in `queue.rt`.
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌≤◌
+from RattleLemmas.Proofs.Quantifiers use All-cons, All-head, All-nil, All-tail
+from RattleLemmas.Quantifiers use All
+from native.List use drop, get_elem?, length, set, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, ◌≡◌
+
+pub cut : {T : Type 0} (xs : List T) (p : ℕ) (x : T)
+    → get_elem? xs p ≡ some x
+    → xs ≡ take p xs ++ (x ∷ drop (suc p) xs)
+cut [] _ _ is = absurd (cc only is)
+cut (y ∷ xs) zero x is = grind (is)
+cut (y ∷ xs) (suc p) x is = ap (λ rest. y ∷ rest) (cut xs p x is)
+
+pub swapped : {T : Type 0} (xs : List T) (p : ℕ) (x y : T)
+    → get_elem? xs p ≡ some x
+    → set xs p y ≡ take p xs ++ (y ∷ drop (suc p) xs)
+swapped [] _ _ _ is = absurd (cc only is)
+swapped (_ ∷ xs) zero _ y is = refl
+swapped (z ∷ xs) (suc p) x y is = ap (λ rest. z ∷ rest) (swapped xs p x y is)
+
+pub unchanged : {T : Type 0} (xs : List T) (p : ℕ) (x : T)
+    → get_elem? xs p ≡ some x
+    → set xs p x ≡ xs
+unchanged [] _ _ is = absurd (cc only is)
+unchanged (y ∷ xs) zero x is = grind (is)
+unchanged (y ∷ xs) (suc p) x is = ap (λ rest. y ∷ rest) (unchanged xs p x is)
+
+pub next : {T : Type 0} (P : T → Type 0) (xs : List T) (p : ℕ) (x : T)
+    → All P (take p xs)
+    → get_elem? xs p ≡ some x
+    → P x
+    → All P (take (suc p) xs)
+next P [] _ _ _ is _ = absurd (cc only is)
+next P (y ∷ xs) zero x _ is one =
+    let same : y ≡ x = grind (is) in
+    All-cons P y [] (rw same one) (All-nil P)
+next P (y ∷ xs) (suc p) x all is one =
+    All-cons P y (take (suc p) xs) (All-head P y (take p xs) all)
+      (next P xs p x (All-tail P y (take p xs) all) is one)
+
+pub last : {T : Type 0} (xs : List T) (x : T)
+    → get_elem? xs (length xs - 1) ≡ some x
+    → xs ≡ take (length xs - 1) xs ++ (x ∷ [])
+last [] _ is = absurd (cc only is)
+last (y ∷ []) x is = grind (is)
+last (y ∷ z ∷ xs) x is =
+    let rest : z ∷ xs ≡ take (length xs) (z ∷ xs) ++ (x ∷ []) = grind (last (z ∷ xs) x (grind (is))) in
+    grind (rest)
+
+pub whole : {T : Type 0} (xs : List T) (p : ℕ) → length xs ≤ p → take p xs ≡ xs
+whole [] zero _ = refl
+whole [] (suc _) _ = refl
+whole (_ ∷ _) zero past = absurd (omega (past))
+whole (x ∷ xs) (suc p) past = ap (λ rest. x ∷ rest) (whole xs p (omega (past)))

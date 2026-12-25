@@ -3,6 +3,8 @@
 
 mod proofs {𝓁} where
 pub mod Lists
+pub mod Loops
+pub mod Queue
 pub mod Snapshot
 pub mod Task
 pub mod Workers
@@ -15,5 +17,14 @@ pub from Rattle.crew.crate.proofs.Task {𝓁} use
 pub from Rattle.crew.crate.proofs.Workers {𝓁} use
     queue-impl-Helper-new, queue-impl-Helper-run, queue-impl-Drop-for-Helper-drop,
     workers-impl-Workers-start
+pub from Rattle.crew.crate.proofs.Queue {𝓁} use
+    queue-impl-State-close-loop-position-preserved,
+    queue-impl-State-close-returns-then-eq-clause-closed,
+    queue-impl-State-close-returns-clause-closed,
+    queue-impl-State-lend_place-loop-position-preserved,
+    queue-impl-State-lend_place-returns-clause-idle,
+    queue-impl-State-take_helper-loop-position-preserved,
+    queue-impl-State-take_helper-returns-in-Some-clause-took,
+    queue-impl-State-take_helper-returns-clause-none
 pub mod Answers
 pub from Rattle.goal_lemmas.specs.Bridge use usual as default_tactic

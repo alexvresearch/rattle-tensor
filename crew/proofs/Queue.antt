@@ -1,0 +1,111 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the queue does while it holds its lock.
+from RattleGenerated.Prelude use ThisTarget
+mod Queue {𝓁} ⦃this_target : ThisTarget⦄ where
+from RattleGenerated.Prelude use Some
+from Prim.Native.Nat use suc, ◌+◌, ◌-◌
+use Rattle.crew.crate.needs {𝓁} as goal
+from Rattle.crew.crate.proofs.Loops use cut, last, next, swapped, unchanged, whole
+use Rattle.crew.specs.Queue as steps
+from RattleLemmas.Quantifiers use All
+from native.List use drop, get_elem?, length, take
+from std.Logic use inl, inr
+from std.Path use refl, subst, ◌≡◌
+
+pub queue-impl-State-close-loop-position-preserved : goal.queue-impl-State-close-loop-position-preserved-goal
+queue-impl-State-close-loop-position-preserved known =
+    let at = known.loop-position.position in
+    let loops = known.args.self.old.loops in
+    let one : known.wrapping_add-position.result ≡ suc at =
+      grind (known.wrapping_add-position.ensures.value, known.loop-position-test.is, known.len.range,
+        known.wide_words.address_space, known.target-width) in
+    rw one (next (steps.Other known.args.id) loops at known.element-value.value
+      known.loop-position.invariant (cc only (known.element-value.is, known.deref.ensures.value))
+      λ same. grind (same, known.eq.ensures.value, known.if-eq.is))
+
+pub queue-impl-State-close-returns-then-eq-clause-closed :
+    goal.queue-impl-State-close-returns-then-eq-clause-closed-goal
+queue-impl-State-close-returns-then-eq-clause-closed known =
+    let at = known.loop-position.position in
+    let loops = known.args.self.old.loops in
+    let it = known.remove-helpers.result in
+    inr (take at loops, it, drop (suc at) loops, cut loops at it known.remove-helpers.ensures.value,
+      known.loop-position.invariant,
+      grind (known.eq.ensures.value, known.if-eq.is, known.element-value.is, known.deref.ensures.value,
+        known.remove-helpers.ensures.value),
+      refl,
+      grind (known.end-self, known.remove-helpers.ensures.rest))
+
+pub queue-impl-State-close-returns-clause-closed : goal.queue-impl-State-close-returns-clause-closed-goal
+queue-impl-State-close-returns-clause-closed known =
+    let loops = known.args.self.old.loops in
+    inl (subst (All (steps.Other known.args.id))
+        (whole loops known.loop-position.position (grind (known.loop-position-test.is, known.len.ensures.value)))
+        known.loop-position.invariant,
+      known.new.ensures.value, cc only known.end-self)
+
+pub queue-impl-State-lend_place-loop-position-preserved :
+    goal.queue-impl-State-lend_place-loop-position-preserved-goal
+queue-impl-State-lend_place-loop-position-preserved known =
+    let at = known.loop-position.position in
+    let loops = known.borrow-add_places.new.loops in
+    let one : known.wrapping_add-position.result ≡ suc at =
+      grind (known.wrapping_add-position.ensures.value, known.loop-position-test.is, known.len.range,
+        known.wide_words.address_space, known.target-width) in
+    rw one (next steps.Idle loops at known.element-value.value known.loop-position.invariant
+      (cc only (known.element-value.is, known.deref.ensures.value))
+      (grind (known.is_empty.ensures.value, known.if-not-is_empty.is)))
+
+pub queue-impl-State-lend_place-returns-clause-idle : goal.queue-impl-State-lend_place-returns-clause-idle-goal
+queue-impl-State-lend_place-returns-clause-idle known = λ _.
+    let loops = known.borrow-add_places.new.loops in
+    subst (All steps.Idle) known.add_places.ensures.rest.0
+      (subst (All steps.Idle)
+        (whole loops known.loop-position.position (grind (known.loop-position-test.is, known.len.ensures.value)))
+        known.loop-position.invariant)
+
+pub queue-impl-State-take_helper-loop-position-preserved :
+    goal.queue-impl-State-take_helper-loop-position-preserved-goal
+queue-impl-State-take_helper-loop-position-preserved known =
+    let at = known.loop-position.position in
+    let loops = known.args.self.old.loops in
+    let it = known.element-value.value in
+    let found : get_elem? loops at ≡ Some it =
+      cc only (known.element-value.is, known.deref_mut.ensures.before, known.loop-position.invariant.0) in
+    let one : known.wrapping_add-position.result ≡ suc at =
+      grind (known.wrapping_add-position.ensures.value, known.loop-position-test.is, known.len.range,
+        known.wide_words.address_space, known.target-width) in
+    let idle : steps.Idle it = grind (known.pop.ensures.some, known.in-None.is) in
+    (grind (unchanged loops at it found, idle, known.pop.ensures.rest, known.end-value,
+        known.deref_mut.ensures.after, known.deref_mut.ensures.before, known.loop-position.invariant.0),
+      rw one (next steps.Idle loops at it known.loop-position.invariant.1 found idle))
+
+pub queue-impl-State-take_helper-returns-in-Some-clause-took :
+    goal.queue-impl-State-take_helper-returns-in-Some-clause-took-goal
+queue-impl-State-take_helper-returns-in-Some-clause-took known = λ helper is.
+    let at = known.loop-position.position in
+    let loops = known.args.self.old.loops in
+    let it = known.element-value.value in
+    let found : get_elem? loops at ≡ Some it =
+      cc only (known.element-value.is, known.deref_mut.ensures.before, known.loop-position.invariant.0) in
+    let rest = take (length it.helpers - 1) it.helpers in
+    (known.if-places-le0.is,
+      (take at loops, it, rest, drop (suc at) loops, cut loops at it found,
+        known.loop-position.invariant.1,
+        last it.helpers helper (cc only (is, known.in-Some.is, known.pop.ensures.last)),
+        cc only (swapped loops at it (record { id = it.id; helpers = rest }) found,
+                known.add_places.ensures.rest.0, known.deref_mut.ensures.after, known.end-value,
+                known.pop.ensures.rest, known.deref_mut.ensures.before, known.loop-position.invariant.0)),
+      cc only known.add_places.ensures.places)
+
+pub queue-impl-State-take_helper-returns-clause-none :
+    goal.queue-impl-State-take_helper-returns-clause-none-goal
+queue-impl-State-take_helper-returns-clause-none known = λ _.
+    let loops = known.args.self.old.loops in
+    (inr (subst (All steps.Idle)
+        (whole loops known.loop-position.position
+          (grind (known.loop-position-test.is, known.len.ensures.value, known.loop-position.invariant.0)))
+        known.loop-position.invariant.1),
+      cc only (known.end-self, known.loop-position.invariant.0), cc only known.end-self)

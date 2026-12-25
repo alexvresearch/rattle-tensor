@@ -7,6 +7,7 @@
 -- That `map` doesn't hang or panic, and calls its closure only once for each input, is tested and
 -- not proved.
 pub mod Map
+pub mod Queue
 pub mod Allows
 pub mod Lemmas
 pub mod Snapshot

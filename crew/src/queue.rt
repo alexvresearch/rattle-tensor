@@ -5,7 +5,16 @@
 
 //! The loops that idle workers may join.
 
+ghost { use Rattle.crew.specs.Queue as steps };
 ghost { from Rattle.crew.specs.Waiting use MayWait, lock_level };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from Rattle.core.specs.Numbers.Int use saturated };
+ghost { from RattleIntegers.Integer use negsuc, pos, ◌+ℤ◌, ◌<ℤ◌, ◌≤ℤ◌ };
+ghost { from Prim.Native.Nat use ◌+◌, ◌%◌, ◌^◌ };
+ghost { from std.Logic use ◌⊎◌ };
+ghost { from RattleLemmas.Quantifiers use All };
+ghost { from std.List use [], ◌++◌, ◌∷◌ };
+ghost { from std.Path use ◌≡◌ };
 
 use std::mem;
 use std::hint;
@@ -33,6 +42,7 @@ pub struct Helper {
 impl Helper {
     pub fn new(work: Deferred) -> Self
         requires { work ≡ false }
+        ensures { result.work ≡ work }
     {
         Helper { work }
     }
@@ -233,19 +243,31 @@ impl Queue {
 }
 
 impl State {
-    fn open(&mut self, helpers: Vec<Helper>) -> LoopId {
+    fn open(&mut self, helpers: Vec<Helper>) -> LoopId
+        ensures id { result.field-0 ≡ self.old.next_id }
+        ensures next { self.new.next_id ≡ (self.old.next_id + 1) % 2 ^ 64 }
+        ensures loops { self.new.loops ≡ self.old.loops ++ record { id = result; helpers = helpers } ∷ [] }
+        ensures rest { (self.new.places ≡ self.old.places) × (self.new.is_shut_down ≡ self.old.is_shut_down) × (self.new.looking ≡ self.old.looking) }
+    {
         let id = self.name_loop();
         self.loops.push(OpenLoop { id, helpers });
         id
     }
 
-    fn name_loop(&mut self) -> LoopId {
+    fn name_loop(&mut self) -> LoopId
+        ensures id { result.field-0 ≡ self.old.next_id }
+        ensures next { self.new.next_id ≡ (self.old.next_id + 1) % 2 ^ 64 }
+        ensures rest { (self.new.loops ≡ self.old.loops) × (self.new.places ≡ self.old.places) × (self.new.is_shut_down ≡ self.old.is_shut_down) × (self.new.looking ≡ self.old.looking) }
+    {
         let id = LoopId(self.next_id);
         self.next_id = self.next_id.wrapping_add(1);
         id
     }
 
-    fn close(&mut self, id: LoopId) -> Vec<Helper> {
+    fn close(&mut self, id: LoopId) -> Vec<Helper>
+        ensures closed { steps.Closed id self.old.loops result self.new.loops }
+        ensures rest { (self.new.next_id ≡ self.old.next_id) × (self.new.places ≡ self.old.places) × (self.new.is_shut_down ≡ self.old.is_shut_down) × (self.new.looking ≡ self.old.looking) }
+    {
         let mut position = 0;
         while position < self.loops.len() {
             if self.loops[position].id == id {
@@ -257,23 +279,48 @@ impl State {
         Vec::new()
     }
 
-    fn add_places(&mut self, count: isize) {
+    fn add_places(&mut self, count: isize)
+        ensures places { self.new.places ≡ saturated 64 (self.old.places +ℤ count) }
+        ensures rest { (self.new.loops ≡ self.old.loops) × (self.new.next_id ≡ self.old.next_id) × (self.new.is_shut_down ≡ self.old.is_shut_down) × (self.new.looking ≡ self.old.looking) }
+    {
         self.places = self.places.saturating_add(count);
     }
 
     /// Says whether a helper is waiting for it.
-    fn lend_place(&mut self) -> bool {
+    fn lend_place(&mut self) -> bool
+        ensures waiting { result ≡ true → All steps.Idle self.old.loops → ⊥ }
+        ensures idle { result ≡ false → All steps.Idle self.old.loops }
+        ensures places { self.new.places ≡ saturated 64 (self.old.places +ℤ pos 1) }
+        ensures rest { (self.new.loops ≡ self.old.loops) × (self.new.next_id ≡ self.old.next_id) × (self.new.is_shut_down ≡ self.old.is_shut_down) × (self.new.looking ≡ self.old.looking) }
+    {
         self.add_places(1);
-        self.loops.iter().any(|it| !it.helpers.is_empty())
+        let mut position = 0;
+        while position < self.loops.len() {
+            if !self.loops[position].helpers.is_empty() {
+                return true;
+            }
+            position = position.wrapping_add(1);
+        }
+        false
     }
 
     /// The oldest loop goes first, since an outer loop tends to have the most work left.
-    fn take_helper(&mut self) -> Option<Helper> {
+    fn take_helper(&mut self) -> Option<Helper>
+        ensures took { (helper : _) → result ≡ Some helper → (pos 0 <ℤ self.old.places) × steps.Took self.old.loops helper self.new.loops × (self.new.places ≡ saturated 64 (self.old.places +ℤ negsuc 0)) }
+        ensures none { result ≡ None → ((self.old.places ≤ℤ pos 0) ⊎ All steps.Idle self.old.loops) × (self.new.loops ≡ self.old.loops) × (self.new.places ≡ self.old.places) }
+        ensures rest { (self.new.next_id ≡ self.old.next_id) × (self.new.is_shut_down ≡ self.old.is_shut_down) × (self.new.looking ≡ self.old.looking) }
+    {
         if self.places <= 0 {
             return None;
         }
-        let helper = self.loops.iter_mut().find_map(|it| it.helpers.pop())?;
-        self.add_places(-1);
-        Some(helper)
+        let mut position = 0;
+        while position < self.loops.len() {
+            if let Some(helper) = self.loops[position].helpers.pop() {
+                self.add_places(-1);
+                return Some(helper);
+            }
+            position = position.wrapping_add(1);
+        }
+        None
     }
 }
