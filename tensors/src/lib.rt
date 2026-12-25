@@ -12,13 +12,14 @@ ghost { use Rattle.shapes.specs as shape_specs };
 ghost { use Rattle.kernels.specs as kernel_specs };
 ghost { use Rattle.kernels.types as kernel_types };
 ghost { use Rattle.tensors.specs as specs };
+ghost { use Rattle.tensors.types as types };
 ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
 ghost { from RattleIeee.Convert use of_int };
 ghost { from RattleIeee.Float use binary64 };
 ghost { from RattleIntegers.Integer use pos };
-ghost { from RattleGenerated.Prelude use Err, Ok, Some };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from native.List use get_elem?, length, set };
-ghost { from std.Bool use true };
+ghost { from std.Bool use false, true };
 ghost { from std.List use [], ◌∷◌ };
 ghost { from std.Path use ◌≡◌ };
 
@@ -40,6 +41,7 @@ pub struct Tensor {
 impl Tensor {
     pub fn new(shape: Vec<usize>, values: Vec<f64>) -> Result<Self, Error>
         ensures kept { (it : _) → result ≡ Ok it → (it.shape ≡ «shape») × (it.values ≡ «values») }
+        ensures told { specs.Told (specs.Unmade «shape» (length «values»)) result }
     {
         let Some(cells) = shapes::count(&shape) else { return Err(Error::Shape); };
         if cells != values.len() { return Err(Error::Shape); }
@@ -52,7 +54,8 @@ impl Tensor {
 
     /// Whether both arrays have the same shape.
     pub fn same_shape(&self, other: &Self) -> bool
-        ensures { result ≡ true → other.now.shape ≡ self.now.shape }
+        ensures value { result ≡ true → other.now.shape ≡ self.now.shape }
+        ensures told { result ≡ false → other.now.shape ≡ self.now.shape → ⊥ }
     { same(&self.shape, &other.shape) }
 
     /// The cells in row-major order.
@@ -69,7 +72,8 @@ impl Tensor {
 
     /// The cell at an index, or none outside the shape.
     pub fn get(&self, index: &[usize]) -> Option<f64>
-        ensures { (it : _) → result ≡ Some it → get_elem? self.now.values (shape_specs.place self.now.shape index.now) ≡ Some it }
+        ensures value { (it : _) → result ≡ Some it → get_elem? self.now.values (shape_specs.place self.now.shape index.now) ≡ Some it }
+        ensures told { elim result [ None ↦ (shape_specs.Inside self.now.shape index.now → ⊥) | Some _ ↦ shape_specs.Inside self.now.shape index.now ] }
     {
         let Some(at) = shapes::place(&self.shape, index) else { return None; };
         Some(self.values[at])
@@ -78,6 +82,7 @@ impl Tensor {
     /// The same cells in another shape.
     pub fn reshape(self, shape: Vec<usize>) -> Result<Self, Error>
         ensures kept { (it : _) → result ≡ Ok it → (it.shape ≡ «shape») × (it.values ≡ self.values) }
+        ensures told { specs.Told (specs.Unmade «shape» (length self.values)) result }
     {
         Tensor::new(shape, self.values)
     }
@@ -90,6 +95,7 @@ impl Tensor {
                 × (self.now.shape ≡ rows ∷ inner ∷ []) × (other.now.shape ≡ inner ∷ cols ∷ []) × (it.shape ≡ rows ∷ cols ∷ [])
                 × kernel_specs.Product rows inner cols self.now.values other.now.values it.values
         }
+        ensures told { specs.Told (specs.Unmultiplied self.now.shape other.now.shape) result }
     { self.matmul_on(other, 1) }
 
     /// The same product on up to `threads` threads.
@@ -100,6 +106,7 @@ impl Tensor {
                 × (self.now.shape ≡ rows ∷ inner ∷ []) × (other.now.shape ≡ inner ∷ cols ∷ []) × (it.shape ≡ rows ∷ cols ∷ [])
                 × kernel_specs.Product rows inner cols self.now.values other.now.values it.values
         }
+        ensures told { specs.Told (specs.Unmultiplied self.now.shape other.now.shape) result }
     {
         if self.shape.len() != 2 || other.shape.len() != 2 { return Err(Error::Mismatch); }
         let rows = self.shape[0];
@@ -121,6 +128,7 @@ impl Tensor {
             (it : _) → result ≡ Ok it
               → specs.Products self.now.shape self.now.values other.now.shape other.now.values it.shape it.values
         }
+        ensures told { specs.Told (specs.UnmultipliedEach self.now.shape other.now.shape) result }
     {
         let rank = self.shape.len();
         if rank < 2 || other.shape.len() != rank { return Err(Error::Mismatch); }
@@ -147,6 +155,7 @@ impl Tensor {
             (it : _) → result ≡ Ok it
               → specs.Combined op self.now.shape self.now.values other.now.shape other.now.values it.shape it.values
         }
+        ensures told { specs.Told (specs.Uncombined self.now.shape other.now.shape) result }
     {
         let Some(shape) = shapes::broadcast(&self.shape, &other.shape) else { return Err(Error::Mismatch); };
         if shapes::count(&shape).is_none() { return Err(Error::Shape); }
@@ -160,6 +169,7 @@ impl Tensor {
             (it : _) → result ≡ Ok it
               → (it.shape ≡ «shape») × specs.Spread self.now.shape self.now.values it.shape it.values
         }
+        ensures told { specs.Told (specs.Unspread self.now.shape «shape») result }
     {
         if !stretching::covers(&self.shape, &shape) { return Err(Error::Mismatch); }
         if shapes::count(&shape).is_none() { return Err(Error::Shape); }
@@ -173,6 +183,7 @@ impl Tensor {
         ensures swapped {
             (it : _) → result ≡ Ok it → specs.Swapped a b self.now.shape self.now.values it.shape it.values
         }
+        ensures told { specs.Told (specs.Unswapped a b self.now.shape) result }
     {
         if a >= self.shape.len() || b >= self.shape.len() { return Err(Error::Mismatch); }
         let Some(steps) = shapes::strides(&self.shape) else { return Err(Error::Shape); };
@@ -187,6 +198,7 @@ impl Tensor {
             (it : _) → result ≡ Ok it
               → specs.Sliced axis start end step self.now.shape self.now.values it.shape it.values
         }
+        ensures told { specs.Told (specs.Unsliced axis start end step self.now.shape) result }
     {
         if axis >= self.shape.len() || step == 0 { return Err(Error::Mismatch); }
         if start > end || end > self.shape[axis] { return Err(Error::Mismatch); }
@@ -207,6 +219,7 @@ impl Tensor {
             (it : _) → result ≡ Ok it
               → specs.Joined axis self.now.shape self.now.values other.now.shape other.now.values it.shape it.values
         }
+        ensures told { specs.Told (specs.Unjoined axis self.now.shape other.now.shape) result }
     {
         if axis >= self.shape.len() || axis >= other.shape.len() { return Err(Error::Mismatch); }
         let one = self.shape[axis];
@@ -240,6 +253,7 @@ impl Tensor {
                 × kernel_specs.Each (kernel_specs.zipped op self.old.values other.now.values) (length self.old.values) self.new.values
         }
         ensures kept { (error : _) → result ≡ Err error → self.new.values ≡ self.old.values }
+        ensures told { specs.Told (specs.Unless (other.now.shape ≡ self.old.shape) types.Mismatch specs.Passes) result }
     {
         if !self.same_shape(other) { return Err(Error::Mismatch); }
         // The same shape has as many cells.
@@ -270,6 +284,7 @@ impl Tensor {
         ensures folded {
             (it : _) → result ≡ Ok it → specs.Folded op axis self.now.shape self.now.values it.shape it.values
         }
+        ensures told { specs.Told (specs.Unfolded axis self.now.shape) result }
     {
         if axis >= self.shape.len() { return Err(Error::Mismatch); }
         let (front, rest) = self.shape.split_at(axis);
@@ -287,6 +302,7 @@ impl Tensor {
         ensures averaged {
             (it : _) → result ≡ Ok it → specs.Averaged axis self.now.shape self.now.values it.shape it.values
         }
+        ensures told { specs.Told (specs.Unfolded axis self.now.shape) result }
     {
         let sums = match self.fold(Fold::Sum, axis) {
             Ok(sums) => sums,
@@ -303,6 +319,7 @@ impl Tensor {
             (it : _) → result ≡ Ok it
               → (it.shape ≡ «shape») × specs.Summed self.now.shape self.now.values it.shape it.values
         }
+        ensures told { specs.Told (specs.Unsummed self.now.shape «shape») result }
     {
         if !stretching::covers(&shape, &self.shape) { return Err(Error::Mismatch); }
         let rank = self.shape.len();
@@ -387,7 +404,8 @@ fn zip_wide(op: Binary, a: &Tensor, b: &Tensor, shape: &[usize]) -> Vec<f64>
 
 /// Whether two shapes are equal.
 fn same(a: &[usize], b: &[usize]) -> bool
-    ensures { result ≡ true → b.now ≡ a.now }
+    ensures value { result ≡ true → b.now ≡ a.now }
+    ensures told { result ≡ false → b.now ≡ a.now → ⊥ }
 {
     if a.len() != b.len() { return false; }
     let mut k = 0usize;

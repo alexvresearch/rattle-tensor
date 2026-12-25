@@ -10,16 +10,18 @@ from Rattle.kernels.types use Binary, fold-Fold as Fold, Sum
 from Rattle.stretching.specs.Covering use covers-left, covers-right, source-whole
 from Rattle.shapes.specs.Places use
     after-inside, before-inside, cells-split, drop-set-same, place-inside, place-split, take-set-same,
-    assoc, cells-stack, offset-set, offset-step, place-offset, strides-long, swap-inside, swap-long, swap-offset
+    assoc, back-fits, cells-stack, offset-set, offset-step, place-offset, strides-long, swap-inside, swap-long, swap-offset
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
 from RattleIeee.Arithmetic use div
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64
 from RattleIntegers.Integer use pos
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.tensors.specs.Faults use
+    counts, flat-end, flat-long, flat-next, folds, padded-cells, set-same, sums-fault, told-err, told-map, told-ok, uncounted, unfolds
 from Rattle.core.specs.Lemmas.Auto use auto
-from RattleGenerated.Prelude use Some
+from RattleGenerated.Prelude use None, Some
 from native.List use
     drop, drop-drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-drop, get_or-set-ne, get_or-set_same, length, length-drop, length-set, set, take, take-append-drop
 from std.List use List, [], ◌∷◌, ◌++◌
@@ -994,8 +996,48 @@ impl-Tensor-sum_to-loop-axis-preserved known =
         let wide : get_or own axis 0 ≢ 1 = λ is. way.if-deref-eq1.is (sym own-is ∙ is) in
         inr (inl wide, way.so_far-shape-is, way.so_far-values-is)
       ] in
+    let up : known.axis.result ≡ suc axis = next ∙ (let it : axis + 1 ≡ suc axis = omega in it) in
+    let shape = known.args.self.now.shape in
+    let less : axis < length mid =
+      let long = ap length known.loop-axis.invariant.flat ∙ flat-long own shape axis in
+      let rank = known.len-rank.ensures.value in omega only (long, rank, test) in
+    let moved : ((get_or own axis 0 ≡ 1) × (to ≡ set mid axis 1)) ⊎ ((get_or own axis 0 ≢ 1) × (to ≡ mid)) = elim known.if-deref-eq1.branch [
+      | inl way ↦
+        let single : get_or own axis 0 ≡ 1 = own-is ∙ way.if-deref-eq1.is in
+        let mid-is : get_or mid axis 0 ≡ way.element-value-2.value =
+          ap (λ it. get_or it axis 0) (sym way.deref-then-deref-eq1.ensures.value)
+            ∙ nat-read way.deref-then-deref-eq1.result.now axis way.element-value-2.value way.element-value-2.is in
+        inl (single, elim way.if-deref-ne1.branch [
+          | inl add ↦ way.so_far-shape-is ∙ add.so_far-shape-is ∙ (add.fold.ensures.folded add.in-Ok.field-0 add.in-Ok.is).1
+          | inr keep ↦ way.so_far-shape-is ∙ keep.so_far-shape-is ∙ sym (set-same mid axis 1 (mid-is ∙ keep.if-deref-ne1.is) less)
+          ])
+      | inr way ↦ inr ((λ is. way.if-deref-eq1.is (sym own-is ∙ is)), way.so_far-shape-is)
+      ] in
+    let folded : get_or own axis 0 ≡ 1 → get_or mid axis 0 ≢ 1 → specs.Folds axis mid = λ single wide. elim known.if-deref-eq1.branch [
+      | inl way ↦
+        let mid-is : get_or mid axis 0 ≡ way.element-value-2.value =
+          ap (λ it. get_or it axis 0) (sym way.deref-then-deref-eq1.ensures.value)
+            ∙ nat-read way.deref-then-deref-eq1.result.now axis way.element-value-2.value way.element-value-2.is in
+        elim way.if-deref-ne1.branch [
+          | inl add ↦ folds axis mid (told-ok (specs.Unfolded axis mid) add.fold.result add.in-Ok.field-0 add.fold.ensures.told add.in-Ok.is)
+          | inr keep ↦ absurd (wide (mid-is ∙ keep.if-deref-ne1.is))
+          ]
+      | inr way ↦ absurd (way.if-deref-eq1.is (sym own-is ∙ single))
+      ] in
+    let all : specs.Flattens own (suc axis) shape = λ j under single wide.
+      let cases : (j < axis) ⊎ (axis ≡ j) = omega only under in
+      elim cases [
+        | inl old ↦ known.loop-axis.invariant.folds j old single wide
+        | inr here ↦
+            let flat : mid ≡ specs.flattened own j shape = known.loop-axis.invariant.flat ∙ ap (λ n. specs.flattened own n shape) here in
+            subst (specs.Folds j) flat (subst (λ n. specs.Folds n mid) here
+              (folded (ap (λ n. get_or own n 0) here ∙ single)
+                (λ is. wide (ap (λ it. get_or it j 0) (sym flat) ∙ ap (λ n. get_or mid n 0) (sym here) ∙ is))))
+        ] in
     record {
       inside = omega only (test, next);
+      flat = flat-next own shape mid to axis known.loop-axis.invariant.flat moved ∙ ap (λ n. specs.flattened own n shape) (sym up);
+      folds = subst (λ n. specs.Flattens own n shape) (sym up) all;
       reduced = subst (λ n. specs.Reduced own n known.args.self.now.shape known.args.self.now.values to out)
         (sym (next ∙ (let it : axis + 1 ≡ suc axis = omega in it))) (mid, cells, known.loop-axis.invariant.reduced, reduces);
     }
@@ -1021,3 +1063,503 @@ impl-Tensor-sum_to-returns-clause-summed known it is =
         (subst (λ n. specs.Reduced known.pad-own.result n shape values last it.values) end
           (subst (specs.Reduced known.pad-own.result known.loop-axis.axis shape values last) (sym kept.1) before.reduced)) in
     (kept.0, subst (λ x. specs.Summed shape values x it.values) (sym kept.0) (covers, last, reduced))
+
+-- ---- When the operations fail
+
+end-at : (shape slice last : List ℕ) (rank k x : ℕ) → rank ≡ length shape → slice ≡ shape → last ≡ drop (rank - 2) slice
+    → get_elem? last k ≡ Some x → x ≡ get_or shape (length shape - 2 + k) 0
+end-at shape slice last rank k x long same is at =
+    sym (nat-read last k x at) ∙ ap (λ it. get_or it k 0) (is ∙ ap₂ (λ n it. drop (n - 2) it) long same) ∙ get_or-drop (length shape - 2) shape k 0
+
+rest-is : (shape slice rest more : List ℕ) (axis : ℕ) → slice ≡ shape → rest ≡ drop axis slice → more ≡ drop 1 rest → more ≡ drop (suc axis) shape
+rest-is shape slice rest more axis a b c =
+    c ∙ ap (drop 1) (b ∙ ap (drop axis) a) ∙ drop-drop 1 axis shape
+      ∙ ap (λ it. drop it shape) (let it : axis + 1 ≡ suc axis = omega in it)
+
+-- What `matmul_each` has checked once it counts.
+each-fine : (a b slice slice-2 front others last end : List ℕ) (rank long inner next : ℕ)
+    → rank ≡ length a → long ≡ length b → 2 ≤ rank → long ≡ rank → slice ≡ a → slice-2 ≡ b
+    → front ≡ take (rank - 2) slice → others ≡ take (rank - 2) slice-2 → last ≡ drop (rank - 2) slice → end ≡ drop (rank - 2) slice-2
+    → others ≡ front → get_elem? last 1 ≡ Some inner → get_elem? end 0 ≡ Some next → next ≡ inner
+    → (2 ≤ length a) × (length b ≡ length a) × (take (length a - 2) b ≡ take (length a - 2) a)
+        × (get_or b (length a - 2) 0 ≡ get_or a (length a - 1) 0)
+each-fine a b slice slice-2 front others last end rank long inner next rank-is long-is enough same-rank same same-2 front-is others-is last-is end-is agree one zero-at equal =
+    let both : length b ≡ length a = sym long-is ∙ same-rank ∙ rank-is in
+    let first = end-at a slice last rank 1 inner rank-is same last-is one in
+    let second = end-at b slice-2 end rank 0 next (rank-is ∙ sym both) same-2 end-is zero-at in
+    ( omega only (enough, rank-is)
+    , both
+    , ap₂ (λ n it. take (n - 2) it) (sym rank-is) (sym same-2) ∙ sym others-is ∙ agree ∙ front-is ∙ ap₂ (λ n it. take (n - 2) it) rank-is same
+    , ap (λ n. get_or b n 0) (let it : length a - 2 ≡ length b - 2 + 0 = omega only both in it) ∙ sym second ∙ equal ∙ first
+        ∙ ap (λ n. get_or a n 0) (let it : length a - 2 + 1 ≡ length a - 1 = omega only (enough, rank-is) in it) )
+
+each-size : (a b slice slice-2 last end : List ℕ) (rank long rows cols : ℕ)
+    → rank ≡ length a → long ≡ length b → 2 ≤ rank → long ≡ rank → slice ≡ a → slice-2 ≡ b → last ≡ drop (rank - 2) slice → end ≡ drop (rank - 2) slice-2
+    → get_elem? last 0 ≡ Some rows → get_elem? end 1 ≡ Some cols → rows * cols ≡ get_or a (length a - 2) 0 * get_or b (length a - 1) 0
+each-size a b slice slice-2 last end rank long rows cols rank-is long-is enough same-rank same same-2 last-is end-is one two =
+    let both : length b ≡ length a = sym long-is ∙ same-rank ∙ rank-is in
+    ap₂ (λ x y. x * y)
+      (end-at a slice last rank 0 rows rank-is same last-is one ∙ ap (λ n. get_or a n 0) (let it : length a - 2 + 0 ≡ length a - 2 = omega in it))
+      (end-at b slice-2 end rank 1 cols (rank-is ∙ sym both) same-2 end-is two
+        ∙ ap (λ n. get_or b n 0) (let it : length b - 2 + 1 ≡ length a - 1 = omega only (both, enough, rank-is) in it))
+
+pub impl-Tensor-matmul_each-returns-then-end-inner-clause-told : goal.impl-Tensor-matmul_each-returns-then-end-inner-clause-told-goal
+impl-Tensor-matmul_each-returns-then-end-inner-clause-told known =
+    let a = known.args.self.now.shape in
+    let b = known.args.other.now.shape in
+    let rank-is = known.len-rank.ensures.value in
+    let enough = known.if-rank-lt2.is in
+    let both : length b ≡ length a = sym known.len.ensures.value ∙ known.if-len-rank.is ∙ rank-is in
+    let first = end-at a known.deref.result.now known.split_at-front.result.1.now known.len-rank.result 1 known.element-last-2.value rank-is
+      known.deref.ensures.value known.split_at-front.ensures.rest known.element-last-2.is in
+    let second = end-at b known.deref-2.result.now known.split_at-others.result.1.now known.len-rank.result 0 known.element-end-2.value (rank-is ∙ sym both)
+      known.deref-2.ensures.value known.split_at-others.ensures.rest known.element-end-2.is in
+    inl ((λ fine. known.if-end-inner.is
+        (second ∙ ap (λ n. get_or b n 0) (let it : length b - 2 + 0 ≡ length a - 2 = omega only both in it) ∙ fine.3
+          ∙ ap (λ n. get_or a n 0) (let it : length a - 1 ≡ length a - 2 + 1 = omega only (enough, rank-is) in it) ∙ sym first)), refl)
+
+pub impl-Tensor-matmul_each-returns-else-count-clause-told : goal.impl-Tensor-matmul_each-returns-else-count-clause-told-goal
+impl-Tensor-matmul_each-returns-else-count-clause-told known =
+    let a = known.args.self.now.shape in
+    let b = known.args.other.now.shape in
+    let fine = each-fine a b known.deref.result.now known.deref-2.result.now known.split_at-front.result.0.now known.split_at-others.result.0.now
+      known.split_at-front.result.1.now known.split_at-others.result.1.now known.len-rank.result known.len.result known.element-last-2.value known.element-end-2.value
+      known.len-rank.ensures.value known.len.ensures.value known.if-rank-lt2.is known.if-len-rank.is known.deref.ensures.value known.deref-2.ensures.value
+      known.split_at-front.ensures.front known.split_at-others.ensures.front known.split_at-front.ensures.rest known.split_at-others.ensures.rest
+      (known.same.ensures.value known.if-not-same.is) known.element-last-2.is known.element-end-2.is known.if-end-inner.is in
+    let front-is : known.split_at-front.result.0.now ≡ take (length a - 2) a =
+      known.split_at-front.ensures.front ∙ ap₂ (λ n it. take (n - 2) it) known.len-rank.ensures.value known.deref.ensures.value in
+    inr (fine, inl ((λ ok. uncounted (take (length a - 2) a) known.split_at-front.result.0.now known.count-count.result front-is
+      known.count-count.ensures.told known.in-None.is ok.0), refl))
+
+pub impl-Tensor-matmul_each-returns-then-is_none-clause-told : goal.impl-Tensor-matmul_each-returns-then-is_none-clause-told-goal
+impl-Tensor-matmul_each-returns-then-is_none-clause-told known =
+    let a = known.args.self.now.shape in
+    let b = known.args.other.now.shape in
+    let fine = each-fine a b known.deref.result.now known.deref-2.result.now known.split_at-front.result.0.now known.split_at-others.result.0.now
+      known.split_at-front.result.1.now known.split_at-others.result.1.now known.len-rank.result known.len.result known.element-last-2.value known.element-end-2.value
+      known.len-rank.ensures.value known.len.ensures.value known.if-rank-lt2.is known.if-len-rank.is known.deref.ensures.value known.deref-2.ensures.value
+      known.split_at-front.ensures.front known.split_at-others.ensures.front known.split_at-front.ensures.rest known.split_at-others.ensures.rest
+      (known.same.ensures.value known.if-not-same.is) known.element-last-2.is known.element-end-2.is known.if-end-inner.is in
+    let front-is : known.split_at-front.result.0.now ≡ take (length a - 2) a =
+      known.split_at-front.ensures.front ∙ ap₂ (λ n it. take (n - 2) it) known.len-rank.ensures.value known.deref.ensures.value in
+    let size = each-size a b known.deref.result.now known.deref-2.result.now known.split_at-front.result.1.now known.split_at-others.result.1.now
+      known.len-rank.result known.len.result known.element-last.value known.element-end.value known.len-rank.ensures.value known.len.ensures.value
+      known.if-rank-lt2.is known.if-len-rank.is known.deref.ensures.value known.deref-2.ensures.value known.split_at-front.ensures.rest known.split_at-others.ensures.rest
+      known.element-last.is known.element-end.is in
+    let much : 2 ^ 64 ≤ known.element-last.value * known.element-end.value =
+      let value = known.checked_mul.ensures.value in let none = known.is_none.ensures.value in let is = known.if-is_none.is in
+      grind (value, none, is, known.wide_words.address_space, known.target-width) in
+    inr (fine, inl ((λ ok. let few = ok.1 in let no : ⊥ = omega only (few, much, size) in no), refl))
+
+pub impl-Tensor-matmul_each-returns-clause-told : goal.impl-Tensor-matmul_each-returns-clause-told-goal
+impl-Tensor-matmul_each-returns-clause-told known =
+    let a = known.args.self.now.shape in
+    let b = known.args.other.now.shape in
+    let fine = each-fine a b known.deref.result.now known.deref-2.result.now known.split_at-front.result.0.now known.split_at-others.result.0.now
+      known.split_at-front.result.1.now known.split_at-others.result.1.now known.len-rank.result known.len.result known.element-last-2.value known.element-end-2.value
+      known.len-rank.ensures.value known.len.ensures.value known.if-rank-lt2.is known.if-len-rank.is known.deref.ensures.value known.deref-2.ensures.value
+      known.split_at-front.ensures.front known.split_at-others.ensures.front known.split_at-front.ensures.rest known.split_at-others.ensures.rest
+      (known.same.ensures.value known.if-not-same.is) known.element-last-2.is known.element-end-2.is known.if-end-inner.is in
+    let front-is : known.split_at-front.result.0.now ≡ take (length a - 2) a =
+      known.split_at-front.ensures.front ∙ ap₂ (λ n it. take (n - 2) it) known.len-rank.ensures.value known.deref.ensures.value in
+    let size = each-size a b known.deref.result.now known.deref-2.result.now known.split_at-front.result.1.now known.split_at-others.result.1.now
+      known.len-rank.result known.len.result known.element-last.value known.element-end.value known.len-rank.ensures.value known.len.ensures.value
+      known.if-rank-lt2.is known.if-len-rank.is known.deref.ensures.value known.deref-2.ensures.value known.split_at-front.ensures.rest known.split_at-others.ensures.rest
+      known.element-last.is known.element-end.is in
+    let few : known.element-last.value * known.element-end.value < 2 ^ 64 =
+      let value = known.checked_mul.ensures.value in let none = known.is_none.ensures.value in let is = known.if-is_none.is in
+      grind (value, none, is, known.wide_words.address_space, known.target-width) in
+    inr (fine, inr ((counts (take (length a - 2) a) known.split_at-front.result.0.now known.count-count.result known.in-Some.field-0 front-is
+      known.count-count.ensures.told known.in-Some.is, subst (λ it. it < 2 ^ 64) size few), refl))
+
+pub impl-Tensor-slice-returns-then-end-deref-clause-told : goal.impl-Tensor-slice-returns-then-end-deref-clause-told-goal
+impl-Tensor-slice-returns-then-end-deref-clause-told known =
+    let shape = known.args.self.now.shape in
+    let axis = known.args.axis in
+    inl ((λ fine. elim known.after-if-start-end-2.branch [
+      | inl way ↦ let test = way.if-start-end.is in let ordered = fine.2 in let no : ⊥ = omega only (test, ordered) in no
+      | inr way ↦
+          let test = way.if-end-deref.is in
+          let x = nat-read way.deref.result.now axis way.element-value.value way.element-value.is in
+          let y = ap (λ it. get_or it axis 0) way.deref.ensures.value in
+          let room = fine.3 in
+          let no : ⊥ = omega only (test, x, y, room) in no
+      ]), refl)
+
+pub impl-Tensor-slice-returns-else-strides-clause-told : goal.impl-Tensor-slice-returns-else-strides-clause-told-goal
+impl-Tensor-slice-returns-else-strides-clause-told known =
+    let shape = known.args.self.now.shape in
+    let axis = known.args.axis in
+    let fine : (axis < length shape) × (0 < known.args.step) × (known.args.start ≤ known.args.end) × (known.args.end ≤ get_or shape axis 0) =
+      ( (let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y))
+      , (let x = known.if-step-eq0.is in omega only x)
+      , known.if-start-end.is
+      , (let x = known.if-end-deref.is in
+          let y = nat-read known.deref.result.now axis known.element-value.value known.element-value.is in
+          let z = ap (λ it. get_or it axis 0) known.deref.ensures.value in omega only (x, y, z)) ) in
+    let told = known.strides-steps.ensures.told in
+    let is = known.in-None.is in
+    let none : shape_specs.counted_back known.deref-2.result.now ≡ None = grind only (told, is) in
+    inr (fine, inl ((λ fits. fits (ap shape_specs.counted_back (sym known.deref-2.ensures.value) ∙ none)), refl))
+
+pub impl-Tensor-slice-returns-else-checked_mul-clause-told : goal.impl-Tensor-slice-returns-else-checked_mul-clause-told-goal
+impl-Tensor-slice-returns-else-checked_mul-clause-told known =
+    let shape = known.args.self.now.shape in
+    let axis = known.args.axis in
+    let fine : (axis < length shape) × (0 < known.args.step) × (known.args.start ≤ known.args.end) × (known.args.end ≤ get_or shape axis 0) =
+      ( (let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y))
+      , (let x = known.if-step-eq0.is in omega only x)
+      , known.if-start-end.is
+      , (let x = known.if-end-deref.is in
+          let y = nat-read known.deref.result.now axis known.element-value.value known.element-value.is in
+          let z = ap (λ it. get_or it axis 0) known.deref.ensures.value in omega only (x, y, z)) ) in
+    let told = known.strides-steps.ensures.told in
+    let is = known.in-Some.is in
+    let some : shape_specs.counted_back known.deref-2.result.now ≡ Some (shape_specs.cells known.deref-2.result.now) = grind only (told, is) in
+    let fits : specs.CountsBack shape = λ none.
+      let no : Some (shape_specs.cells known.deref-2.result.now) ≡ None = sym some ∙ ap shape_specs.counted_back known.deref-2.ensures.value ∙ none in
+      absurd (grind only no) in
+    let steps = steps-at shape known.deref-2.result.now known.in-Some.field-0 known.deref-3.result.now axis known.element-value-2.value
+      known.deref-2.ensures.value (known.strides-steps.ensures.value known.in-Some.field-0 known.in-Some.is) known.deref-3.ensures.value known.element-value-2.is in
+    let value = known.checked_mul-first.ensures.value in
+    let none = known.in-None-checked_mul.is in
+    let much : 2 ^ 64 ≤ known.args.start * known.element-value-2.value = grind (value, none, known.wide_words.address_space, known.target-width) in
+    let less : known.args.start * known.element-value-2.value ≤ get_or shape axis 0 * known.element-value-2.value =
+      mul-le-mul_right known.element-value-2.value (let one = fine.2 in let two = fine.3 in let it : known.args.start ≤ get_or shape axis 0 = omega only (one, two) in it) in
+    let most = subst (λ it. get_or shape axis 0 * it < 2 ^ 64) (sym steps) (back-fits shape axis fits fine.0).0 in
+    absurd (let no : ⊥ = omega only (much, less, most) in no)
+
+pub impl-Tensor-slice-returns-else-checked_mul-2-clause-told : goal.impl-Tensor-slice-returns-else-checked_mul-2-clause-told-goal
+impl-Tensor-slice-returns-else-checked_mul-2-clause-told known =
+    let shape = known.args.self.now.shape in
+    let axis = known.args.axis in
+    let fine : (axis < length shape) × (0 < known.args.step) × (known.args.start ≤ known.args.end) × (known.args.end ≤ get_or shape axis 0) =
+      ( (let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y))
+      , (let x = known.if-step-eq0.is in omega only x)
+      , known.if-start-end.is
+      , (let x = known.if-end-deref.is in
+          let y = nat-read known.deref.result.now axis known.element-value.value known.element-value.is in
+          let z = ap (λ it. get_or it axis 0) known.deref.ensures.value in omega only (x, y, z)) ) in
+    let told = known.strides-steps.ensures.told in
+    let is = known.in-Some.is in
+    let some : shape_specs.counted_back known.deref-2.result.now ≡ Some (shape_specs.cells known.deref-2.result.now) = grind only (told, is) in
+    let fits : specs.CountsBack shape = λ none.
+      let no : Some (shape_specs.cells known.deref-2.result.now) ≡ None = sym some ∙ ap shape_specs.counted_back known.deref-2.ensures.value ∙ none in
+      absurd (grind only no) in
+    let by = known.element-value-3.value in
+    let wide = known.if-count-gt1.wide in
+    let steps = steps-at shape known.deref-2.result.now known.in-Some.field-0 known.deref-4.result.now axis by
+      known.deref-2.ensures.value (known.strides-steps.ensures.value known.in-Some.field-0 known.in-Some.is) known.deref-4.ensures.value known.element-value-3.is in
+    let value = known.checked_mul-stride.ensures.value in
+    let none = known.in-None-checked_mul-2.is in
+    let much : 2 ^ 64 ≤ wide * by = grind (value, none, known.wide_words.address_space, known.target-width) in
+    let room = back-fits shape axis fits fine.0 in
+    absurd (elim known.if-count-gt1.branch [
+      | inl way ↦
+          let more = way.if-count-gt1.is in
+          let last = (known.count_steps-count.ensures.value 1).0 more in
+          let end = fine.3 in
+          let less : wide * by ≤ get_or shape axis 0 * by =
+            mul-le-mul_right by (let same = way.wide-is in let it : wide ≤ get_or shape axis 0 = omega only (last, end, same) in it) in
+          let most = subst (λ it. get_or shape axis 0 * it < 2 ^ 64) (sym steps) room.0 in
+          let no : ⊥ = omega only (much, less, most) in no
+      | inr way ↦
+          let one : wide * by ≡ 1 * by = ap (λ it. it * by) way.wide-is in
+          let most = subst (λ it. it < 2 ^ 64) (sym steps) room.1 in
+          let no : ⊥ = omega only (much, one, most) in no
+      ])
+
+pub impl-Tensor-slice-returns-clause-told : goal.impl-Tensor-slice-returns-clause-told-goal
+impl-Tensor-slice-returns-clause-told known =
+    let shape = known.args.self.now.shape in
+    let axis = known.args.axis in
+    let fine : (axis < length shape) × (0 < known.args.step) × (known.args.start ≤ known.args.end) × (known.args.end ≤ get_or shape axis 0) =
+      ( (let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y))
+      , (let x = known.if-step-eq0.is in omega only x)
+      , known.if-start-end.is
+      , (let x = known.if-end-deref.is in
+          let y = nat-read known.deref.result.now axis known.element-value.value known.element-value.is in
+          let z = ap (λ it. get_or it axis 0) known.deref.ensures.value in omega only (x, y, z)) ) in
+    let told = known.strides-steps.ensures.told in
+    let is = known.in-Some.is in
+    let some : shape_specs.counted_back known.deref-2.result.now ≡ Some (shape_specs.cells known.deref-2.result.now) = grind only (told, is) in
+    let fits : specs.CountsBack shape = λ none.
+      let no : Some (shape_specs.cells known.deref-2.result.now) ≡ None = sym some ∙ ap shape_specs.counted_back known.deref-2.ensures.value ∙ none in
+      absurd (grind only no) in
+    inr (fine, inr (fits, refl))
+
+pub impl-Tensor-join-returns-then-not-same-clause-told : goal.impl-Tensor-join-returns-then-not-same-clause-told-goal
+impl-Tensor-join-returns-then-not-same-clause-told known =
+    let a = known.args.self.now.shape in
+    let b = known.args.other.now.shape in
+    let axis = known.args.axis in
+    let one : known.element-value.value ≡ get_or a axis 0 =
+      sym (nat-read known.deref-one.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref-one.ensures.value in
+    inl ((λ fine. known.same.ensures.told known.if-not-same.is
+      (known.deref-3.ensures.value ∙ known.replaced.ensures.value ∙ ap₂ (λ x y. set x axis y) known.deref-2.ensures.value one ∙ fine.1
+        ∙ sym known.deref.ensures.value)), refl)
+
+pub impl-Tensor-join-returns-else-count-clause-told : goal.impl-Tensor-join-returns-else-count-clause-told-goal
+impl-Tensor-join-returns-else-count-clause-told known =
+    let a = known.args.self.now.shape in
+    let b = known.args.other.now.shape in
+    let axis = known.args.axis in
+    let one : known.element-value.value ≡ get_or a axis 0 =
+      sym (nat-read known.deref-one.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref-one.ensures.value in
+    let less : axis < length a = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let agree : set b axis (get_or a axis 0) ≡ a =
+      ap₂ (λ x y. set x axis y) (sym known.deref-2.ensures.value) (sym one)
+        ∙ sym known.replaced.ensures.value ∙ sym known.deref-3.ensures.value ∙ known.same.ensures.value known.if-not-same.is ∙ known.deref.ensures.value in
+    let fine : (axis < length a) × (set b axis (get_or a axis 0) ≡ a) = (less, agree) in
+    let front-is : known.split_at-front.result.0.now ≡ take axis a =
+      known.split_at-front.ensures.front ∙ ap (take axis) known.deref-4.ensures.value in
+    inr (fine, inl ((λ ok. uncounted (take axis a) known.split_at-front.result.0.now known.count-outer.result front-is
+      known.count-outer.ensures.told known.in-None.is ok.0), refl))
+
+pub impl-Tensor-join-returns-else-count-2-clause-told : goal.impl-Tensor-join-returns-else-count-2-clause-told-goal
+impl-Tensor-join-returns-else-count-2-clause-told known =
+    let a = known.args.self.now.shape in
+    let b = known.args.other.now.shape in
+    let axis = known.args.axis in
+    let one : known.element-value.value ≡ get_or a axis 0 =
+      sym (nat-read known.deref-one.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref-one.ensures.value in
+    let less : axis < length a = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let agree : set b axis (get_or a axis 0) ≡ a =
+      ap₂ (λ x y. set x axis y) (sym known.deref-2.ensures.value) (sym one)
+        ∙ sym known.replaced.ensures.value ∙ sym known.deref-3.ensures.value ∙ known.same.ensures.value known.if-not-same.is ∙ known.deref.ensures.value in
+    let fine : (axis < length a) × (set b axis (get_or a axis 0) ≡ a) = (less, agree) in
+    let front-is : known.split_at-front.result.0.now ≡ take axis a =
+      known.split_at-front.ensures.front ∙ ap (take axis) known.deref-4.ensures.value in
+    let back-is = rest-is a known.deref-4.result.now known.split_at-front.result.1.now known.split_at.result.1.now axis known.deref-4.ensures.value
+      known.split_at-front.ensures.rest known.split_at.ensures.rest in
+    inr (fine, inl ((λ ok. uncounted (drop (suc axis) a) known.split_at.result.1.now known.count-inner.result back-is
+      known.count-inner.ensures.told known.in-None-count.is ok.1), refl))
+
+pub impl-Tensor-join-returns-else-checked_add-clause-told : goal.impl-Tensor-join-returns-else-checked_add-clause-told-goal
+impl-Tensor-join-returns-else-checked_add-clause-told known =
+    let a = known.args.self.now.shape in
+    let b = known.args.other.now.shape in
+    let axis = known.args.axis in
+    let one : known.element-value.value ≡ get_or a axis 0 =
+      sym (nat-read known.deref-one.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref-one.ensures.value in
+    let less : axis < length a = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let agree : set b axis (get_or a axis 0) ≡ a =
+      ap₂ (λ x y. set x axis y) (sym known.deref-2.ensures.value) (sym one)
+        ∙ sym known.replaced.ensures.value ∙ sym known.deref-3.ensures.value ∙ known.same.ensures.value known.if-not-same.is ∙ known.deref.ensures.value in
+    let fine : (axis < length a) × (set b axis (get_or a axis 0) ≡ a) = (less, agree) in
+    let front-is : known.split_at-front.result.0.now ≡ take axis a =
+      known.split_at-front.ensures.front ∙ ap (take axis) known.deref-4.ensures.value in
+    let back-is = rest-is a known.deref-4.result.now known.split_at-front.result.1.now known.split_at.result.1.now axis known.deref-4.ensures.value
+      known.split_at-front.ensures.rest known.split_at.ensures.rest in
+    let two : known.element-value-2.value ≡ get_or b axis 0 =
+      sym (nat-read known.deref-two.result.now axis known.element-value-2.value known.element-value-2.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref-two.ensures.value in
+    let value = known.checked_add-both.ensures.value in
+    let none = known.in-None-checked_add.is in
+    let much : 2 ^ 64 ≤ known.element-value.value + known.element-value-2.value = grind (value, none, known.wide_words.address_space, known.target-width) in
+    inr (fine, inl ((λ ok. let few = ok.2 in let no : ⊥ = omega only (few, much, one, two) in no), refl))
+
+pub impl-Tensor-join-returns-else-checked_mul-clause-told : goal.impl-Tensor-join-returns-else-checked_mul-clause-told-goal
+impl-Tensor-join-returns-else-checked_mul-clause-told known =
+    let a = known.args.self.now.shape in
+    let b = known.args.other.now.shape in
+    let axis = known.args.axis in
+    let one : known.element-value.value ≡ get_or a axis 0 =
+      sym (nat-read known.deref-one.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref-one.ensures.value in
+    let less : axis < length a = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let agree : set b axis (get_or a axis 0) ≡ a =
+      ap₂ (λ x y. set x axis y) (sym known.deref-2.ensures.value) (sym one)
+        ∙ sym known.replaced.ensures.value ∙ sym known.deref-3.ensures.value ∙ known.same.ensures.value known.if-not-same.is ∙ known.deref.ensures.value in
+    let fine : (axis < length a) × (set b axis (get_or a axis 0) ≡ a) = (less, agree) in
+    let front-is : known.split_at-front.result.0.now ≡ take axis a =
+      known.split_at-front.ensures.front ∙ ap (take axis) known.deref-4.ensures.value in
+    let back-is = rest-is a known.deref-4.result.now known.split_at-front.result.1.now known.split_at.result.1.now axis known.deref-4.ensures.value
+      known.split_at-front.ensures.rest known.split_at.ensures.rest in
+    let inner : known.in-Some-count.field-0 ≡ shape_specs.cells (drop (suc axis) a) =
+      known.count-inner.ensures.value known.in-Some-count.field-0 known.in-Some-count.is ∙ ap shape_specs.cells back-is in
+    let value = known.checked_mul-left.ensures.value in
+    let none = known.in-None-checked_mul.is in
+    let much : 2 ^ 64 ≤ known.element-value.value * known.in-Some-count.field-0 = grind (value, none, known.wide_words.address_space, known.target-width) in
+    let size = ap₂ (λ x y. x * y) one inner in
+    inr (fine, inl ((λ ok. let few = ok.3 in let no : ⊥ = omega only (few, much, size) in no), refl))
+
+pub impl-Tensor-join-returns-else-checked_mul-2-clause-told : goal.impl-Tensor-join-returns-else-checked_mul-2-clause-told-goal
+impl-Tensor-join-returns-else-checked_mul-2-clause-told known =
+    let a = known.args.self.now.shape in
+    let b = known.args.other.now.shape in
+    let axis = known.args.axis in
+    let one : known.element-value.value ≡ get_or a axis 0 =
+      sym (nat-read known.deref-one.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref-one.ensures.value in
+    let less : axis < length a = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let agree : set b axis (get_or a axis 0) ≡ a =
+      ap₂ (λ x y. set x axis y) (sym known.deref-2.ensures.value) (sym one)
+        ∙ sym known.replaced.ensures.value ∙ sym known.deref-3.ensures.value ∙ known.same.ensures.value known.if-not-same.is ∙ known.deref.ensures.value in
+    let fine : (axis < length a) × (set b axis (get_or a axis 0) ≡ a) = (less, agree) in
+    let front-is : known.split_at-front.result.0.now ≡ take axis a =
+      known.split_at-front.ensures.front ∙ ap (take axis) known.deref-4.ensures.value in
+    let back-is = rest-is a known.deref-4.result.now known.split_at-front.result.1.now known.split_at.result.1.now axis known.deref-4.ensures.value
+      known.split_at-front.ensures.rest known.split_at.ensures.rest in
+    let two : known.element-value-2.value ≡ get_or b axis 0 =
+      sym (nat-read known.deref-two.result.now axis known.element-value-2.value known.element-value-2.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref-two.ensures.value in
+    let inner : known.in-Some-count.field-0 ≡ shape_specs.cells (drop (suc axis) a) =
+      known.count-inner.ensures.value known.in-Some-count.field-0 known.in-Some-count.is ∙ ap shape_specs.cells back-is in
+    let value = known.checked_mul-right.ensures.value in
+    let none = known.in-None-checked_mul-2.is in
+    let much : 2 ^ 64 ≤ known.element-value-2.value * known.in-Some-count.field-0 = grind (value, none, known.wide_words.address_space, known.target-width) in
+    let size = ap₂ (λ x y. x * y) two inner in
+    inr (fine, inl ((λ ok. let few = ok.4 in let no : ⊥ = omega only (few, much, size) in no), refl))
+
+pub impl-Tensor-join-returns-clause-told : goal.impl-Tensor-join-returns-clause-told-goal
+impl-Tensor-join-returns-clause-told known =
+    let a = known.args.self.now.shape in
+    let b = known.args.other.now.shape in
+    let axis = known.args.axis in
+    let one : known.element-value.value ≡ get_or a axis 0 =
+      sym (nat-read known.deref-one.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref-one.ensures.value in
+    let less : axis < length a = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let agree : set b axis (get_or a axis 0) ≡ a =
+      ap₂ (λ x y. set x axis y) (sym known.deref-2.ensures.value) (sym one)
+        ∙ sym known.replaced.ensures.value ∙ sym known.deref-3.ensures.value ∙ known.same.ensures.value known.if-not-same.is ∙ known.deref.ensures.value in
+    let fine : (axis < length a) × (set b axis (get_or a axis 0) ≡ a) = (less, agree) in
+    let front-is : known.split_at-front.result.0.now ≡ take axis a =
+      known.split_at-front.ensures.front ∙ ap (take axis) known.deref-4.ensures.value in
+    let back-is = rest-is a known.deref-4.result.now known.split_at-front.result.1.now known.split_at.result.1.now axis known.deref-4.ensures.value
+      known.split_at-front.ensures.rest known.split_at.ensures.rest in
+    let two : known.element-value-2.value ≡ get_or b axis 0 =
+      sym (nat-read known.deref-two.result.now axis known.element-value-2.value known.element-value-2.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref-two.ensures.value in
+    let inner : known.in-Some-count.field-0 ≡ shape_specs.cells (drop (suc axis) a) =
+      known.count-inner.ensures.value known.in-Some-count.field-0 known.in-Some-count.is ∙ ap shape_specs.cells back-is in
+    let wide = known.wide_words.address_space in
+    let sum : known.element-value.value + known.element-value-2.value < 2 ^ 64 =
+      let value = known.checked_add-both.ensures.value in let is = known.in-Some-checked_add.is in grind (value, is, wide, known.target-width) in
+    let left : known.element-value.value * known.in-Some-count.field-0 < 2 ^ 64 =
+      let value = known.checked_mul-left.ensures.value in let is = known.in-Some-checked_mul.is in grind (value, is, wide, known.target-width) in
+    let right : known.element-value-2.value * known.in-Some-count.field-0 < 2 ^ 64 =
+      let value = known.checked_mul-right.ensures.value in let is = known.in-Some-checked_mul-2.is in grind (value, is, wide, known.target-width) in
+    inr (fine, inr (
+      ( counts (take axis a) known.split_at-front.result.0.now known.count-outer.result known.in-Some.field-0 front-is
+          known.count-outer.ensures.told known.in-Some.is
+      , counts (drop (suc axis) a) known.split_at.result.1.now known.count-inner.result known.in-Some-count.field-0 back-is
+          known.count-inner.ensures.told known.in-Some-count.is
+      , subst (λ it. it < 2 ^ 64) (ap₂ (λ x y. x + y) one two) sum
+      , subst (λ it. it < 2 ^ 64) (ap₂ (λ x y. x * y) one inner) left
+      , subst (λ it. it < 2 ^ 64) (ap₂ (λ x y. x * y) two inner) right ), refl))
+
+pub impl-Tensor-fold-returns-else-count-2-clause-told : goal.impl-Tensor-fold-returns-else-count-2-clause-told-goal
+impl-Tensor-fold-returns-else-count-2-clause-told known =
+    let shape = known.args.self.now.shape in
+    let axis = known.args.axis in
+    let less : axis < length shape = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let front-is : known.split_at-front.result.0.now ≡ take axis shape =
+      known.split_at-front.ensures.front ∙ ap (take axis) known.deref.ensures.value in
+    let back-is = rest-is shape known.deref.result.now known.split_at-front.result.1.now known.split_at.result.1.now axis known.deref.ensures.value
+      known.split_at-front.ensures.rest known.split_at.ensures.rest in
+    inr (less, inl ((λ ok. uncounted (drop (suc axis) shape) known.split_at.result.1.now known.count-inner.result back-is
+      known.count-inner.ensures.told known.in-None-count.is ok.1), refl))
+
+pub impl-Tensor-fold-returns-then-is_none-clause-told : goal.impl-Tensor-fold-returns-then-is_none-clause-told-goal
+impl-Tensor-fold-returns-then-is_none-clause-told known =
+    let shape = known.args.self.now.shape in
+    let axis = known.args.axis in
+    let less : axis < length shape = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let front-is : known.split_at-front.result.0.now ≡ take axis shape =
+      known.split_at-front.ensures.front ∙ ap (take axis) known.deref.ensures.value in
+    let back-is = rest-is shape known.deref.result.now known.split_at-front.result.1.now known.split_at.result.1.now axis known.deref.ensures.value
+      known.split_at-front.ensures.rest known.split_at.ensures.rest in
+    let size = ap₂ (λ x y. x * y)
+      (known.count-outer.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap shape_specs.cells front-is)
+      (known.count-inner.ensures.value known.in-Some-count.field-0 known.in-Some-count.is ∙ ap shape_specs.cells back-is) in
+    let much : 2 ^ 64 ≤ known.in-Some.field-0 * known.in-Some-count.field-0 =
+      let value = known.checked_mul.ensures.value in let none = known.is_none.ensures.value in let is = known.if-is_none.is in
+      grind (value, none, is, known.wide_words.address_space, known.target-width) in
+    inr (less, inl ((λ ok. let few = ok.2 in let no : ⊥ = omega only (few, much, size) in no), refl))
+
+pub impl-Tensor-fold-returns-clause-told : goal.impl-Tensor-fold-returns-clause-told-goal
+impl-Tensor-fold-returns-clause-told known =
+    let shape = known.args.self.now.shape in
+    let axis = known.args.axis in
+    let less : axis < length shape = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let front-is : known.split_at-front.result.0.now ≡ take axis shape =
+      known.split_at-front.ensures.front ∙ ap (take axis) known.deref.ensures.value in
+    let back-is = rest-is shape known.deref.result.now known.split_at-front.result.1.now known.split_at.result.1.now axis known.deref.ensures.value
+      known.split_at-front.ensures.rest known.split_at.ensures.rest in
+    let size = ap₂ (λ x y. x * y)
+      (known.count-outer.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap shape_specs.cells front-is)
+      (known.count-inner.ensures.value known.in-Some-count.field-0 known.in-Some-count.is ∙ ap shape_specs.cells back-is) in
+    let few : known.in-Some.field-0 * known.in-Some-count.field-0 < 2 ^ 64 =
+      let value = known.checked_mul.ensures.value in let none = known.is_none.ensures.value in let is = known.if-is_none.is in
+      grind (value, none, is, known.wide_words.address_space, known.target-width) in
+    inr (less, inr (
+      ( counts (take axis shape) known.split_at-front.result.0.now known.count-outer.result known.in-Some.field-0 front-is
+          known.count-outer.ensures.told known.in-Some.is
+      , counts (drop (suc axis) shape) known.split_at.result.1.now known.count-inner.result known.in-Some-count.field-0 back-is
+          known.count-inner.ensures.told known.in-Some-count.is
+      , subst (λ it. it < 2 ^ 64) size few ), refl))
+
+pub impl-Tensor-sum_to-returns-then-axis-len-clause-told : goal.impl-Tensor-sum_to-returns-then-axis-len-clause-told-goal
+impl-Tensor-sum_to-returns-then-axis-len-clause-told known =
+    let shape = known.args.self.now.shape in
+    let long = ap length known.loop-axis.invariant.flat ∙ flat-long known.pad-own.result shape known.loop-axis.axis in
+    let one = known.if-axis-len.is in
+    let two = known.loop-axis-test.is in
+    let three = known.len-rank.ensures.value in
+    let four = known.len.ensures.value in
+    absurd (let no : ⊥ = omega only (long, one, two, three, four) in no)
+
+pub impl-Tensor-sum_to-returns-in-Err-clause-told : goal.impl-Tensor-sum_to-returns-in-Err-clause-told-goal
+impl-Tensor-sum_to-returns-in-Err-clause-told known =
+    let shape = known.args.self.now.shape in
+    let to = known.args.shape in
+    let own : known.pad-own.result ≡ stretch_specs.padded to (length shape) =
+      known.pad-own.ensures.value ∙ ap₂ stretch_specs.padded known.deref-3.ensures.value known.len-rank.ensures.value in
+    let covers : stretch_specs.Covers to shape =
+      subst (λ x. stretch_specs.Covers x shape) known.deref.ensures.value
+        (subst (stretch_specs.Covers known.deref.result.now) known.deref-2.ensures.value (known.covers.ensures.value known.if-not-covers.is)) in
+    let axis = known.loop-axis.axis in
+    let mid = known.loop-axis.so_far.shape in
+    let less : axis < length mid = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
+    let under : axis < length shape = let x = known.loop-axis-test.is in let y = known.len-rank.ensures.value in omega only (x, y) in
+    let bad = unfolds axis mid known.in-Err.field-0 less (told-err (specs.Unfolded axis mid) known.fold.result known.in-Err.field-0 known.fold.ensures.told known.in-Err.is) in
+    let flat : mid ≡ specs.flattened (stretch_specs.padded to (length shape)) axis shape =
+      known.loop-axis.invariant.flat ∙ ap (λ it. specs.flattened it axis shape) own in
+    let single : get_or (stretch_specs.padded to (length shape)) axis 0 ≡ 1 =
+      ap (λ it. get_or it axis 0) (sym own ∙ sym known.deref-4.ensures.value)
+        ∙ nat-read known.deref-4.result.now axis known.element-value.value known.element-value.is ∙ known.if-deref-eq1.is in
+    let wide : get_or mid axis 0 ≢ 1 = λ is. known.if-deref-ne1.is
+      (sym (nat-read known.deref-then-deref-eq1.result.now axis known.element-value-2.value known.element-value-2.is)
+        ∙ ap (λ it. get_or it axis 0) known.deref-then-deref-eq1.ensures.value ∙ is) in
+    inr (covers, inl ((λ ok. bad.0 (subst (specs.Folds axis) (sym flat)
+      (ok.0 axis under single (λ is. wide (ap (λ it. get_or it axis 0) flat ∙ is))))), bad.1))
+
+pub impl-Tensor-sum_to-returns-clause-told : goal.impl-Tensor-sum_to-returns-clause-told-goal
+impl-Tensor-sum_to-returns-clause-told known =
+    let shape = known.args.self.now.shape in
+    let to = known.args.shape in
+    let own : known.pad-own.result ≡ stretch_specs.padded to (length shape) =
+      known.pad-own.ensures.value ∙ ap₂ stretch_specs.padded known.deref-3.ensures.value known.len-rank.ensures.value in
+    let covers : stretch_specs.Covers to shape =
+      subst (λ x. stretch_specs.Covers x shape) known.deref.ensures.value
+        (subst (stretch_specs.Covers known.deref.result.now) known.deref-2.ensures.value (known.covers.ensures.value known.if-not-covers.is)) in
+    let last = known.loop-axis.so_far.shape in
+    let before = known.loop-axis.invariant in
+    let end : known.loop-axis.axis ≡ length shape =
+      let inside = before.inside in let test = known.loop-axis-test.is in let long = known.len-rank.ensures.value in omega only (inside, test, long) in
+    let flat : last ≡ specs.flattened (stretch_specs.padded to (length shape)) (length shape) shape =
+      before.flat ∙ ap₂ (λ x n. specs.flattened x n shape) own end in
+    let flattens : specs.Flattens (stretch_specs.padded to (length shape)) (length shape) shape =
+      subst (λ n. specs.Flattens (stretch_specs.padded to (length shape)) n shape) end
+        (subst (λ x. specs.Flattens x known.loop-axis.axis shape) own before.folds) in
+    let full : shape_specs.cells to ≡ length known.loop-axis.so_far.values =
+      sym (padded-cells to (length shape)) ∙ ap shape_specs.cells (sym (flat ∙ flat-end to shape covers)) ∙ known.ranges-loop-axis.so_far-invariant.full in
+    told-map (specs.Unmade to (length known.loop-axis.so_far.values)) (specs.Unsummed shape to) known.new.result
+      (λ fault. sums-fault shape to (length known.loop-axis.so_far.values) fault covers flattens full) known.new.ensures.told

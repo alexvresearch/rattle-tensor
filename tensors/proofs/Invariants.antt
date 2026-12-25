@@ -18,6 +18,8 @@ abbrev pub impl-Tensor-sum_to : goal.impl-Tensor-sum_to-given {0}
 impl-Tensor-sum_to = record {
   loop-axis = λ now. record {
     inside : now.axis ≤ now.rank;
+    flat : now.so_far.shape ≡ specs.flattened now.own now.axis now.self.now.shape;
+    folds : specs.Flattens now.own now.axis now.self.now.shape;
     reduced : specs.Reduced now.own now.axis now.self.now.shape now.self.now.values now.so_far.shape now.so_far.values;
   };
 }

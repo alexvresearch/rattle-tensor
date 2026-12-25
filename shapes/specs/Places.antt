@@ -1,6 +1,9 @@
 -- Facts about cells and places.
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
-from Rattle.shapes.specs use Inside, cells, offset, place, scaled, strides, swap, walked
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from RattleGenerated.Prelude use None, Some
+from Rattle.shapes.specs use Inside, cells, counted_back, counted_with, offset, place, scaled, strides, swap, walked
+from native.Bool use ltb-eq-false_iff, ltb-eq-true_iff
+from std.Bool use cond
 from native.List use
     drop, get_or, get_or-drop, get_or-set-ne, get_or-set_same, get_or-take, length, length-drop, length-set, length-take_of_le, set, take
 from native.Nat use add-mul, mul-le-mul_right
@@ -248,3 +251,51 @@ scaled-append total (size ∷ a) b = scaled-append (total * size) a b
 
 pub cells-stack : (front : List ℕ) (rows cols : ℕ) → cells (front ++ rows ∷ cols ∷ []) ≡ cells front * (rows * cols)
 cells-stack front rows cols = scaled-append 1 front (rows ∷ cols ∷ []) ∙ assoc (cells front) rows cols
+
+-- ---- Counting from the last axis
+
+-- If the count fits, it is the number of cells.
+pub back-value : (shape : List ℕ) → (counted_back shape ≡ None) ⊎ ((counted_back shape ≡ Some (cells shape)) × (cells shape < 2 ^ 64))
+back-value [] = inr (refl, omega)
+back-value (size ∷ sizes) =
+    let next = cells-next size sizes in
+    elim (back-value sizes) [
+      | inl none ↦ inl (ap (counted_with size) none)
+      | inr some ↦
+          let cases : (size * cells sizes < 2 ^ 64) ⊎ (2 ^ 64 ≤ size * cells sizes) = omega in
+          elim cases [
+            | inl few ↦ inr
+                ( ap (counted_with size) some.0
+                    ∙ ap (λ it. cond it (Some (size * cells sizes)) None) ((ltb-eq-true_iff (size * cells sizes) (2 ^ 64)).1 few)
+                    ∙ ap (λ it. Some it) (sym next)
+                , omega only (few, next) )
+            | inr much ↦ inl
+                (ap (counted_with size) some.0
+                  ∙ ap (λ it. cond it (Some (size * cells sizes)) None) ((ltb-eq-false_iff (size * cells sizes) (2 ^ 64)).1 much))
+            ]
+      ]
+
+-- Then so do the products that a slice needs.
+pub back-fits : (shape : List ℕ) (axis : ℕ) → counted_back shape ≢ None → axis < length shape
+    → (get_or shape axis 0 * get_or (strides shape) axis 0 < 2 ^ 64) × (get_or (strides shape) axis 0 < 2 ^ 64)
+back-fits [] axis fits less = absurd (let no : ⊥ = omega only less in no)
+back-fits (size ∷ sizes) zero fits less =
+    elim (back-value sizes) [
+      | inl none ↦ absurd (fits (ap (counted_with size) none))
+      | inr some ↦
+          let cases : (size * cells sizes < 2 ^ 64) ⊎ (2 ^ 64 ≤ size * cells sizes) = omega in
+          elim cases [
+            | inl few ↦ (few, some.1)
+            | inr much ↦ absurd (fits (ap (counted_with size) some.0
+                ∙ ap (λ it. cond it (Some (size * cells sizes)) None) ((ltb-eq-false_iff (size * cells sizes) (2 ^ 64)).1 much)))
+            ]
+      ]
+back-fits (size ∷ sizes) (suc axis) fits less =
+    back-fits sizes axis (λ none. fits (ap (counted_with size) none)) (omega only less)
+
+-- Axes of length one add no cells.
+pub ones-cells : (ones shape : List ℕ) → ((k : ℕ) → k < length ones → get_or ones k 0 ≡ 1) → cells (ones ++ shape) ≡ cells shape
+ones-cells [] shape each = refl
+ones-cells (one ∷ ones) shape each =
+    let first : one ≡ 1 = each 0 omega in
+    ap (λ it. cells (it ∷ ones ++ shape)) first ∙ ones-cells ones shape (λ k less. each (suc k) (omega only less))

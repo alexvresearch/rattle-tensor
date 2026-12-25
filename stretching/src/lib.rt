@@ -9,7 +9,7 @@ ghost { use Rattle.kernels.specs as kernel_specs };
 ghost { use Rattle.shapes.specs as shape_specs };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
 ghost { from native.List use get_or, length };
-ghost { from std.Bool use true };
+ghost { from std.Bool use false, true };
 ghost { from std.List use ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
@@ -29,7 +29,8 @@ pub fn pad(shape: &[usize], rank: usize) -> Vec<usize>
 
 /// Whether an array of shape `from` can be repeated to fill the shape `to`.
 pub fn covers(from: &[usize], to: &[usize]) -> bool
-    ensures { result ≡ true → specs.Covers from.now to.now }
+    ensures value { result ≡ true → specs.Covers from.now to.now }
+    ensures told { result ≡ false → specs.Covers from.now to.now → ⊥ }
 {
     if from.len() > to.len() { return false; }
     let own = pad(from, to.len());

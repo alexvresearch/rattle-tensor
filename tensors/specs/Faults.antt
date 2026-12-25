@@ -1,0 +1,150 @@
+-- Facts about which error an operation gives.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.shapes.specs use cells, counted
+from Rattle.shapes.specs.Places use ones-cells
+from Rattle.stretching.specs use Covers, padded
+from Rattle.stretching.specs.Covering use fits-at, padded-long
+from Rattle.tensors.specs use After, Counts, Flattens, Folds, Passes, Told, Unfolded, Unless, Unmade, Unsummed, flattened
+from Rattle.tensors.types use Error, Mismatch, Shape
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.List use get_or, get_or-replicate, get_or-set-ne, get_or-set_same, length, length-replicate, length-set, replicate, set
+from std.Bool use cond
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub uncounted : (shape other : List ℕ) (result : Option ℕ) → other ≡ shape → result ≡ counted 1 other → result ≡ None → Counts shape → ⊥
+uncounted shape other result same told none counts = counts (ap (counted 1) (sym same) ∙ sym told ∙ none)
+
+pub counts : (shape other : List ℕ) (result : Option ℕ) (x : ℕ) → other ≡ shape → result ≡ counted 1 other → result ≡ Some x → Counts shape
+counts shape other result x same told some none =
+    let no : Some x ≡ None = sym some ∙ told ∙ ap (counted 1) same ∙ none in absurd (grind only no)
+
+-- What a result says of its fault.
+pub told-err : {A : Type 0} (P : Option Error → Type 0) (result : Result A Error) (error : Error)
+    → Told P result → result ≡ Err error → P (Some error)
+told-err P result error told is = subst (Told P) is told
+
+pub told-ok : {A : Type 0} (P : Option Error → Type 0) (result : Result A Error) (value : A)
+    → Told P result → result ≡ Ok value → P None
+told-ok P result value told is = subst (Told P) is told
+
+pub told-map : {A : Type 0} (P Q : Option Error → Type 0) (result : Result A Error) → ((fault : Option Error) → P fault → Q fault)
+    → Told P result → Told Q result
+told-map P Q (Err error) step told = step (Some error) told
+told-map P Q (Ok value) step told = step None told
+
+-- A call that passes, passes all its checks.
+pub passed : (fine : Type 0) (error : Error) (next : Option Error → Type 0) → Unless fine error next None → fine × next None
+passed fine error next (inl bad) = absurd (let no : None ≡ Some error = bad.1 in grind only no)
+passed fine error next (inr good) = good
+
+pub folds : (axis : ℕ) (shape : List ℕ) → Unfolded axis shape None → Folds axis shape
+folds axis shape fault = (passed (Folds axis shape) Shape Passes (passed (axis < length shape) Mismatch (Unless (Folds axis shape) Shape Passes) fault).1).0
+
+-- On an axis that there is, a fold fails for its size.
+pub unfolds : (axis : ℕ) (shape : List ℕ) (error : Error) → axis < length shape → Unfolded axis shape (Some error)
+    → (Folds axis shape → ⊥) × (Some error ≡ Some Shape)
+unfolds axis shape error less (inl bad) = absurd (bad.0 less)
+unfolds axis shape error less (inr (inside, inl bad)) = bad
+unfolds axis shape error less (inr (inside, inr good)) = absurd (let no : Some error ≡ None = good.1 in grind only no)
+
+-- ---- Adding up axes
+
+flat-one : (own shape : List ℕ) (count : ℕ) → get_or own count 0 ≡ 1 → flattened own (suc count) shape ≡ set (flattened own count shape) count 1
+flat-one own shape count one =
+    ap (λ it. cond it (set (flattened own count shape) count 1) (flattened own count shape)) ((eqb-eq-true_iff (get_or own count 0) 1).1 one)
+
+flat-other : (own shape : List ℕ) (count : ℕ) → get_or own count 0 ≢ 1 → flattened own (suc count) shape ≡ flattened own count shape
+flat-other own shape count other =
+    ap (λ it. cond it (set (flattened own count shape) count 1) (flattened own count shape)) ((eqb-eq-false_iff (get_or own count 0) 1).1 other)
+
+pub set-same : (list : List ℕ) (axis x : ℕ) → get_or list axis 0 ≡ x → axis < length list → set list axis x ≡ list
+set-same [] axis x is less = refl
+set-same (y ∷ list) zero x is less = ap (λ it. it ∷ list) (sym is)
+set-same (y ∷ list) (suc axis) x is less = ap (λ it. y ∷ it) (set-same list axis x is (omega only less))
+
+-- One more axis.
+pub flat-next : (own shape mid to : List ℕ) (axis : ℕ) → mid ≡ flattened own axis shape
+    → ((get_or own axis 0 ≡ 1) × (to ≡ set mid axis 1)) ⊎ ((get_or own axis 0 ≢ 1) × (to ≡ mid)) → to ≡ flattened own (suc axis) shape
+flat-next own shape mid to axis before (inl one) = one.1 ∙ ap (λ it. set it axis 1) before ∙ sym (flat-one own shape axis one.0)
+flat-next own shape mid to axis before (inr other) = other.1 ∙ before ∙ sym (flat-other own shape axis other.0)
+
+pub flat-long : (own shape : List ℕ) (count : ℕ) → length (flattened own count shape) ≡ length shape
+flat-long own shape zero = refl
+flat-long own shape (suc count) =
+    let cases : (get_or own count 0 ≡ 1) ⊎ (get_or own count 0 ≢ 1) = omega in
+    elim cases [
+      | inl one ↦ ap length (flat-one own shape count one) ∙ length-set (flattened own count shape) count 1 ∙ flat-long own shape count
+      | inr other ↦ ap length (flat-other own shape count other) ∙ flat-long own shape count
+      ]
+
+flat-at : (own shape : List ℕ) (count k : ℕ) → k < length shape
+    → ((k < count → get_or own k 0 ≡ 1 → get_or (flattened own count shape) k 0 ≡ 1)
+        × (get_or own k 0 ≢ 1 → get_or (flattened own count shape) k 0 ≡ get_or shape k 0))
+flat-at own shape zero k less = ((λ no one. absurd (let it : ⊥ = omega only no in it)), (λ other. refl))
+flat-at own shape (suc count) k less =
+    let before = flat-at own shape count k less in
+    let old = flattened own count shape in
+    let long = flat-long own shape count in
+    let cases : (get_or own count 0 ≡ 1) ⊎ (get_or own count 0 ≢ 1) = omega in
+    let place : (count ≡ k) ⊎ (count ≢ k) = omega in
+    elim cases [
+      | inl one ↦
+          let next = ap (λ it. get_or it k 0) (flat-one own shape count one) in
+          elim place [
+            | inl here ↦
+                ( (λ under own-one. next ∙ subst (λ it. get_or (set old count 1) it 0 ≡ 1) here (get_or-set_same old count 1 0 (omega only (here, less, long))))
+                , (λ other. absurd (other (subst (λ it. get_or own it 0 ≡ 1) here one))) )
+            | inr there ↦
+                let kept = next ∙ get_or-set-ne old count k 1 0 there in
+                ( (λ under own-one. kept ∙ before.0 (omega only (under, there)) own-one)
+                , (λ other. kept ∙ before.1 other) )
+            ]
+      | inr no-one ↦
+          let next = ap (λ it. get_or it k 0) (flat-other own shape count no-one) in
+          ( (λ under own-one.
+              let there : count ≢ k = λ here. no-one (subst (λ it. get_or own it 0 ≡ 1) (sym here) own-one) in
+              next ∙ before.0 (omega only (under, there)) own-one)
+          , (λ other. next ∙ before.1 other) )
+      ]
+
+equal-at : (a b : List ℕ) → length a ≡ length b → ((k : ℕ) → k < length a → get_or a k 0 ≡ get_or b k 0) → a ≡ b
+equal-at [] [] long each = refl
+equal-at [] (_ ∷ _) long each = absurd (let no : ⊥ = omega only long in no)
+equal-at (_ ∷ _) [] long each = absurd (let no : ⊥ = omega only long in no)
+equal-at (x ∷ a) (y ∷ b) long each =
+    let head : x ≡ y = each 0 omega in
+    ap (λ it. it ∷ a) head ∙ ap (λ it. y ∷ it) (equal-at a b (omega only long) (λ k less. each (suc k) (omega only less)))
+
+-- After every axis, the shape is the smaller one, with ones before it.
+pub flat-end : (to shape : List ℕ) → Covers to shape → flattened (padded to (length shape)) (length shape) shape ≡ padded to (length shape)
+flat-end to shape covers =
+    let own = padded to (length shape) in
+    let rank = length shape in
+    let long = padded-long to rank covers.0 in
+    equal-at (flattened own rank shape) own (flat-long own shape rank ∙ sym long)
+      (λ k less.
+        let inside : k < rank = let same = flat-long own shape rank in omega only (less, same) in
+        let at = flat-at own shape rank k inside in
+        let cases : (get_or own k 0 ≡ 1) ⊎ (get_or own k 0 ≢ 1) = omega in
+        elim cases [
+          | inl one ↦ at.0 inside one ∙ sym one
+          | inr other ↦ at.1 other ∙ elim (fits-at own shape covers.1 k inside) [
+              | inl same ↦ sym same
+              | inr one ↦ absurd (other one)
+              ]
+          ])
+
+pub padded-cells : (shape : List ℕ) (rank : ℕ) → cells (padded shape rank) ≡ cells shape
+padded-cells shape rank =
+    let n = rank - length shape in
+    let long = length-replicate {A = ℕ} n 1 in
+    ones-cells (replicate n 1) shape (λ k less. get_or-replicate 1 0 n (omega only (less, long)))
+
+-- With the axes added up, only the last shape can still have too many cells.
+pub sums-fault : (shape to : List ℕ) (count : ℕ) (fault : Option Error) → Covers to shape
+    → Flattens (padded to (length shape)) (length shape) shape → cells to ≡ count → Unmade to count fault → Unsummed shape to fault
+sums-fault shape to count fault covers flat full (inl bad) = inr (covers, inl ((λ fine. bad.0 (fine.1, full)), bad.1))
+sums-fault shape to count fault covers flat full (inr good) = inr (covers, inr ((flat, good.0.0), good.1))

@@ -5,7 +5,7 @@ use Rattle.stretching.specs as specs
 use Rattle.kernels.specs as kernel_specs
 use Rattle.shapes.specs as shape_specs
 from Rattle.shapes.specs.Places use cells-next, place-inside, place-next
-from Rattle.stretching.specs.Covering use fits-each, padded-long
+from Rattle.stretching.specs.Covering use fits-at, fits-each, padded-long
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, is_nil, take_next
@@ -492,6 +492,24 @@ covers-loop-k-preserved known =
           | inr new ↦ subst (λ it. (get_or own it 0 ≡ get_or to it 0) ⊎ (get_or own it 0 ≡ 1)) (sym new) here
           ];
     }
+
+pub covers-returns-then-deref-ne1-clause-told : goal.covers-returns-then-deref-ne1-clause-told-goal
+covers-returns-then-deref-ne1-clause-told known _ covers =
+    let from = known.args.from.now in
+    let to = known.args.to.now in
+    let k = known.loop-k.k in
+    let own = known.pad-own.result in
+    let test = known.loop-k-test.is in
+    let less : k < length to = let long = known.len-4.ensures.value in omega only (test, long) in
+    let own-is : own ≡ specs.padded from (length to) = known.pad-own.ensures.value ∙ ap (specs.padded from) known.len-3.ensures.value in
+    let one = ap (λ it. get_or it k 0) (sym known.deref.ensures.value) ∙ nat-read known.deref.result.now k known.element-value.value known.element-value.is in
+    let two = ap (λ it. get_or it k 0) (sym known.deref-then-deref-to.ensures.value)
+      ∙ nat-read known.deref-then-deref-to.result.now k known.element-value-2.value known.element-value-2.is in
+    let there = nat-read to k known.element-to.value known.element-to.is in
+    elim (fits-at own to (subst (λ it. specs.Fits it to) (sym own-is) covers.1) k less) [
+      | inl same ↦ known.if-deref-to.is (sym one ∙ same ∙ there)
+      | inr single ↦ known.if-deref-ne1.is (sym two ∙ single)
+      ]
 
 pub covers-returns : goal.covers-returns-goal
 covers-returns known _ =

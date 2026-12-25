@@ -1,14 +1,20 @@
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌
+pub mod Faults
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.tensors.types use Error, Mismatch, Shape
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
 from Rattle.kernels.types use Binary, fold-Fold as Fold, Sum
 from Rattle.kernels.specs use along, apply, item, listed, number
-from Rattle.shapes.specs use Broadcast, Inside, cells, place, swap
+from Rattle.shapes.specs use Broadcast, Inside, cells, counted, counted_back, place, swap
 from Rattle.workers.specs use Stacked
 from Rattle.stretching.specs use Covers, padded, source
 from RattleIeee.Arithmetic use div
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64
 from RattleIntegers.Integer use pos
-from native.List use drop, get_or, length, set
+from native.Bool use eqb
+from native.List use drop, get_or, length, set, take
+from std.Bool use cond
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use ◌≢◌, ◌⊎◌
 from std.Path use ◌≡◌
@@ -101,3 +107,92 @@ Reduced own (suc count) shape values to out =
 abbrev pub Summed : (shape : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
 Summed shape values to out =
     Covers to shape × (last : List ℕ) × Reduced (padded to (length shape)) (length shape) shape values last out
+
+-- ---- When an operation fails
+
+-- The fault of a result: its error, or none when it succeeds.
+abbrev pub Told : {A : Type 0} (fault : Option Error → Type 0) → Result A Error → Type 0
+Told fault (Err error) = fault (Some error)
+Told fault (Ok _) = fault None
+
+-- Each of these says which faults a call has. This one has none.
+abbrev pub Passes : Option Error → Type 0
+Passes fault = fault ≡ None
+
+-- An error if something doesn't hold, and else what comes next.
+abbrev pub Unless : (fine : Type 0) → Error → (Option Error → Type 0) → Option Error → Type 0
+Unless fine error next fault = ((fine → ⊥) × (fault ≡ Some error)) ⊎ (fine × next fault)
+
+-- The first call's error, and else what comes next.
+abbrev pub After : (first next : Option Error → Type 0) → Option Error → Type 0
+After first next fault = ((error : Error) × first (Some error) × (fault ≡ Some error)) ⊎ (first None × next fault)
+
+-- No product of the axes on the way from the first to the last reaches 2^64.
+abbrev pub Counts : List ℕ → Type 0
+Counts shape = counted 1 shape ≢ None
+
+-- The same from the last axis to the first.
+abbrev pub CountsBack : List ℕ → Type 0
+CountsBack shape = counted_back shape ≢ None
+
+-- `count` cells don't fill the shape, or it has too many.
+abbrev pub Unmade : (shape : List ℕ) (count : ℕ) → Option Error → Type 0
+Unmade shape count = Unless (Counts shape × (cells shape ≡ count)) Shape Passes
+
+abbrev pub Unmultiplied : (a b : List ℕ) → Option Error → Type 0
+Unmultiplied a b =
+    Unless ((length a ≡ 2) × (length b ≡ 2) × (get_or b 0 0 ≡ get_or a 1 0)) Mismatch
+      (Unless (get_or a 0 0 * get_or b 1 0 < 2 ^ 64) Shape Passes)
+
+-- The last two axes are the matrices.
+abbrev pub UnmultipliedEach : (a b : List ℕ) → Option Error → Type 0
+UnmultipliedEach a b =
+    Unless ((2 ≤ length a) × (length b ≡ length a) × (take (length a - 2) b ≡ take (length a - 2) a)
+        × (get_or b (length a - 2) 0 ≡ get_or a (length a - 1) 0)) Mismatch
+      (Unless (Counts (take (length a - 2) a) × (get_or a (length a - 2) 0 * get_or b (length a - 1) 0 < 2 ^ 64)) Shape Passes)
+
+abbrev pub Uncombined : (a b : List ℕ) → Option Error → Type 0
+Uncombined a b =
+    Unless ((shape : List ℕ) × Broadcast a b shape) Mismatch
+      (λ fault. (shape : List ℕ) × Broadcast a b shape × Unless (Counts shape) Shape Passes fault)
+
+abbrev pub Unspread : (from to : List ℕ) → Option Error → Type 0
+Unspread from to = Unless (Covers from to) Mismatch (Unless (Counts to) Shape Passes)
+
+abbrev pub Unswapped : (a b : ℕ) (shape : List ℕ) → Option Error → Type 0
+Unswapped a b shape = Unless ((a < length shape) × (b < length shape)) Mismatch (Unless (CountsBack shape) Shape Passes)
+
+abbrev pub Unsliced : (axis start end step : ℕ) (shape : List ℕ) → Option Error → Type 0
+Unsliced axis start end step shape =
+    Unless ((axis < length shape) × (0 < step) × (start ≤ end) × (end ≤ get_or shape axis 0)) Mismatch
+      (Unless (CountsBack shape) Shape Passes)
+
+abbrev pub Unjoined : (axis : ℕ) (a b : List ℕ) → Option Error → Type 0
+Unjoined axis a b =
+    Unless ((axis < length a) × (set b axis (get_or a axis 0) ≡ a)) Mismatch
+      (Unless (Counts (take axis a) × Counts (drop (suc axis) a) × (get_or a axis 0 + get_or b axis 0 < 2 ^ 64)
+          × (get_or a axis 0 * cells (drop (suc axis) a) < 2 ^ 64) × (get_or b axis 0 * cells (drop (suc axis) a) < 2 ^ 64)) Shape Passes)
+
+-- The cells before and after the axis can be counted.
+abbrev pub Folds : (axis : ℕ) (shape : List ℕ) → Type 0
+Folds axis shape =
+    Counts (take axis shape) × Counts (drop (suc axis) shape) × (cells (take axis shape) * cells (drop (suc axis) shape) < 2 ^ 64)
+
+abbrev pub Unfolded : (axis : ℕ) (shape : List ℕ) → Option Error → Type 0
+Unfolded axis shape = Unless (axis < length shape) Mismatch (Unless (Folds axis shape) Shape Passes)
+
+-- The shape after its first `count` axes are added up where `own` has length one.
+abbrev pub flattened : (own : List ℕ) (count : ℕ) (shape : List ℕ) → List ℕ
+flattened own zero shape = shape
+flattened own (suc count) shape =
+    cond (eqb (get_or own count 0) 1) (set (flattened own count shape) count 1) (flattened own count shape)
+
+-- Each axis that has to be added up can be.
+abbrev pub Flattens : (own : List ℕ) (count : ℕ) (shape : List ℕ) → Type 0
+Flattens own count shape =
+    (axis : ℕ) → axis < count → get_or own axis 0 ≡ 1 → get_or (flattened own axis shape) axis 0 ≢ 1 → Folds axis (flattened own axis shape)
+
+abbrev pub Unsummed : (shape to : List ℕ) → Option Error → Type 0
+Unsummed shape to =
+    Unless (Covers to shape) Mismatch
+      (Unless (Flattens (padded to (length shape)) (length shape) shape × Counts to) Shape Passes)

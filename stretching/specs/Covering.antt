@@ -19,6 +19,13 @@ fits-each (_ ∷ _) [] long each = absurd (let no : ⊥ = omega only long in no)
 fits-each (own ∷ from) (count ∷ to) long each =
     (each 0 omega, fits-each from to (omega only long) (λ k less. each (suc k) (omega only less)))
 
+pub fits-at : (from to : List ℕ) → Fits from to → (k : ℕ) → k < length to → (get_or from k 0 ≡ get_or to k 0) ⊎ (get_or from k 0 ≡ 1)
+fits-at [] [] fits k less = absurd (let no : ⊥ = omega only less in no)
+fits-at [] (_ ∷ _) fits k less = absurd fits
+fits-at (_ ∷ _) [] fits k less = absurd fits
+fits-at (own ∷ from) (count ∷ to) fits zero less = fits.0
+fits-at (own ∷ from) (count ∷ to) fits (suc k) less = fits-at from to fits.1 k (omega only less)
+
 ones-long : (n : ℕ) → length {A = ℕ} (replicate n 1) ≡ n
 ones-long n = length-replicate {A = ℕ} n 1
 
