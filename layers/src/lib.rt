@@ -137,6 +137,164 @@ pub fn layer_norm(tape: &mut Tape, x: usize, gain: usize, start: usize, small: f
     tape.combine(Binary::Add, wide, start)
 }
 
+/// Put `before` zeros before the cells along an axis, and `after` zeros after them.
+pub fn pad(tape: &mut Tape, x: usize, axis: usize, before: usize, after: usize) -> Result<usize, Error>
+    ensures recorded { (at : _) → result ≡ Ok at → specs.Padded x axis before after tape.old tape.new at }
+    ensures told { tensor_specs.Told (specs.Unpadded x axis before after tape.old) result }
+    ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
+{
+    let mut to = match tape.value(x) { Some(it) => it.shape().to_vec(), None => return Err(Error::Mismatch) };
+    if axis >= to.len() { return Err(Error::Mismatch); }
+    let Some(end) = before.checked_add(to[axis]) else { return Err(Error::Shape); };
+    let Some(len) = end.checked_add(after) else { return Err(Error::Shape); };
+    to[axis] = len;
+    tape.unslice(x, axis, before, end, 1, to)
+}
+
+/// The array at `x` as a table: the axes before `split` count the rows, and the
+/// others count the cells of a row.
+pub fn flatten(tape: &mut Tape, x: usize, split: usize) -> Result<usize, Error>
+    ensures recorded { (at : _) → result ≡ Ok at → specs.Flat x split tape.old tape.new at }
+    ensures told { tensor_specs.Told (specs.Unflat x split tape.old) result }
+    ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
+{
+    let shape = match tape.value(x) { Some(it) => it.shape(), None => return Err(Error::Mismatch) };
+    if split > shape.len() { return Err(Error::Mismatch); }
+    let (front, rest) = shape.split_at(split);
+    let Some(rows) = shapes::count(front) else { return Err(Error::Shape); };
+    let Some(cells) = shapes::count(rest) else { return Err(Error::Shape); };
+    let mut to = Vec::new();
+    to.push(rows);
+    to.push(cells);
+    tape.reshape(x, to)
+}
+
+/// Windows of `rows` by `columns` cells over the last two of four axes. The axes of
+/// the result are the image, two for the place of the window, the channel, and two
+/// for the cells of the window.
+fn patches(tape: &mut Tape, x: usize, rows: usize, columns: usize, step: usize) -> Result<usize, Error>
+    ensures recorded { (at : _) → result ≡ Ok at → specs.Patches x rows columns step tape.old tape.new at }
+    ensures told { tensor_specs.Told (specs.Unpatched x rows columns step tape.old) result }
+    ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
+{
+    let tall = match tape.windows(x, 2, rows, step) { Ok(it) => it, Err(error) => return Err(error) };
+    let wide = match tape.windows(tall, 3, columns, step) { Ok(it) => it, Err(error) => return Err(error) };
+    let turned = match tape.swap_axes(wide, 1, 2) { Ok(it) => it, Err(error) => return Err(error) };
+    tape.swap_axes(turned, 2, 3)
+}
+
+/// Give an array the shape `to` of four axes, and move the last one to place 1.
+fn channels_back(tape: &mut Tape, x: usize, to: Vec<usize>) -> Result<usize, Error>
+    ensures recorded { (at : _) → result ≡ Ok at → specs.ChannelsBack x «to» tape.old tape.new at }
+    ensures told { tensor_specs.Told (specs.Unbacked x «to» tape.old) result }
+    ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
+{
+    let table = match tape.reshape(x, to) { Ok(it) => it, Err(error) => return Err(error) };
+    let turned = match tape.swap_axes(table, 2, 3) { Ok(it) => it, Err(error) => return Err(error) };
+    tape.swap_axes(turned, 1, 2)
+}
+
+/// Give an array the first three axes of the one at `parts`, with `last` channels
+/// after them, and then put the channels at place 1.
+fn planes(tape: &mut Tape, x: usize, parts: usize, last: usize) -> Result<usize, Error>
+    ensures recorded { (at : _) → result ≡ Ok at → specs.Planes x parts last tape.old tape.new at }
+    ensures told { tensor_specs.Told (specs.Unplaned x parts last tape.old) result }
+    ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
+{
+    let shape = match tape.value(parts) { Some(it) => it.shape(), None => return Err(Error::Mismatch) };
+    if shape.len() < 3 { return Err(Error::Mismatch); }
+    let mut to = shape.split_at(3).0.to_vec();
+    to.push(last);
+    channels_back(tape, x, to)
+}
+
+/// `conv2d` with `count` filters of `rows` by `columns` cells.
+#[allow(clippy::too_many_arguments)]
+fn filtered(tape: &mut Tape, x: usize, weights: usize, start: usize, count: usize, rows: usize, columns: usize, step: usize, edge: usize, threads: usize) -> Result<usize, Error>
+    ensures recorded { (at : _) → result ≡ Ok at → specs.Filtered x weights start count rows columns step edge tape.old tape.new at }
+    ensures told { tensor_specs.Told (specs.Unfiltered x weights start count rows columns step edge tape.old) result }
+    ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
+{
+    let tall = match pad(tape, x, 2, edge, edge) { Ok(it) => it, Err(error) => return Err(error) };
+    let wide = match pad(tape, tall, 3, edge, edge) { Ok(it) => it, Err(error) => return Err(error) };
+    let parts = match patches(tape, wide, rows, columns, step) { Ok(it) => it, Err(error) => return Err(error) };
+    let table = match flatten(tape, parts, 3) { Ok(it) => it, Err(error) => return Err(error) };
+    let filters = match flatten(tape, weights, 1) { Ok(it) => it, Err(error) => return Err(error) };
+    let turned = match tape.swap_axes(filters, 0, 1) { Ok(it) => it, Err(error) => return Err(error) };
+    let product = match tape.matmul(table, turned, threads) { Ok(it) => it, Err(error) => return Err(error) };
+    let planes = match planes(tape, product, parts, count) { Ok(it) => it, Err(error) => return Err(error) };
+    tape.combine(Binary::Add, planes, start)
+}
+
+/// A convolution over images. `x` has the axes image, channel, row and column, and
+/// `weights` has filter, channel, row and column. Each filter moves by `step` cells
+/// over the images with `edge` zeros on each side. `start` is added to the result,
+/// whose axes are image, filter, row and column, so a shape of `[filters, 1, 1]`
+/// has one number for each filter.
+#[allow(clippy::too_many_arguments)]
+pub fn conv2d(tape: &mut Tape, x: usize, weights: usize, start: usize, step: usize, edge: usize, threads: usize) -> Result<usize, Error>
+    ensures recorded { (at : _) → result ≡ Ok at → specs.Conv2d x weights start step edge tape.old tape.new at }
+    ensures told { tensor_specs.Told (specs.Unconvolved x weights start step edge tape.old) result }
+    ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
+{
+    let axes = match tape.value(x) { Some(it) => it.shape().len(), None => return Err(Error::Mismatch) };
+    let shape = match tape.value(weights) { Some(it) => it.shape(), None => return Err(Error::Mismatch) };
+    if axes != 4 { return Err(Error::Mismatch); }
+    if shape.len() != 4 { return Err(Error::Mismatch); }
+    let (count, rows, columns) = (shape[0], shape[2], shape[3]);
+    filtered(tape, x, weights, start, count, rows, columns, step, edge, threads)
+}
+
+/// `max_pool2d` of images with `count` channels.
+fn top_of(tape: &mut Tape, x: usize, count: usize, size: usize, step: usize) -> Result<usize, Error>
+    ensures recorded { (at : _) → result ≡ Ok at → specs.TopOf x count size step tape.old tape.new at }
+    ensures told { tensor_specs.Told (specs.Untopped x count size step tape.old) result }
+    ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
+{
+    let parts = match patches(tape, x, size, size, step) { Ok(it) => it, Err(error) => return Err(error) };
+    let rows = match tape.largest(parts, 5) { Ok(it) => it, Err(error) => return Err(error) };
+    let tops = match tape.largest(rows, 4) { Ok(it) => it, Err(error) => return Err(error) };
+    planes(tape, tops, parts, count)
+}
+
+/// `mean_pool2d` of images with `count` channels.
+fn mean_of(tape: &mut Tape, x: usize, count: usize, size: usize, step: usize) -> Result<usize, Error>
+    ensures recorded { (at : _) → result ≡ Ok at → specs.MeanOf x count size step tape.old tape.new at }
+    ensures told { tensor_specs.Told (specs.Unmean_of x count size step tape.old) result }
+    ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
+{
+    let parts = match patches(tape, x, size, size, step) { Ok(it) => it, Err(error) => return Err(error) };
+    let rows = match mean_along(tape, parts, 5, size) { Ok(it) => it, Err(error) => return Err(error) };
+    let means = match mean_along(tape, rows, 4, size) { Ok(it) => it, Err(error) => return Err(error) };
+    planes(tape, means, parts, count)
+}
+
+/// The largest cell of each window of `size` by `size` cells, moving on by `step`. The
+/// array at `x` has the axes image, channel, row and column.
+pub fn max_pool2d(tape: &mut Tape, x: usize, size: usize, step: usize) -> Result<usize, Error>
+    ensures recorded { (at : _) → result ≡ Ok at → specs.MaxPool2d x size step tape.old tape.new at }
+    ensures told { tensor_specs.Told (specs.Unpooled x size step tape.old) result }
+    ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
+{
+    let shape = match tape.value(x) { Some(it) => it.shape(), None => return Err(Error::Mismatch) };
+    if shape.len() != 4 { return Err(Error::Mismatch); }
+    let count = shape[1];
+    top_of(tape, x, count, size, step)
+}
+
+/// The mean of each window of `size` by `size` cells, moving on by `step`. The
+/// array at `x` has the axes image, channel, row and column.
+pub fn mean_pool2d(tape: &mut Tape, x: usize, size: usize, step: usize) -> Result<usize, Error>
+    ensures recorded { (at : _) → result ≡ Ok at → specs.MeanPool2d x size step tape.old tape.new at }
+    ensures told { tensor_specs.Told (specs.Unmean_pooled x size step tape.old) result }
+    ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
+{
+    let shape = match tape.value(x) { Some(it) => it.shape(), None => return Err(Error::Mismatch) };
+    if shape.len() != 4 { return Err(Error::Mismatch); }
+    let count = shape[1];
+    mean_of(tape, x, count, size, step)
+}
+
 /// The mean cross-entropy between rows of scores and rows of shares that add up
 /// to one, such as a one at the right class. The scores may have any size.
 /// Tables of different shapes are refused.

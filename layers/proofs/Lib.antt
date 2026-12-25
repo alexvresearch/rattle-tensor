@@ -8,10 +8,11 @@ use Rattle.tapes.specs as tape_specs
 use Rattle.tensors.specs as tensor_specs
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.kernels.types use Add, Div, Exp, Largest, Ln, Mul, Sqrt, Sub
-from Rattle.tapes.types use Along, Cells, Fixed, Pairs, Product, Step, Tape
-from Rattle.tensors.specs.Faults use equal-at, folds, passed, told-err, told-map, told-ok
+from Rattle.tapes.types use Along, Cells, Fixed, Pads, Pairs, Peaks, Product, Shaped, Step, Tape, Turned, Views
+from Rattle.tensors.specs.Faults use equal-at, folds, passed, told-err, told-map, told-ok, uncounted
 from Rattle.tensors.types use Error, Shape, Tensor
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from RattleGenerated.Prelude use None, Option, Some
 from RattleOwnership.References use RefValue
@@ -20,11 +21,11 @@ from RattleIeee.Float use Float, binary64
 from RattleIntegers.Integer use pos
 from native.Bool use ltb-eq-false_iff
 from native.List use
-    get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-set-ne, get_or-set_same, length, length-append, length-set, set
+    drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-set-ne, get_or-set_same, length, length-append, length-set, set, take
 from std.Bool use cond
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
-from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
 
 pub ruleset default_tactic = (auto)
 
@@ -450,18 +451,18 @@ cross_entropy-returns-clause-kept known error is =
 
 -- ---- Layer normalization
 
-mean-longer : (x axis count : ℕ) (old new : Tape) (at : ℕ) → specs.MeanAlong x axis count old new at → specs.Longer old new
-mean-longer x axis count old new at (by, one, two, total, under, _, first, second, third) =
+mean-along-longer : (x axis count : ℕ) (old new : Tape) (at : ℕ) → specs.MeanAlong x axis count old new at → specs.Longer old new
+mean-along-longer x axis count old new at (by, one, two, total, under, _, first, second, third) =
     longer old two new
       (longer old one two (grown (Along axis x) (tape_specs.Adds axis x old.values) old one total first) (grown Fixed (specs.Single by) one two under second))
       (grown (Pairs Div total under) (tape_specs.Combines Div total under two.values) two new at third)
 
-size-longer : (x axis count : ℕ) (small : Float) (old new : Tape) (at : ℕ) → specs.SizeAlong x axis count small old new at → specs.Longer old new
-size-longer x axis count small old new at (one, two, three, four, squares, mean, more, sum, s1, s2, s3, s4, s5) =
+size-along-longer : (x axis count : ℕ) (small : Float) (old new : Tape) (at : ℕ) → specs.SizeAlong x axis count small old new at → specs.Longer old new
+size-along-longer x axis count small old new at (one, two, three, four, squares, mean, more, sum, s1, s2, s3, s4, s5) =
     longer old four new
       (longer old three four
         (longer old two three
-          (longer old one two (grown (Pairs Mul x x) (tape_specs.Combines Mul x x old.values) old one squares s1) (mean-longer squares axis count one two mean s2))
+          (longer old one two (grown (Pairs Mul x x) (tape_specs.Combines Mul x x old.values) old one squares s1) (mean-along-longer squares axis count one two mean s2))
           (grown Fixed (specs.Single small) two three more s3))
         (grown (Pairs Add mean more) (tape_specs.Combines Add mean more three.values) three four sum s4))
       (grown (Cells Sqrt sum) (tape_specs.Maps Sqrt sum four.values) four new at s5)
@@ -506,7 +507,7 @@ size_along-returns-in-Err-4-clause-told known =
 
 pub size_along-returns-in-Err-4-clause-kept : goal.size_along-returns-in-Err-4-clause-kept-goal
 size_along-returns-in-Err-4-clause-kept known _ _ =
-    ends known.args.tape.old known.borrow-combine-2.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-constant.new known.borrow-combine-2.new (longer known.args.tape.old known.borrow-mean_along.new known.borrow-constant.new (longer known.args.tape.old known.borrow-combine.new known.borrow-mean_along.new (grown (Pairs Mul known.args.x known.args.x) (tape_specs.Combines Mul known.args.x known.args.x known.args.tape.old.values) known.args.tape.old known.borrow-combine.new known.in-Ok.field-0 (known.combine.ensures.combined known.in-Ok.field-0 known.in-Ok.is)) (mean-longer known.in-Ok.field-0 known.args.axis known.args.count known.borrow-combine.new known.borrow-mean_along.new known.in-Ok-mean_along.field-0 (known.mean_along.ensures.recorded known.in-Ok-mean_along.field-0 known.in-Ok-mean_along.is))) (grown Fixed (specs.Single known.args.small) known.borrow-mean_along.new known.borrow-constant.new known.constant-small.result (known.in-Ok-single.field-0, known.single.ensures.kept known.in-Ok-single.field-0 known.in-Ok-single.is, known.constant-small.ensures.value.0, known.constant-small.ensures.value.1, known.constant-small.ensures.value.2))) (unchanged known.borrow-constant.new known.borrow-combine-2.new (known.combine-2.ensures.kept known.in-Err-combine.field-0 known.in-Err-combine.is)))
+    ends known.args.tape.old known.borrow-combine-2.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-constant.new known.borrow-combine-2.new (longer known.args.tape.old known.borrow-mean_along.new known.borrow-constant.new (longer known.args.tape.old known.borrow-combine.new known.borrow-mean_along.new (grown (Pairs Mul known.args.x known.args.x) (tape_specs.Combines Mul known.args.x known.args.x known.args.tape.old.values) known.args.tape.old known.borrow-combine.new known.in-Ok.field-0 (known.combine.ensures.combined known.in-Ok.field-0 known.in-Ok.is)) (mean-along-longer known.in-Ok.field-0 known.args.axis known.args.count known.borrow-combine.new known.borrow-mean_along.new known.in-Ok-mean_along.field-0 (known.mean_along.ensures.recorded known.in-Ok-mean_along.field-0 known.in-Ok-mean_along.is))) (grown Fixed (specs.Single known.args.small) known.borrow-mean_along.new known.borrow-constant.new known.constant-small.result (known.in-Ok-single.field-0, known.single.ensures.kept known.in-Ok-single.field-0 known.in-Ok-single.is, known.constant-small.ensures.value.0, known.constant-small.ensures.value.1, known.constant-small.ensures.value.2))) (unchanged known.borrow-constant.new known.borrow-combine-2.new (known.combine-2.ensures.kept known.in-Err-combine.field-0 known.in-Err-combine.is)))
 
 pub size_along-returns-clause-told : goal.size_along-returns-clause-told-goal
 size_along-returns-clause-told known =
@@ -558,7 +559,7 @@ layer_norm-returns-in-Err-2-clause-told known =
 
 pub layer_norm-returns-in-Err-2-clause-kept : goal.layer_norm-returns-in-Err-2-clause-kept-goal
 layer_norm-returns-in-Err-2-clause-kept known _ _ =
-    ends known.args.tape.old known.borrow-combine.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-mean_along.new known.borrow-combine.new (mean-longer known.args.x known.axis.result known.element-shape.value known.args.tape.old known.borrow-mean_along.new known.in-Ok.field-0 (known.mean_along.ensures.recorded known.in-Ok.field-0 known.in-Ok.is)) (unchanged known.borrow-mean_along.new known.borrow-combine.new (known.combine.ensures.kept known.in-Err-combine.field-0 known.in-Err-combine.is)))
+    ends known.args.tape.old known.borrow-combine.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-mean_along.new known.borrow-combine.new (mean-along-longer known.args.x known.axis.result known.element-shape.value known.args.tape.old known.borrow-mean_along.new known.in-Ok.field-0 (known.mean_along.ensures.recorded known.in-Ok.field-0 known.in-Ok.is)) (unchanged known.borrow-mean_along.new known.borrow-combine.new (known.combine.ensures.kept known.in-Err-combine.field-0 known.in-Err-combine.is)))
 
 pub layer_norm-returns-in-Err-3-clause-told : goal.layer_norm-returns-in-Err-3-clause-told-goal
 layer_norm-returns-in-Err-3-clause-told known =
@@ -579,7 +580,7 @@ layer_norm-returns-in-Err-3-clause-told known =
 
 pub layer_norm-returns-in-Err-3-clause-kept : goal.layer_norm-returns-in-Err-3-clause-kept-goal
 layer_norm-returns-in-Err-3-clause-kept known _ _ =
-    ends known.args.tape.old known.borrow-size_along.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-combine.new known.borrow-size_along.new (longer known.args.tape.old known.borrow-mean_along.new known.borrow-combine.new (mean-longer known.args.x known.axis.result known.element-shape.value known.args.tape.old known.borrow-mean_along.new known.in-Ok.field-0 (known.mean_along.ensures.recorded known.in-Ok.field-0 known.in-Ok.is)) (grown (Pairs Sub known.args.x known.in-Ok.field-0) (tape_specs.Combines Sub known.args.x known.in-Ok.field-0 known.borrow-mean_along.new.values) known.borrow-mean_along.new known.borrow-combine.new known.in-Ok-combine.field-0 (known.combine.ensures.combined known.in-Ok-combine.field-0 known.in-Ok-combine.is))) (known.size_along.ensures.kept known.in-Err-size_along.field-0 known.in-Err-size_along.is))
+    ends known.args.tape.old known.borrow-size_along.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-combine.new known.borrow-size_along.new (longer known.args.tape.old known.borrow-mean_along.new known.borrow-combine.new (mean-along-longer known.args.x known.axis.result known.element-shape.value known.args.tape.old known.borrow-mean_along.new known.in-Ok.field-0 (known.mean_along.ensures.recorded known.in-Ok.field-0 known.in-Ok.is)) (grown (Pairs Sub known.args.x known.in-Ok.field-0) (tape_specs.Combines Sub known.args.x known.in-Ok.field-0 known.borrow-mean_along.new.values) known.borrow-mean_along.new known.borrow-combine.new known.in-Ok-combine.field-0 (known.combine.ensures.combined known.in-Ok-combine.field-0 known.in-Ok-combine.is))) (known.size_along.ensures.kept known.in-Err-size_along.field-0 known.in-Err-size_along.is))
 
 pub layer_norm-returns-in-Err-4-clause-told : goal.layer_norm-returns-in-Err-4-clause-told-goal
 layer_norm-returns-in-Err-4-clause-told known =
@@ -601,7 +602,7 @@ layer_norm-returns-in-Err-4-clause-told known =
 
 pub layer_norm-returns-in-Err-4-clause-kept : goal.layer_norm-returns-in-Err-4-clause-kept-goal
 layer_norm-returns-in-Err-4-clause-kept known _ _ =
-    ends known.args.tape.old known.borrow-combine-2.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-size_along.new known.borrow-combine-2.new (longer known.args.tape.old known.borrow-combine.new known.borrow-size_along.new (longer known.args.tape.old known.borrow-mean_along.new known.borrow-combine.new (mean-longer known.args.x known.axis.result known.element-shape.value known.args.tape.old known.borrow-mean_along.new known.in-Ok.field-0 (known.mean_along.ensures.recorded known.in-Ok.field-0 known.in-Ok.is)) (grown (Pairs Sub known.args.x known.in-Ok.field-0) (tape_specs.Combines Sub known.args.x known.in-Ok.field-0 known.borrow-mean_along.new.values) known.borrow-mean_along.new known.borrow-combine.new known.in-Ok-combine.field-0 (known.combine.ensures.combined known.in-Ok-combine.field-0 known.in-Ok-combine.is))) (size-longer known.in-Ok-combine.field-0 known.axis.result known.element-shape.value known.args.small known.borrow-combine.new known.borrow-size_along.new known.in-Ok-size_along.field-0 (known.size_along.ensures.recorded known.in-Ok-size_along.field-0 known.in-Ok-size_along.is))) (unchanged known.borrow-size_along.new known.borrow-combine-2.new (known.combine-2.ensures.kept known.in-Err-combine-2.field-0 known.in-Err-combine-2.is)))
+    ends known.args.tape.old known.borrow-combine-2.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-size_along.new known.borrow-combine-2.new (longer known.args.tape.old known.borrow-combine.new known.borrow-size_along.new (longer known.args.tape.old known.borrow-mean_along.new known.borrow-combine.new (mean-along-longer known.args.x known.axis.result known.element-shape.value known.args.tape.old known.borrow-mean_along.new known.in-Ok.field-0 (known.mean_along.ensures.recorded known.in-Ok.field-0 known.in-Ok.is)) (grown (Pairs Sub known.args.x known.in-Ok.field-0) (tape_specs.Combines Sub known.args.x known.in-Ok.field-0 known.borrow-mean_along.new.values) known.borrow-mean_along.new known.borrow-combine.new known.in-Ok-combine.field-0 (known.combine.ensures.combined known.in-Ok-combine.field-0 known.in-Ok-combine.is))) (size-along-longer known.in-Ok-combine.field-0 known.axis.result known.element-shape.value known.args.small known.borrow-combine.new known.borrow-size_along.new known.in-Ok-size_along.field-0 (known.size_along.ensures.recorded known.in-Ok-size_along.field-0 known.in-Ok-size_along.is))) (unchanged known.borrow-size_along.new known.borrow-combine-2.new (known.combine-2.ensures.kept known.in-Err-combine-2.field-0 known.in-Err-combine-2.is)))
 
 pub layer_norm-returns-in-Err-5-clause-told : goal.layer_norm-returns-in-Err-5-clause-told-goal
 layer_norm-returns-in-Err-5-clause-told known =
@@ -624,7 +625,7 @@ layer_norm-returns-in-Err-5-clause-told known =
 
 pub layer_norm-returns-in-Err-5-clause-kept : goal.layer_norm-returns-in-Err-5-clause-kept-goal
 layer_norm-returns-in-Err-5-clause-kept known _ _ =
-    ends known.args.tape.old known.borrow-combine-3.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-combine-2.new known.borrow-combine-3.new (longer known.args.tape.old known.borrow-size_along.new known.borrow-combine-2.new (longer known.args.tape.old known.borrow-combine.new known.borrow-size_along.new (longer known.args.tape.old known.borrow-mean_along.new known.borrow-combine.new (mean-longer known.args.x known.axis.result known.element-shape.value known.args.tape.old known.borrow-mean_along.new known.in-Ok.field-0 (known.mean_along.ensures.recorded known.in-Ok.field-0 known.in-Ok.is)) (grown (Pairs Sub known.args.x known.in-Ok.field-0) (tape_specs.Combines Sub known.args.x known.in-Ok.field-0 known.borrow-mean_along.new.values) known.borrow-mean_along.new known.borrow-combine.new known.in-Ok-combine.field-0 (known.combine.ensures.combined known.in-Ok-combine.field-0 known.in-Ok-combine.is))) (size-longer known.in-Ok-combine.field-0 known.axis.result known.element-shape.value known.args.small known.borrow-combine.new known.borrow-size_along.new known.in-Ok-size_along.field-0 (known.size_along.ensures.recorded known.in-Ok-size_along.field-0 known.in-Ok-size_along.is))) (grown (Pairs Div known.in-Ok-combine.field-0 known.in-Ok-size_along.field-0) (tape_specs.Combines Div known.in-Ok-combine.field-0 known.in-Ok-size_along.field-0 known.borrow-size_along.new.values) known.borrow-size_along.new known.borrow-combine-2.new known.in-Ok-combine-2.field-0 (known.combine-2.ensures.combined known.in-Ok-combine-2.field-0 known.in-Ok-combine-2.is))) (unchanged known.borrow-combine-2.new known.borrow-combine-3.new (known.combine-3.ensures.kept known.in-Err-combine-3.field-0 known.in-Err-combine-3.is)))
+    ends known.args.tape.old known.borrow-combine-3.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-combine-2.new known.borrow-combine-3.new (longer known.args.tape.old known.borrow-size_along.new known.borrow-combine-2.new (longer known.args.tape.old known.borrow-combine.new known.borrow-size_along.new (longer known.args.tape.old known.borrow-mean_along.new known.borrow-combine.new (mean-along-longer known.args.x known.axis.result known.element-shape.value known.args.tape.old known.borrow-mean_along.new known.in-Ok.field-0 (known.mean_along.ensures.recorded known.in-Ok.field-0 known.in-Ok.is)) (grown (Pairs Sub known.args.x known.in-Ok.field-0) (tape_specs.Combines Sub known.args.x known.in-Ok.field-0 known.borrow-mean_along.new.values) known.borrow-mean_along.new known.borrow-combine.new known.in-Ok-combine.field-0 (known.combine.ensures.combined known.in-Ok-combine.field-0 known.in-Ok-combine.is))) (size-along-longer known.in-Ok-combine.field-0 known.axis.result known.element-shape.value known.args.small known.borrow-combine.new known.borrow-size_along.new known.in-Ok-size_along.field-0 (known.size_along.ensures.recorded known.in-Ok-size_along.field-0 known.in-Ok-size_along.is))) (grown (Pairs Div known.in-Ok-combine.field-0 known.in-Ok-size_along.field-0) (tape_specs.Combines Div known.in-Ok-combine.field-0 known.in-Ok-size_along.field-0 known.borrow-size_along.new.values) known.borrow-size_along.new known.borrow-combine-2.new known.in-Ok-combine-2.field-0 (known.combine-2.ensures.combined known.in-Ok-combine-2.field-0 known.in-Ok-combine-2.is))) (unchanged known.borrow-combine-2.new known.borrow-combine-3.new (known.combine-3.ensures.kept known.in-Err-combine-3.field-0 known.in-Err-combine-3.is)))
 
 pub layer_norm-returns-clause-told : goal.layer_norm-returns-clause-told-goal
 layer_norm-returns-clause-told known =
@@ -650,7 +651,7 @@ layer_norm-returns-clause-told known =
 
 pub layer_norm-returns-clause-kept : goal.layer_norm-returns-clause-kept-goal
 layer_norm-returns-clause-kept known error is =
-    longer known.args.tape.old known.borrow-combine-3.new known.args.tape.new (longer known.args.tape.old known.borrow-combine-2.new known.borrow-combine-3.new (longer known.args.tape.old known.borrow-size_along.new known.borrow-combine-2.new (longer known.args.tape.old known.borrow-combine.new known.borrow-size_along.new (longer known.args.tape.old known.borrow-mean_along.new known.borrow-combine.new (mean-longer known.args.x known.axis.result known.element-shape.value known.args.tape.old known.borrow-mean_along.new known.in-Ok.field-0 (known.mean_along.ensures.recorded known.in-Ok.field-0 known.in-Ok.is)) (grown (Pairs Sub known.args.x known.in-Ok.field-0) (tape_specs.Combines Sub known.args.x known.in-Ok.field-0 known.borrow-mean_along.new.values) known.borrow-mean_along.new known.borrow-combine.new known.in-Ok-combine.field-0 (known.combine.ensures.combined known.in-Ok-combine.field-0 known.in-Ok-combine.is))) (size-longer known.in-Ok-combine.field-0 known.axis.result known.element-shape.value known.args.small known.borrow-combine.new known.borrow-size_along.new known.in-Ok-size_along.field-0 (known.size_along.ensures.recorded known.in-Ok-size_along.field-0 known.in-Ok-size_along.is))) (grown (Pairs Div known.in-Ok-combine.field-0 known.in-Ok-size_along.field-0) (tape_specs.Combines Div known.in-Ok-combine.field-0 known.in-Ok-size_along.field-0 known.borrow-size_along.new.values) known.borrow-size_along.new known.borrow-combine-2.new known.in-Ok-combine-2.field-0 (known.combine-2.ensures.combined known.in-Ok-combine-2.field-0 known.in-Ok-combine-2.is))) (grown (Pairs Mul known.in-Ok-combine-2.field-0 known.args.gain) (tape_specs.Combines Mul known.in-Ok-combine-2.field-0 known.args.gain known.borrow-combine-2.new.values) known.borrow-combine-2.new known.borrow-combine-3.new known.in-Ok-combine-3.field-0 (known.combine-3.ensures.combined known.in-Ok-combine-3.field-0 known.in-Ok-combine-3.is))) (unchanged known.borrow-combine-3.new known.args.tape.new (known.combine-4.ensures.kept error is))
+    longer known.args.tape.old known.borrow-combine-3.new known.args.tape.new (longer known.args.tape.old known.borrow-combine-2.new known.borrow-combine-3.new (longer known.args.tape.old known.borrow-size_along.new known.borrow-combine-2.new (longer known.args.tape.old known.borrow-combine.new known.borrow-size_along.new (longer known.args.tape.old known.borrow-mean_along.new known.borrow-combine.new (mean-along-longer known.args.x known.axis.result known.element-shape.value known.args.tape.old known.borrow-mean_along.new known.in-Ok.field-0 (known.mean_along.ensures.recorded known.in-Ok.field-0 known.in-Ok.is)) (grown (Pairs Sub known.args.x known.in-Ok.field-0) (tape_specs.Combines Sub known.args.x known.in-Ok.field-0 known.borrow-mean_along.new.values) known.borrow-mean_along.new known.borrow-combine.new known.in-Ok-combine.field-0 (known.combine.ensures.combined known.in-Ok-combine.field-0 known.in-Ok-combine.is))) (size-along-longer known.in-Ok-combine.field-0 known.axis.result known.element-shape.value known.args.small known.borrow-combine.new known.borrow-size_along.new known.in-Ok-size_along.field-0 (known.size_along.ensures.recorded known.in-Ok-size_along.field-0 known.in-Ok-size_along.is))) (grown (Pairs Div known.in-Ok-combine.field-0 known.in-Ok-size_along.field-0) (tape_specs.Combines Div known.in-Ok-combine.field-0 known.in-Ok-size_along.field-0 known.borrow-size_along.new.values) known.borrow-size_along.new known.borrow-combine-2.new known.in-Ok-combine-2.field-0 (known.combine-2.ensures.combined known.in-Ok-combine-2.field-0 known.in-Ok-combine-2.is))) (grown (Pairs Mul known.in-Ok-combine-2.field-0 known.args.gain) (tape_specs.Combines Mul known.in-Ok-combine-2.field-0 known.args.gain known.borrow-combine-2.new.values) known.borrow-combine-2.new known.borrow-combine-3.new known.in-Ok-combine-3.field-0 (known.combine-3.ensures.combined known.in-Ok-combine-3.field-0 known.in-Ok-combine-3.is))) (unchanged known.borrow-combine-3.new known.args.tape.new (known.combine-4.ensures.kept error is))
 
 pub layer_norm-returns-clause-recorded : goal.layer_norm-returns-clause-recorded-goal
 layer_norm-returns-clause-recorded known at is =
@@ -672,3 +673,657 @@ layer_norm-returns-clause-recorded known at is =
         known.combine-2.ensures.combined known.in-Ok-combine-2.field-0 known.in-Ok-combine-2.is,
         known.combine-3.ensures.combined known.in-Ok-combine-3.field-0 known.in-Ok-combine-3.is,
         known.combine-4.ensures.combined at is))
+
+-- ---- Images
+
+none-of : (values : List Tensor) (at : ℕ) (result : Option (RefValue Tensor))
+    → elim result [ Some it ↦ get_elem? values at ≡ Some it.now | None ↦ length values ≤ at ] → result ≡ None → at < length values → ⊥
+none-of values at (Some y) told is less = absurd (grind only is)
+none-of values at None told is less = omega only (less, told)
+
+stayed : (old new : Tape) → new ≡ old → specs.Longer old new
+stayed old new same = unchanged old new (ap (λ it. it.steps) same, ap (λ it. it.values) same)
+
+pad-longer : (x axis before after : ℕ) (old new : Tape) (at : ℕ) → specs.Padded x axis before after old new at → specs.Longer old new
+pad-longer x axis before after old new at (table, _, _, is) = (_ ∷ [], is.0 ∷ [], is.3, is.4)
+
+flatten-longer : (x split : ℕ) (old new : Tape) (at : ℕ) → specs.Flat x split old new at → specs.Longer old new
+flatten-longer x split old new at (table, _, _, is) = (_ ∷ [], is.0 ∷ [], is.3, is.4)
+
+patches-longer : (x : ℕ) (rows : ℕ) (columns : ℕ) (step : ℕ) (old new : Tape) (at : ℕ) → specs.Patches x rows columns step old new at → specs.Longer old new
+patches-longer x rows columns step old new at (t1, t2, t3, tall, wide, turned, s1, s2, s3, s4) =
+    longer old t3 new
+      (longer old t2 t3
+      (longer old t1 t2
+      (grown (Views 2 step x) (tape_specs.Windows 2 rows step x old.values) old t1 tall s1)
+      (grown (Views 3 step tall) (tape_specs.Windows 3 columns step tall t1.values) t1 t2 wide s2))
+      (grown (Turned 1 2 wide) (tape_specs.Turns 1 2 wide t2.values) t2 t3 turned s3))
+      (grown (Turned 2 3 turned) (tape_specs.Turns 2 3 turned t3.values) t3 new at s4)
+
+pub patches-returns-in-Err-clause-kept : goal.patches-returns-in-Err-clause-kept-goal
+patches-returns-in-Err-clause-kept known _ _ =
+    ends known.args.tape.old known.borrow-windows.new known.args.tape.new known.end-tape (unchanged known.args.tape.old known.borrow-windows.new (known.windows.ensures.kept known.in-Err.field-0 known.in-Err.is))
+
+pub patches-returns-in-Err-2-clause-told : goal.patches-returns-in-Err-2-clause-told-goal
+patches-returns-in-Err-2-clause-told known =
+    inr (told-ok (tape_specs.Unwindows 2 known.args.rows known.args.step known.args.x known.args.tape.old.values) known.windows.result known.in-Ok.field-0 known.windows.ensures.told known.in-Ok.is, known.borrow-windows.new, known.in-Ok.field-0, known.windows.ensures.windowed known.in-Ok.field-0 known.in-Ok.is,
+      inl (known.in-Err-windows.field-0, told-err (tape_specs.Unwindows 3 known.args.columns known.args.step known.in-Ok.field-0 known.borrow-windows.new.values) known.windows-2.result known.in-Err-windows.field-0 known.windows-2.ensures.told known.in-Err-windows.is, refl))
+
+pub patches-returns-in-Err-3-clause-told : goal.patches-returns-in-Err-3-clause-told-goal
+patches-returns-in-Err-3-clause-told known =
+    inr (told-ok (tape_specs.Unwindows 2 known.args.rows known.args.step known.args.x known.args.tape.old.values) known.windows.result known.in-Ok.field-0 known.windows.ensures.told known.in-Ok.is, known.borrow-windows.new, known.in-Ok.field-0, known.windows.ensures.windowed known.in-Ok.field-0 known.in-Ok.is,
+      inr (told-ok (tape_specs.Unwindows 3 known.args.columns known.args.step known.in-Ok.field-0 known.borrow-windows.new.values) known.windows-2.result known.in-Ok-windows.field-0 known.windows-2.ensures.told known.in-Ok-windows.is, known.borrow-windows-2.new, known.in-Ok-windows.field-0, known.windows-2.ensures.windowed known.in-Ok-windows.field-0 known.in-Ok-windows.is,
+      inl (known.in-Err-swap_axes.field-0, told-err (tape_specs.Unturns 1 2 known.in-Ok-windows.field-0 known.borrow-windows-2.new.values) known.swap_axes.result known.in-Err-swap_axes.field-0 known.swap_axes.ensures.told known.in-Err-swap_axes.is, refl)))
+
+pub patches-returns-in-Err-3-clause-kept : goal.patches-returns-in-Err-3-clause-kept-goal
+patches-returns-in-Err-3-clause-kept known _ _ =
+    ends known.args.tape.old known.borrow-swap_axes.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-windows-2.new known.borrow-swap_axes.new (longer known.args.tape.old known.borrow-windows.new known.borrow-windows-2.new (grown (Views 2 known.args.step known.args.x) (tape_specs.Windows 2 known.args.rows known.args.step known.args.x known.args.tape.old.values) known.args.tape.old known.borrow-windows.new known.in-Ok.field-0 (known.windows.ensures.windowed known.in-Ok.field-0 known.in-Ok.is))
+      (grown (Views 3 known.args.step known.in-Ok.field-0) (tape_specs.Windows 3 known.args.columns known.args.step known.in-Ok.field-0 known.borrow-windows.new.values) known.borrow-windows.new known.borrow-windows-2.new known.in-Ok-windows.field-0 (known.windows-2.ensures.windowed known.in-Ok-windows.field-0 known.in-Ok-windows.is))) (unchanged known.borrow-windows-2.new known.borrow-swap_axes.new (known.swap_axes.ensures.kept known.in-Err-swap_axes.field-0 known.in-Err-swap_axes.is)))
+
+pub patches-returns-clause-told : goal.patches-returns-clause-told-goal
+patches-returns-clause-told known =
+    told-map (tape_specs.Unturns 2 3 known.in-Ok-swap_axes.field-0 known.borrow-swap_axes.new.values) (specs.Unpatched known.args.x known.args.rows known.args.columns known.args.step known.args.tape.old) known.swap_axes-2.result
+      (λ fault bad. inr (told-ok (tape_specs.Unwindows 2 known.args.rows known.args.step known.args.x known.args.tape.old.values) known.windows.result known.in-Ok.field-0 known.windows.ensures.told known.in-Ok.is, known.borrow-windows.new, known.in-Ok.field-0, known.windows.ensures.windowed known.in-Ok.field-0 known.in-Ok.is,
+      inr (told-ok (tape_specs.Unwindows 3 known.args.columns known.args.step known.in-Ok.field-0 known.borrow-windows.new.values) known.windows-2.result known.in-Ok-windows.field-0 known.windows-2.ensures.told known.in-Ok-windows.is, known.borrow-windows-2.new, known.in-Ok-windows.field-0, known.windows-2.ensures.windowed known.in-Ok-windows.field-0 known.in-Ok-windows.is,
+      inr (told-ok (tape_specs.Unturns 1 2 known.in-Ok-windows.field-0 known.borrow-windows-2.new.values) known.swap_axes.result known.in-Ok-swap_axes.field-0 known.swap_axes.ensures.told known.in-Ok-swap_axes.is, known.borrow-swap_axes.new, known.in-Ok-swap_axes.field-0, known.swap_axes.ensures.turned known.in-Ok-swap_axes.field-0 known.in-Ok-swap_axes.is,
+      bad))))
+      known.swap_axes-2.ensures.told
+
+pub patches-returns-clause-kept : goal.patches-returns-clause-kept-goal
+patches-returns-clause-kept known error is =
+    longer known.args.tape.old known.borrow-swap_axes.new known.args.tape.new (longer known.args.tape.old known.borrow-windows-2.new known.borrow-swap_axes.new (longer known.args.tape.old known.borrow-windows.new known.borrow-windows-2.new (grown (Views 2 known.args.step known.args.x) (tape_specs.Windows 2 known.args.rows known.args.step known.args.x known.args.tape.old.values) known.args.tape.old known.borrow-windows.new known.in-Ok.field-0 (known.windows.ensures.windowed known.in-Ok.field-0 known.in-Ok.is))
+      (grown (Views 3 known.args.step known.in-Ok.field-0) (tape_specs.Windows 3 known.args.columns known.args.step known.in-Ok.field-0 known.borrow-windows.new.values) known.borrow-windows.new known.borrow-windows-2.new known.in-Ok-windows.field-0 (known.windows-2.ensures.windowed known.in-Ok-windows.field-0 known.in-Ok-windows.is)))
+      (grown (Turned 1 2 known.in-Ok-windows.field-0) (tape_specs.Turns 1 2 known.in-Ok-windows.field-0 known.borrow-windows-2.new.values) known.borrow-windows-2.new known.borrow-swap_axes.new known.in-Ok-swap_axes.field-0 (known.swap_axes.ensures.turned known.in-Ok-swap_axes.field-0 known.in-Ok-swap_axes.is))) (unchanged known.borrow-swap_axes.new known.args.tape.new (known.swap_axes-2.ensures.kept error is))
+
+channels-back-longer : (x : ℕ) (to : List ℕ) (old new : Tape) (at : ℕ) → specs.ChannelsBack x to old new at → specs.Longer old new
+channels-back-longer x to old new at (t1, t2, table, turned, s1, s2, s3) =
+    longer old t2 new
+      (longer old t1 t2
+      (grown (Shaped x) (tape_specs.Reshapes x to old.values) old t1 table s1)
+      (grown (Turned 2 3 table) (tape_specs.Turns 2 3 table t1.values) t1 t2 turned s2))
+      (grown (Turned 1 2 turned) (tape_specs.Turns 1 2 turned t2.values) t2 new at s3)
+
+pub channels_back-returns-in-Err-clause-kept : goal.channels_back-returns-in-Err-clause-kept-goal
+channels_back-returns-in-Err-clause-kept known _ _ =
+    ends known.args.tape.old known.borrow-reshape.new known.args.tape.new known.end-tape (unchanged known.args.tape.old known.borrow-reshape.new (known.reshape.ensures.kept known.in-Err.field-0 known.in-Err.is))
+
+pub channels_back-returns-clause-told : goal.channels_back-returns-clause-told-goal
+channels_back-returns-clause-told known =
+    told-map (tape_specs.Unturns 1 2 known.in-Ok-swap_axes.field-0 known.borrow-swap_axes.new.values) (specs.Unbacked known.args.x known.args.to known.args.tape.old) known.swap_axes-2.result
+      (λ fault bad. inr (told-ok (tape_specs.Unreshapes known.args.x known.args.to known.args.tape.old.values) known.reshape.result known.in-Ok.field-0 known.reshape.ensures.told known.in-Ok.is, known.borrow-reshape.new, known.in-Ok.field-0, known.reshape.ensures.shaped known.in-Ok.field-0 known.in-Ok.is,
+      inr (told-ok (tape_specs.Unturns 2 3 known.in-Ok.field-0 known.borrow-reshape.new.values) known.swap_axes.result known.in-Ok-swap_axes.field-0 known.swap_axes.ensures.told known.in-Ok-swap_axes.is, known.borrow-swap_axes.new, known.in-Ok-swap_axes.field-0, known.swap_axes.ensures.turned known.in-Ok-swap_axes.field-0 known.in-Ok-swap_axes.is,
+      bad)))
+      known.swap_axes-2.ensures.told
+
+pub channels_back-returns-clause-kept : goal.channels_back-returns-clause-kept-goal
+channels_back-returns-clause-kept known error is =
+    longer known.args.tape.old known.borrow-swap_axes.new known.args.tape.new (longer known.args.tape.old known.borrow-reshape.new known.borrow-swap_axes.new (grown (Shaped known.args.x) (tape_specs.Reshapes known.args.x known.args.to known.args.tape.old.values) known.args.tape.old known.borrow-reshape.new known.in-Ok.field-0 (known.reshape.ensures.shaped known.in-Ok.field-0 known.in-Ok.is))
+      (grown (Turned 2 3 known.in-Ok.field-0) (tape_specs.Turns 2 3 known.in-Ok.field-0 known.borrow-reshape.new.values) known.borrow-reshape.new known.borrow-swap_axes.new known.in-Ok-swap_axes.field-0 (known.swap_axes.ensures.turned known.in-Ok-swap_axes.field-0 known.in-Ok-swap_axes.is))) (unchanged known.borrow-swap_axes.new known.args.tape.new (known.swap_axes-2.ensures.kept error is))
+
+planes-longer : (x parts last : ℕ) (old new : Tape) (at : ℕ) → specs.Planes x parts last old new at → specs.Longer old new
+planes-longer x parts last old new at (table, _, _, is) = channels-back-longer x (take 3 table.shape ++ last ∷ []) old new at is
+
+filtered-longer : (x : ℕ) (weights : ℕ) (start : ℕ) (count : ℕ) (rows : ℕ) (columns : ℕ) (step : ℕ) (edge : ℕ) (old new : Tape) (at : ℕ) → specs.Filtered x weights start count rows columns step edge old new at → specs.Longer old new
+filtered-longer x weights start count rows columns step edge old new at (t1, t2, t3, t4, t5, t6, t7, t8, tall, wide, parts, table, filters, turned, product, planes, s1, s2, s3, s4, s5, s6, s7, s8, s9) =
+    longer old t8 new
+      (longer old t7 t8
+      (longer old t6 t7
+      (longer old t5 t6
+      (longer old t4 t5
+      (longer old t3 t4
+      (longer old t2 t3
+      (longer old t1 t2
+      (pad-longer x 2 edge edge old t1 tall s1)
+      (pad-longer tall 3 edge edge t1 t2 wide s2))
+      (patches-longer wide rows columns step t2 t3 parts s3))
+      (flatten-longer parts 3 t3 t4 table s4))
+      (flatten-longer weights 1 t4 t5 filters s5))
+      (grown (Turned 0 1 filters) (tape_specs.Turns 0 1 filters t5.values) t5 t6 turned s6))
+      (grown (Product table turned) (tape_specs.Multiplies table turned t6.values) t6 t7 product s7))
+      (planes-longer product parts count t7 t8 planes s8))
+      (grown (Pairs Add planes start) (tape_specs.Combines Add planes start t8.values) t8 new at s9)
+
+pub filtered-returns-in-Err-2-clause-told : goal.filtered-returns-in-Err-2-clause-told-goal
+filtered-returns-in-Err-2-clause-told known =
+    inr (told-ok (specs.Unpadded known.args.x 2 known.args.edge known.args.edge known.args.tape.old) known.pad.result known.in-Ok.field-0 known.pad.ensures.told known.in-Ok.is, known.borrow-pad.new, known.in-Ok.field-0, known.pad.ensures.recorded known.in-Ok.field-0 known.in-Ok.is,
+      inl (known.in-Err-pad.field-0, told-err (specs.Unpadded known.in-Ok.field-0 3 known.args.edge known.args.edge known.borrow-pad.new) known.pad-2.result known.in-Err-pad.field-0 known.pad-2.ensures.told known.in-Err-pad.is, refl))
+
+pub filtered-returns-in-Err-2-clause-kept : goal.filtered-returns-in-Err-2-clause-kept-goal
+filtered-returns-in-Err-2-clause-kept known _ _ =
+    ends known.args.tape.old known.borrow-pad-2.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-pad.new known.borrow-pad-2.new (pad-longer known.args.x 2 known.args.edge known.args.edge known.args.tape.old known.borrow-pad.new known.in-Ok.field-0 (known.pad.ensures.recorded known.in-Ok.field-0 known.in-Ok.is)) (known.pad-2.ensures.kept known.in-Err-pad.field-0 known.in-Err-pad.is))
+
+pub filtered-returns-in-Err-3-clause-told : goal.filtered-returns-in-Err-3-clause-told-goal
+filtered-returns-in-Err-3-clause-told known =
+    inr (told-ok (specs.Unpadded known.args.x 2 known.args.edge known.args.edge known.args.tape.old) known.pad.result known.in-Ok.field-0 known.pad.ensures.told known.in-Ok.is, known.borrow-pad.new, known.in-Ok.field-0, known.pad.ensures.recorded known.in-Ok.field-0 known.in-Ok.is,
+      inr (told-ok (specs.Unpadded known.in-Ok.field-0 3 known.args.edge known.args.edge known.borrow-pad.new) known.pad-2.result known.in-Ok-pad.field-0 known.pad-2.ensures.told known.in-Ok-pad.is, known.borrow-pad-2.new, known.in-Ok-pad.field-0, known.pad-2.ensures.recorded known.in-Ok-pad.field-0 known.in-Ok-pad.is,
+      inl (known.in-Err-patches.field-0, told-err (specs.Unpatched known.in-Ok-pad.field-0 known.args.rows known.args.columns known.args.step known.borrow-pad-2.new) known.patches.result known.in-Err-patches.field-0 known.patches.ensures.told known.in-Err-patches.is, refl)))
+
+pub filtered-returns-in-Err-3-clause-kept : goal.filtered-returns-in-Err-3-clause-kept-goal
+filtered-returns-in-Err-3-clause-kept known _ _ =
+    ends known.args.tape.old known.borrow-patches.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-pad-2.new known.borrow-patches.new (longer known.args.tape.old known.borrow-pad.new known.borrow-pad-2.new (pad-longer known.args.x 2 known.args.edge known.args.edge known.args.tape.old known.borrow-pad.new known.in-Ok.field-0 (known.pad.ensures.recorded known.in-Ok.field-0 known.in-Ok.is))
+      (pad-longer known.in-Ok.field-0 3 known.args.edge known.args.edge known.borrow-pad.new known.borrow-pad-2.new known.in-Ok-pad.field-0 (known.pad-2.ensures.recorded known.in-Ok-pad.field-0 known.in-Ok-pad.is))) (known.patches.ensures.kept known.in-Err-patches.field-0 known.in-Err-patches.is))
+
+pub filtered-returns-in-Err-4-clause-told : goal.filtered-returns-in-Err-4-clause-told-goal
+filtered-returns-in-Err-4-clause-told known =
+    inr (told-ok (specs.Unpadded known.args.x 2 known.args.edge known.args.edge known.args.tape.old) known.pad.result known.in-Ok.field-0 known.pad.ensures.told known.in-Ok.is, known.borrow-pad.new, known.in-Ok.field-0, known.pad.ensures.recorded known.in-Ok.field-0 known.in-Ok.is,
+      inr (told-ok (specs.Unpadded known.in-Ok.field-0 3 known.args.edge known.args.edge known.borrow-pad.new) known.pad-2.result known.in-Ok-pad.field-0 known.pad-2.ensures.told known.in-Ok-pad.is, known.borrow-pad-2.new, known.in-Ok-pad.field-0, known.pad-2.ensures.recorded known.in-Ok-pad.field-0 known.in-Ok-pad.is,
+      inr (told-ok (specs.Unpatched known.in-Ok-pad.field-0 known.args.rows known.args.columns known.args.step known.borrow-pad-2.new) known.patches.result known.in-Ok-patches.field-0 known.patches.ensures.told known.in-Ok-patches.is, known.borrow-patches.new, known.in-Ok-patches.field-0, known.patches.ensures.recorded known.in-Ok-patches.field-0 known.in-Ok-patches.is,
+      inl (known.in-Err-flatten.field-0, told-err (specs.Unflat known.in-Ok-patches.field-0 3 known.borrow-patches.new) known.flatten.result known.in-Err-flatten.field-0 known.flatten.ensures.told known.in-Err-flatten.is, refl))))
+
+pub filtered-returns-in-Err-4-clause-kept : goal.filtered-returns-in-Err-4-clause-kept-goal
+filtered-returns-in-Err-4-clause-kept known _ _ =
+    ends known.args.tape.old known.borrow-flatten.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-patches.new known.borrow-flatten.new (longer known.args.tape.old known.borrow-pad-2.new known.borrow-patches.new (longer known.args.tape.old known.borrow-pad.new known.borrow-pad-2.new (pad-longer known.args.x 2 known.args.edge known.args.edge known.args.tape.old known.borrow-pad.new known.in-Ok.field-0 (known.pad.ensures.recorded known.in-Ok.field-0 known.in-Ok.is))
+      (pad-longer known.in-Ok.field-0 3 known.args.edge known.args.edge known.borrow-pad.new known.borrow-pad-2.new known.in-Ok-pad.field-0 (known.pad-2.ensures.recorded known.in-Ok-pad.field-0 known.in-Ok-pad.is)))
+      (patches-longer known.in-Ok-pad.field-0 known.args.rows known.args.columns known.args.step known.borrow-pad-2.new known.borrow-patches.new known.in-Ok-patches.field-0 (known.patches.ensures.recorded known.in-Ok-patches.field-0 known.in-Ok-patches.is))) (known.flatten.ensures.kept known.in-Err-flatten.field-0 known.in-Err-flatten.is))
+
+pub filtered-returns-in-Err-5-clause-told : goal.filtered-returns-in-Err-5-clause-told-goal
+filtered-returns-in-Err-5-clause-told known =
+    inr (told-ok (specs.Unpadded known.args.x 2 known.args.edge known.args.edge known.args.tape.old) known.pad.result known.in-Ok.field-0 known.pad.ensures.told known.in-Ok.is, known.borrow-pad.new, known.in-Ok.field-0, known.pad.ensures.recorded known.in-Ok.field-0 known.in-Ok.is,
+      inr (told-ok (specs.Unpadded known.in-Ok.field-0 3 known.args.edge known.args.edge known.borrow-pad.new) known.pad-2.result known.in-Ok-pad.field-0 known.pad-2.ensures.told known.in-Ok-pad.is, known.borrow-pad-2.new, known.in-Ok-pad.field-0, known.pad-2.ensures.recorded known.in-Ok-pad.field-0 known.in-Ok-pad.is,
+      inr (told-ok (specs.Unpatched known.in-Ok-pad.field-0 known.args.rows known.args.columns known.args.step known.borrow-pad-2.new) known.patches.result known.in-Ok-patches.field-0 known.patches.ensures.told known.in-Ok-patches.is, known.borrow-patches.new, known.in-Ok-patches.field-0, known.patches.ensures.recorded known.in-Ok-patches.field-0 known.in-Ok-patches.is,
+      inr (told-ok (specs.Unflat known.in-Ok-patches.field-0 3 known.borrow-patches.new) known.flatten.result known.in-Ok-flatten.field-0 known.flatten.ensures.told known.in-Ok-flatten.is, known.borrow-flatten.new, known.in-Ok-flatten.field-0, known.flatten.ensures.recorded known.in-Ok-flatten.field-0 known.in-Ok-flatten.is,
+      inl (known.in-Err-flatten-2.field-0, told-err (specs.Unflat known.args.weights 1 known.borrow-flatten.new) known.flatten-2.result known.in-Err-flatten-2.field-0 known.flatten-2.ensures.told known.in-Err-flatten-2.is, refl)))))
+
+pub filtered-returns-in-Err-5-clause-kept : goal.filtered-returns-in-Err-5-clause-kept-goal
+filtered-returns-in-Err-5-clause-kept known _ _ =
+    ends known.args.tape.old known.borrow-flatten-2.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-flatten.new known.borrow-flatten-2.new (longer known.args.tape.old known.borrow-patches.new known.borrow-flatten.new (longer known.args.tape.old known.borrow-pad-2.new known.borrow-patches.new (longer known.args.tape.old known.borrow-pad.new known.borrow-pad-2.new (pad-longer known.args.x 2 known.args.edge known.args.edge known.args.tape.old known.borrow-pad.new known.in-Ok.field-0 (known.pad.ensures.recorded known.in-Ok.field-0 known.in-Ok.is))
+      (pad-longer known.in-Ok.field-0 3 known.args.edge known.args.edge known.borrow-pad.new known.borrow-pad-2.new known.in-Ok-pad.field-0 (known.pad-2.ensures.recorded known.in-Ok-pad.field-0 known.in-Ok-pad.is)))
+      (patches-longer known.in-Ok-pad.field-0 known.args.rows known.args.columns known.args.step known.borrow-pad-2.new known.borrow-patches.new known.in-Ok-patches.field-0 (known.patches.ensures.recorded known.in-Ok-patches.field-0 known.in-Ok-patches.is)))
+      (flatten-longer known.in-Ok-patches.field-0 3 known.borrow-patches.new known.borrow-flatten.new known.in-Ok-flatten.field-0 (known.flatten.ensures.recorded known.in-Ok-flatten.field-0 known.in-Ok-flatten.is))) (known.flatten-2.ensures.kept known.in-Err-flatten-2.field-0 known.in-Err-flatten-2.is))
+
+pub filtered-returns-in-Err-6-clause-told : goal.filtered-returns-in-Err-6-clause-told-goal
+filtered-returns-in-Err-6-clause-told known =
+    inr (told-ok (specs.Unpadded known.args.x 2 known.args.edge known.args.edge known.args.tape.old) known.pad.result known.in-Ok.field-0 known.pad.ensures.told known.in-Ok.is, known.borrow-pad.new, known.in-Ok.field-0, known.pad.ensures.recorded known.in-Ok.field-0 known.in-Ok.is,
+      inr (told-ok (specs.Unpadded known.in-Ok.field-0 3 known.args.edge known.args.edge known.borrow-pad.new) known.pad-2.result known.in-Ok-pad.field-0 known.pad-2.ensures.told known.in-Ok-pad.is, known.borrow-pad-2.new, known.in-Ok-pad.field-0, known.pad-2.ensures.recorded known.in-Ok-pad.field-0 known.in-Ok-pad.is,
+      inr (told-ok (specs.Unpatched known.in-Ok-pad.field-0 known.args.rows known.args.columns known.args.step known.borrow-pad-2.new) known.patches.result known.in-Ok-patches.field-0 known.patches.ensures.told known.in-Ok-patches.is, known.borrow-patches.new, known.in-Ok-patches.field-0, known.patches.ensures.recorded known.in-Ok-patches.field-0 known.in-Ok-patches.is,
+      inr (told-ok (specs.Unflat known.in-Ok-patches.field-0 3 known.borrow-patches.new) known.flatten.result known.in-Ok-flatten.field-0 known.flatten.ensures.told known.in-Ok-flatten.is, known.borrow-flatten.new, known.in-Ok-flatten.field-0, known.flatten.ensures.recorded known.in-Ok-flatten.field-0 known.in-Ok-flatten.is,
+      inr (told-ok (specs.Unflat known.args.weights 1 known.borrow-flatten.new) known.flatten-2.result known.in-Ok-flatten-2.field-0 known.flatten-2.ensures.told known.in-Ok-flatten-2.is, known.borrow-flatten-2.new, known.in-Ok-flatten-2.field-0, known.flatten-2.ensures.recorded known.in-Ok-flatten-2.field-0 known.in-Ok-flatten-2.is,
+      inl (known.in-Err-swap_axes.field-0, told-err (tape_specs.Unturns 0 1 known.in-Ok-flatten-2.field-0 known.borrow-flatten-2.new.values) known.swap_axes.result known.in-Err-swap_axes.field-0 known.swap_axes.ensures.told known.in-Err-swap_axes.is, refl))))))
+
+pub filtered-returns-in-Err-6-clause-kept : goal.filtered-returns-in-Err-6-clause-kept-goal
+filtered-returns-in-Err-6-clause-kept known _ _ =
+    ends known.args.tape.old known.borrow-swap_axes.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-flatten-2.new known.borrow-swap_axes.new (longer known.args.tape.old known.borrow-flatten.new known.borrow-flatten-2.new (longer known.args.tape.old known.borrow-patches.new known.borrow-flatten.new (longer known.args.tape.old known.borrow-pad-2.new known.borrow-patches.new (longer known.args.tape.old known.borrow-pad.new known.borrow-pad-2.new (pad-longer known.args.x 2 known.args.edge known.args.edge known.args.tape.old known.borrow-pad.new known.in-Ok.field-0 (known.pad.ensures.recorded known.in-Ok.field-0 known.in-Ok.is))
+      (pad-longer known.in-Ok.field-0 3 known.args.edge known.args.edge known.borrow-pad.new known.borrow-pad-2.new known.in-Ok-pad.field-0 (known.pad-2.ensures.recorded known.in-Ok-pad.field-0 known.in-Ok-pad.is)))
+      (patches-longer known.in-Ok-pad.field-0 known.args.rows known.args.columns known.args.step known.borrow-pad-2.new known.borrow-patches.new known.in-Ok-patches.field-0 (known.patches.ensures.recorded known.in-Ok-patches.field-0 known.in-Ok-patches.is)))
+      (flatten-longer known.in-Ok-patches.field-0 3 known.borrow-patches.new known.borrow-flatten.new known.in-Ok-flatten.field-0 (known.flatten.ensures.recorded known.in-Ok-flatten.field-0 known.in-Ok-flatten.is)))
+      (flatten-longer known.args.weights 1 known.borrow-flatten.new known.borrow-flatten-2.new known.in-Ok-flatten-2.field-0 (known.flatten-2.ensures.recorded known.in-Ok-flatten-2.field-0 known.in-Ok-flatten-2.is))) (unchanged known.borrow-flatten-2.new known.borrow-swap_axes.new (known.swap_axes.ensures.kept known.in-Err-swap_axes.field-0 known.in-Err-swap_axes.is)))
+
+pub filtered-returns-in-Err-7-clause-told : goal.filtered-returns-in-Err-7-clause-told-goal
+filtered-returns-in-Err-7-clause-told known =
+    inr (told-ok (specs.Unpadded known.args.x 2 known.args.edge known.args.edge known.args.tape.old) known.pad.result known.in-Ok.field-0 known.pad.ensures.told known.in-Ok.is, known.borrow-pad.new, known.in-Ok.field-0, known.pad.ensures.recorded known.in-Ok.field-0 known.in-Ok.is,
+      inr (told-ok (specs.Unpadded known.in-Ok.field-0 3 known.args.edge known.args.edge known.borrow-pad.new) known.pad-2.result known.in-Ok-pad.field-0 known.pad-2.ensures.told known.in-Ok-pad.is, known.borrow-pad-2.new, known.in-Ok-pad.field-0, known.pad-2.ensures.recorded known.in-Ok-pad.field-0 known.in-Ok-pad.is,
+      inr (told-ok (specs.Unpatched known.in-Ok-pad.field-0 known.args.rows known.args.columns known.args.step known.borrow-pad-2.new) known.patches.result known.in-Ok-patches.field-0 known.patches.ensures.told known.in-Ok-patches.is, known.borrow-patches.new, known.in-Ok-patches.field-0, known.patches.ensures.recorded known.in-Ok-patches.field-0 known.in-Ok-patches.is,
+      inr (told-ok (specs.Unflat known.in-Ok-patches.field-0 3 known.borrow-patches.new) known.flatten.result known.in-Ok-flatten.field-0 known.flatten.ensures.told known.in-Ok-flatten.is, known.borrow-flatten.new, known.in-Ok-flatten.field-0, known.flatten.ensures.recorded known.in-Ok-flatten.field-0 known.in-Ok-flatten.is,
+      inr (told-ok (specs.Unflat known.args.weights 1 known.borrow-flatten.new) known.flatten-2.result known.in-Ok-flatten-2.field-0 known.flatten-2.ensures.told known.in-Ok-flatten-2.is, known.borrow-flatten-2.new, known.in-Ok-flatten-2.field-0, known.flatten-2.ensures.recorded known.in-Ok-flatten-2.field-0 known.in-Ok-flatten-2.is,
+      inr (told-ok (tape_specs.Unturns 0 1 known.in-Ok-flatten-2.field-0 known.borrow-flatten-2.new.values) known.swap_axes.result known.in-Ok-swap_axes.field-0 known.swap_axes.ensures.told known.in-Ok-swap_axes.is, known.borrow-swap_axes.new, known.in-Ok-swap_axes.field-0, known.swap_axes.ensures.turned known.in-Ok-swap_axes.field-0 known.in-Ok-swap_axes.is,
+      inl (known.in-Err-matmul.field-0, told-err (tape_specs.Unmultiplies known.in-Ok-flatten.field-0 known.in-Ok-swap_axes.field-0 known.borrow-swap_axes.new.values) known.matmul.result known.in-Err-matmul.field-0 known.matmul.ensures.told known.in-Err-matmul.is, refl)))))))
+
+pub filtered-returns-in-Err-7-clause-kept : goal.filtered-returns-in-Err-7-clause-kept-goal
+filtered-returns-in-Err-7-clause-kept known _ _ =
+    ends known.args.tape.old known.borrow-matmul.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-swap_axes.new known.borrow-matmul.new (longer known.args.tape.old known.borrow-flatten-2.new known.borrow-swap_axes.new (longer known.args.tape.old known.borrow-flatten.new known.borrow-flatten-2.new (longer known.args.tape.old known.borrow-patches.new known.borrow-flatten.new (longer known.args.tape.old known.borrow-pad-2.new known.borrow-patches.new (longer known.args.tape.old known.borrow-pad.new known.borrow-pad-2.new (pad-longer known.args.x 2 known.args.edge known.args.edge known.args.tape.old known.borrow-pad.new known.in-Ok.field-0 (known.pad.ensures.recorded known.in-Ok.field-0 known.in-Ok.is))
+      (pad-longer known.in-Ok.field-0 3 known.args.edge known.args.edge known.borrow-pad.new known.borrow-pad-2.new known.in-Ok-pad.field-0 (known.pad-2.ensures.recorded known.in-Ok-pad.field-0 known.in-Ok-pad.is)))
+      (patches-longer known.in-Ok-pad.field-0 known.args.rows known.args.columns known.args.step known.borrow-pad-2.new known.borrow-patches.new known.in-Ok-patches.field-0 (known.patches.ensures.recorded known.in-Ok-patches.field-0 known.in-Ok-patches.is)))
+      (flatten-longer known.in-Ok-patches.field-0 3 known.borrow-patches.new known.borrow-flatten.new known.in-Ok-flatten.field-0 (known.flatten.ensures.recorded known.in-Ok-flatten.field-0 known.in-Ok-flatten.is)))
+      (flatten-longer known.args.weights 1 known.borrow-flatten.new known.borrow-flatten-2.new known.in-Ok-flatten-2.field-0 (known.flatten-2.ensures.recorded known.in-Ok-flatten-2.field-0 known.in-Ok-flatten-2.is)))
+      (grown (Turned 0 1 known.in-Ok-flatten-2.field-0) (tape_specs.Turns 0 1 known.in-Ok-flatten-2.field-0 known.borrow-flatten-2.new.values) known.borrow-flatten-2.new known.borrow-swap_axes.new known.in-Ok-swap_axes.field-0 (known.swap_axes.ensures.turned known.in-Ok-swap_axes.field-0 known.in-Ok-swap_axes.is))) (unchanged known.borrow-swap_axes.new known.borrow-matmul.new (known.matmul.ensures.kept known.in-Err-matmul.field-0 known.in-Err-matmul.is)))
+
+pub filtered-returns-in-Err-8-clause-told : goal.filtered-returns-in-Err-8-clause-told-goal
+filtered-returns-in-Err-8-clause-told known =
+    inr (told-ok (specs.Unpadded known.args.x 2 known.args.edge known.args.edge known.args.tape.old) known.pad.result known.in-Ok.field-0 known.pad.ensures.told known.in-Ok.is, known.borrow-pad.new, known.in-Ok.field-0, known.pad.ensures.recorded known.in-Ok.field-0 known.in-Ok.is,
+      inr (told-ok (specs.Unpadded known.in-Ok.field-0 3 known.args.edge known.args.edge known.borrow-pad.new) known.pad-2.result known.in-Ok-pad.field-0 known.pad-2.ensures.told known.in-Ok-pad.is, known.borrow-pad-2.new, known.in-Ok-pad.field-0, known.pad-2.ensures.recorded known.in-Ok-pad.field-0 known.in-Ok-pad.is,
+      inr (told-ok (specs.Unpatched known.in-Ok-pad.field-0 known.args.rows known.args.columns known.args.step known.borrow-pad-2.new) known.patches.result known.in-Ok-patches.field-0 known.patches.ensures.told known.in-Ok-patches.is, known.borrow-patches.new, known.in-Ok-patches.field-0, known.patches.ensures.recorded known.in-Ok-patches.field-0 known.in-Ok-patches.is,
+      inr (told-ok (specs.Unflat known.in-Ok-patches.field-0 3 known.borrow-patches.new) known.flatten.result known.in-Ok-flatten.field-0 known.flatten.ensures.told known.in-Ok-flatten.is, known.borrow-flatten.new, known.in-Ok-flatten.field-0, known.flatten.ensures.recorded known.in-Ok-flatten.field-0 known.in-Ok-flatten.is,
+      inr (told-ok (specs.Unflat known.args.weights 1 known.borrow-flatten.new) known.flatten-2.result known.in-Ok-flatten-2.field-0 known.flatten-2.ensures.told known.in-Ok-flatten-2.is, known.borrow-flatten-2.new, known.in-Ok-flatten-2.field-0, known.flatten-2.ensures.recorded known.in-Ok-flatten-2.field-0 known.in-Ok-flatten-2.is,
+      inr (told-ok (tape_specs.Unturns 0 1 known.in-Ok-flatten-2.field-0 known.borrow-flatten-2.new.values) known.swap_axes.result known.in-Ok-swap_axes.field-0 known.swap_axes.ensures.told known.in-Ok-swap_axes.is, known.borrow-swap_axes.new, known.in-Ok-swap_axes.field-0, known.swap_axes.ensures.turned known.in-Ok-swap_axes.field-0 known.in-Ok-swap_axes.is,
+      inr (told-ok (tape_specs.Unmultiplies known.in-Ok-flatten.field-0 known.in-Ok-swap_axes.field-0 known.borrow-swap_axes.new.values) known.matmul.result known.in-Ok-matmul.field-0 known.matmul.ensures.told known.in-Ok-matmul.is, known.borrow-matmul.new, known.in-Ok-matmul.field-0, known.matmul.ensures.product known.in-Ok-matmul.field-0 known.in-Ok-matmul.is,
+      inl (known.in-Err-planes.field-0, told-err (specs.Unplaned known.in-Ok-matmul.field-0 known.in-Ok-patches.field-0 known.args.count known.borrow-matmul.new) known.planes.result known.in-Err-planes.field-0 known.planes.ensures.told known.in-Err-planes.is, refl))))))))
+
+pub filtered-returns-in-Err-8-clause-kept : goal.filtered-returns-in-Err-8-clause-kept-goal
+filtered-returns-in-Err-8-clause-kept known _ _ =
+    ends known.args.tape.old known.borrow-planes.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-matmul.new known.borrow-planes.new (longer known.args.tape.old known.borrow-swap_axes.new known.borrow-matmul.new (longer known.args.tape.old known.borrow-flatten-2.new known.borrow-swap_axes.new (longer known.args.tape.old known.borrow-flatten.new known.borrow-flatten-2.new (longer known.args.tape.old known.borrow-patches.new known.borrow-flatten.new (longer known.args.tape.old known.borrow-pad-2.new known.borrow-patches.new (longer known.args.tape.old known.borrow-pad.new known.borrow-pad-2.new (pad-longer known.args.x 2 known.args.edge known.args.edge known.args.tape.old known.borrow-pad.new known.in-Ok.field-0 (known.pad.ensures.recorded known.in-Ok.field-0 known.in-Ok.is))
+      (pad-longer known.in-Ok.field-0 3 known.args.edge known.args.edge known.borrow-pad.new known.borrow-pad-2.new known.in-Ok-pad.field-0 (known.pad-2.ensures.recorded known.in-Ok-pad.field-0 known.in-Ok-pad.is)))
+      (patches-longer known.in-Ok-pad.field-0 known.args.rows known.args.columns known.args.step known.borrow-pad-2.new known.borrow-patches.new known.in-Ok-patches.field-0 (known.patches.ensures.recorded known.in-Ok-patches.field-0 known.in-Ok-patches.is)))
+      (flatten-longer known.in-Ok-patches.field-0 3 known.borrow-patches.new known.borrow-flatten.new known.in-Ok-flatten.field-0 (known.flatten.ensures.recorded known.in-Ok-flatten.field-0 known.in-Ok-flatten.is)))
+      (flatten-longer known.args.weights 1 known.borrow-flatten.new known.borrow-flatten-2.new known.in-Ok-flatten-2.field-0 (known.flatten-2.ensures.recorded known.in-Ok-flatten-2.field-0 known.in-Ok-flatten-2.is)))
+      (grown (Turned 0 1 known.in-Ok-flatten-2.field-0) (tape_specs.Turns 0 1 known.in-Ok-flatten-2.field-0 known.borrow-flatten-2.new.values) known.borrow-flatten-2.new known.borrow-swap_axes.new known.in-Ok-swap_axes.field-0 (known.swap_axes.ensures.turned known.in-Ok-swap_axes.field-0 known.in-Ok-swap_axes.is)))
+      (grown (Product known.in-Ok-flatten.field-0 known.in-Ok-swap_axes.field-0) (tape_specs.Multiplies known.in-Ok-flatten.field-0 known.in-Ok-swap_axes.field-0 known.borrow-swap_axes.new.values) known.borrow-swap_axes.new known.borrow-matmul.new known.in-Ok-matmul.field-0 (known.matmul.ensures.product known.in-Ok-matmul.field-0 known.in-Ok-matmul.is))) (known.planes.ensures.kept known.in-Err-planes.field-0 known.in-Err-planes.is))
+
+pub filtered-returns-clause-told : goal.filtered-returns-clause-told-goal
+filtered-returns-clause-told known =
+    told-map (tape_specs.Uncombines known.in-Ok-planes.field-0 known.args.start known.borrow-planes.new.values) (specs.Unfiltered known.args.x known.args.weights known.args.start known.args.count known.args.rows known.args.columns known.args.step known.args.edge known.args.tape.old) known.combine.result
+      (λ fault bad. inr (told-ok (specs.Unpadded known.args.x 2 known.args.edge known.args.edge known.args.tape.old) known.pad.result known.in-Ok.field-0 known.pad.ensures.told known.in-Ok.is, known.borrow-pad.new, known.in-Ok.field-0, known.pad.ensures.recorded known.in-Ok.field-0 known.in-Ok.is,
+      inr (told-ok (specs.Unpadded known.in-Ok.field-0 3 known.args.edge known.args.edge known.borrow-pad.new) known.pad-2.result known.in-Ok-pad.field-0 known.pad-2.ensures.told known.in-Ok-pad.is, known.borrow-pad-2.new, known.in-Ok-pad.field-0, known.pad-2.ensures.recorded known.in-Ok-pad.field-0 known.in-Ok-pad.is,
+      inr (told-ok (specs.Unpatched known.in-Ok-pad.field-0 known.args.rows known.args.columns known.args.step known.borrow-pad-2.new) known.patches.result known.in-Ok-patches.field-0 known.patches.ensures.told known.in-Ok-patches.is, known.borrow-patches.new, known.in-Ok-patches.field-0, known.patches.ensures.recorded known.in-Ok-patches.field-0 known.in-Ok-patches.is,
+      inr (told-ok (specs.Unflat known.in-Ok-patches.field-0 3 known.borrow-patches.new) known.flatten.result known.in-Ok-flatten.field-0 known.flatten.ensures.told known.in-Ok-flatten.is, known.borrow-flatten.new, known.in-Ok-flatten.field-0, known.flatten.ensures.recorded known.in-Ok-flatten.field-0 known.in-Ok-flatten.is,
+      inr (told-ok (specs.Unflat known.args.weights 1 known.borrow-flatten.new) known.flatten-2.result known.in-Ok-flatten-2.field-0 known.flatten-2.ensures.told known.in-Ok-flatten-2.is, known.borrow-flatten-2.new, known.in-Ok-flatten-2.field-0, known.flatten-2.ensures.recorded known.in-Ok-flatten-2.field-0 known.in-Ok-flatten-2.is,
+      inr (told-ok (tape_specs.Unturns 0 1 known.in-Ok-flatten-2.field-0 known.borrow-flatten-2.new.values) known.swap_axes.result known.in-Ok-swap_axes.field-0 known.swap_axes.ensures.told known.in-Ok-swap_axes.is, known.borrow-swap_axes.new, known.in-Ok-swap_axes.field-0, known.swap_axes.ensures.turned known.in-Ok-swap_axes.field-0 known.in-Ok-swap_axes.is,
+      inr (told-ok (tape_specs.Unmultiplies known.in-Ok-flatten.field-0 known.in-Ok-swap_axes.field-0 known.borrow-swap_axes.new.values) known.matmul.result known.in-Ok-matmul.field-0 known.matmul.ensures.told known.in-Ok-matmul.is, known.borrow-matmul.new, known.in-Ok-matmul.field-0, known.matmul.ensures.product known.in-Ok-matmul.field-0 known.in-Ok-matmul.is,
+      inr (told-ok (specs.Unplaned known.in-Ok-matmul.field-0 known.in-Ok-patches.field-0 known.args.count known.borrow-matmul.new) known.planes.result known.in-Ok-planes.field-0 known.planes.ensures.told known.in-Ok-planes.is, known.borrow-planes.new, known.in-Ok-planes.field-0, known.planes.ensures.recorded known.in-Ok-planes.field-0 known.in-Ok-planes.is,
+      bad)))))))))
+      known.combine.ensures.told
+
+pub filtered-returns-clause-kept : goal.filtered-returns-clause-kept-goal
+filtered-returns-clause-kept known error is =
+    longer known.args.tape.old known.borrow-planes.new known.args.tape.new (longer known.args.tape.old known.borrow-matmul.new known.borrow-planes.new (longer known.args.tape.old known.borrow-swap_axes.new known.borrow-matmul.new (longer known.args.tape.old known.borrow-flatten-2.new known.borrow-swap_axes.new (longer known.args.tape.old known.borrow-flatten.new known.borrow-flatten-2.new (longer known.args.tape.old known.borrow-patches.new known.borrow-flatten.new (longer known.args.tape.old known.borrow-pad-2.new known.borrow-patches.new (longer known.args.tape.old known.borrow-pad.new known.borrow-pad-2.new (pad-longer known.args.x 2 known.args.edge known.args.edge known.args.tape.old known.borrow-pad.new known.in-Ok.field-0 (known.pad.ensures.recorded known.in-Ok.field-0 known.in-Ok.is))
+      (pad-longer known.in-Ok.field-0 3 known.args.edge known.args.edge known.borrow-pad.new known.borrow-pad-2.new known.in-Ok-pad.field-0 (known.pad-2.ensures.recorded known.in-Ok-pad.field-0 known.in-Ok-pad.is)))
+      (patches-longer known.in-Ok-pad.field-0 known.args.rows known.args.columns known.args.step known.borrow-pad-2.new known.borrow-patches.new known.in-Ok-patches.field-0 (known.patches.ensures.recorded known.in-Ok-patches.field-0 known.in-Ok-patches.is)))
+      (flatten-longer known.in-Ok-patches.field-0 3 known.borrow-patches.new known.borrow-flatten.new known.in-Ok-flatten.field-0 (known.flatten.ensures.recorded known.in-Ok-flatten.field-0 known.in-Ok-flatten.is)))
+      (flatten-longer known.args.weights 1 known.borrow-flatten.new known.borrow-flatten-2.new known.in-Ok-flatten-2.field-0 (known.flatten-2.ensures.recorded known.in-Ok-flatten-2.field-0 known.in-Ok-flatten-2.is)))
+      (grown (Turned 0 1 known.in-Ok-flatten-2.field-0) (tape_specs.Turns 0 1 known.in-Ok-flatten-2.field-0 known.borrow-flatten-2.new.values) known.borrow-flatten-2.new known.borrow-swap_axes.new known.in-Ok-swap_axes.field-0 (known.swap_axes.ensures.turned known.in-Ok-swap_axes.field-0 known.in-Ok-swap_axes.is)))
+      (grown (Product known.in-Ok-flatten.field-0 known.in-Ok-swap_axes.field-0) (tape_specs.Multiplies known.in-Ok-flatten.field-0 known.in-Ok-swap_axes.field-0 known.borrow-swap_axes.new.values) known.borrow-swap_axes.new known.borrow-matmul.new known.in-Ok-matmul.field-0 (known.matmul.ensures.product known.in-Ok-matmul.field-0 known.in-Ok-matmul.is)))
+      (planes-longer known.in-Ok-matmul.field-0 known.in-Ok-patches.field-0 known.args.count known.borrow-matmul.new known.borrow-planes.new known.in-Ok-planes.field-0 (known.planes.ensures.recorded known.in-Ok-planes.field-0 known.in-Ok-planes.is))) (unchanged known.borrow-planes.new known.args.tape.new (known.combine.ensures.kept error is))
+
+top-of-longer : (x : ℕ) (count : ℕ) (size : ℕ) (step : ℕ) (old new : Tape) (at : ℕ) → specs.TopOf x count size step old new at → specs.Longer old new
+top-of-longer x count size step old new at (t1, t2, t3, parts, rows, tops, s1, s2, s3, s4) =
+    longer old t3 new
+      (longer old t2 t3
+      (longer old t1 t2
+      (patches-longer x size size step old t1 parts s1)
+      (grown (Peaks 5 parts) (tape_specs.Picks Largest 5 parts t1.values) t1 t2 rows s2))
+      (grown (Peaks 4 rows) (tape_specs.Picks Largest 4 rows t2.values) t2 t3 tops s3))
+      (planes-longer tops parts count t3 new at s4)
+
+pub top_of-returns-in-Err-2-clause-told : goal.top_of-returns-in-Err-2-clause-told-goal
+top_of-returns-in-Err-2-clause-told known =
+    inr (told-ok (specs.Unpatched known.args.x known.args.size known.args.size known.args.step known.args.tape.old) known.patches.result known.in-Ok.field-0 known.patches.ensures.told known.in-Ok.is, known.borrow-patches.new, known.in-Ok.field-0, known.patches.ensures.recorded known.in-Ok.field-0 known.in-Ok.is,
+      inl (known.in-Err-largest.field-0, told-err (tape_specs.Unadds 5 known.in-Ok.field-0 known.borrow-patches.new.values) known.largest.result known.in-Err-largest.field-0 known.largest.ensures.told known.in-Err-largest.is, refl))
+
+pub top_of-returns-in-Err-2-clause-kept : goal.top_of-returns-in-Err-2-clause-kept-goal
+top_of-returns-in-Err-2-clause-kept known _ _ =
+    ends known.args.tape.old known.borrow-largest.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-patches.new known.borrow-largest.new (patches-longer known.args.x known.args.size known.args.size known.args.step known.args.tape.old known.borrow-patches.new known.in-Ok.field-0 (known.patches.ensures.recorded known.in-Ok.field-0 known.in-Ok.is)) (unchanged known.borrow-patches.new known.borrow-largest.new (known.largest.ensures.kept known.in-Err-largest.field-0 known.in-Err-largest.is)))
+
+pub top_of-returns-in-Err-3-clause-told : goal.top_of-returns-in-Err-3-clause-told-goal
+top_of-returns-in-Err-3-clause-told known =
+    inr (told-ok (specs.Unpatched known.args.x known.args.size known.args.size known.args.step known.args.tape.old) known.patches.result known.in-Ok.field-0 known.patches.ensures.told known.in-Ok.is, known.borrow-patches.new, known.in-Ok.field-0, known.patches.ensures.recorded known.in-Ok.field-0 known.in-Ok.is,
+      inr (told-ok (tape_specs.Unadds 5 known.in-Ok.field-0 known.borrow-patches.new.values) known.largest.result known.in-Ok-largest.field-0 known.largest.ensures.told known.in-Ok-largest.is, known.borrow-largest.new, known.in-Ok-largest.field-0, known.largest.ensures.picked known.in-Ok-largest.field-0 known.in-Ok-largest.is,
+      inl (known.in-Err-largest-2.field-0, told-err (tape_specs.Unadds 4 known.in-Ok-largest.field-0 known.borrow-largest.new.values) known.largest-2.result known.in-Err-largest-2.field-0 known.largest-2.ensures.told known.in-Err-largest-2.is, refl)))
+
+pub top_of-returns-in-Err-3-clause-kept : goal.top_of-returns-in-Err-3-clause-kept-goal
+top_of-returns-in-Err-3-clause-kept known _ _ =
+    ends known.args.tape.old known.borrow-largest-2.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-largest.new known.borrow-largest-2.new (longer known.args.tape.old known.borrow-patches.new known.borrow-largest.new (patches-longer known.args.x known.args.size known.args.size known.args.step known.args.tape.old known.borrow-patches.new known.in-Ok.field-0 (known.patches.ensures.recorded known.in-Ok.field-0 known.in-Ok.is))
+      (grown (Peaks 5 known.in-Ok.field-0) (tape_specs.Picks Largest 5 known.in-Ok.field-0 known.borrow-patches.new.values) known.borrow-patches.new known.borrow-largest.new known.in-Ok-largest.field-0 (known.largest.ensures.picked known.in-Ok-largest.field-0 known.in-Ok-largest.is))) (unchanged known.borrow-largest.new known.borrow-largest-2.new (known.largest-2.ensures.kept known.in-Err-largest-2.field-0 known.in-Err-largest-2.is)))
+
+pub top_of-returns-clause-told : goal.top_of-returns-clause-told-goal
+top_of-returns-clause-told known =
+    told-map (specs.Unplaned known.in-Ok-largest-2.field-0 known.in-Ok.field-0 known.args.count known.borrow-largest-2.new) (specs.Untopped known.args.x known.args.count known.args.size known.args.step known.args.tape.old) known.planes.result
+      (λ fault bad. inr (told-ok (specs.Unpatched known.args.x known.args.size known.args.size known.args.step known.args.tape.old) known.patches.result known.in-Ok.field-0 known.patches.ensures.told known.in-Ok.is, known.borrow-patches.new, known.in-Ok.field-0, known.patches.ensures.recorded known.in-Ok.field-0 known.in-Ok.is,
+      inr (told-ok (tape_specs.Unadds 5 known.in-Ok.field-0 known.borrow-patches.new.values) known.largest.result known.in-Ok-largest.field-0 known.largest.ensures.told known.in-Ok-largest.is, known.borrow-largest.new, known.in-Ok-largest.field-0, known.largest.ensures.picked known.in-Ok-largest.field-0 known.in-Ok-largest.is,
+      inr (told-ok (tape_specs.Unadds 4 known.in-Ok-largest.field-0 known.borrow-largest.new.values) known.largest-2.result known.in-Ok-largest-2.field-0 known.largest-2.ensures.told known.in-Ok-largest-2.is, known.borrow-largest-2.new, known.in-Ok-largest-2.field-0, known.largest-2.ensures.picked known.in-Ok-largest-2.field-0 known.in-Ok-largest-2.is,
+      bad))))
+      known.planes.ensures.told
+
+pub top_of-returns-clause-kept : goal.top_of-returns-clause-kept-goal
+top_of-returns-clause-kept known error is =
+    longer known.args.tape.old known.borrow-largest-2.new known.args.tape.new (longer known.args.tape.old known.borrow-largest.new known.borrow-largest-2.new (longer known.args.tape.old known.borrow-patches.new known.borrow-largest.new (patches-longer known.args.x known.args.size known.args.size known.args.step known.args.tape.old known.borrow-patches.new known.in-Ok.field-0 (known.patches.ensures.recorded known.in-Ok.field-0 known.in-Ok.is))
+      (grown (Peaks 5 known.in-Ok.field-0) (tape_specs.Picks Largest 5 known.in-Ok.field-0 known.borrow-patches.new.values) known.borrow-patches.new known.borrow-largest.new known.in-Ok-largest.field-0 (known.largest.ensures.picked known.in-Ok-largest.field-0 known.in-Ok-largest.is)))
+      (grown (Peaks 4 known.in-Ok-largest.field-0) (tape_specs.Picks Largest 4 known.in-Ok-largest.field-0 known.borrow-largest.new.values) known.borrow-largest.new known.borrow-largest-2.new known.in-Ok-largest-2.field-0 (known.largest-2.ensures.picked known.in-Ok-largest-2.field-0 known.in-Ok-largest-2.is))) (known.planes.ensures.kept error is)
+
+mean-of-longer : (x : ℕ) (count : ℕ) (size : ℕ) (step : ℕ) (old new : Tape) (at : ℕ) → specs.MeanOf x count size step old new at → specs.Longer old new
+mean-of-longer x count size step old new at (t1, t2, t3, parts, rows, means, s1, s2, s3, s4) =
+    longer old t3 new
+      (longer old t2 t3
+      (longer old t1 t2
+      (patches-longer x size size step old t1 parts s1)
+      (mean-along-longer parts 5 size t1 t2 rows s2))
+      (mean-along-longer rows 4 size t2 t3 means s3))
+      (planes-longer means parts count t3 new at s4)
+
+pub mean_of-returns-in-Err-2-clause-told : goal.mean_of-returns-in-Err-2-clause-told-goal
+mean_of-returns-in-Err-2-clause-told known =
+    inr (told-ok (specs.Unpatched known.args.x known.args.size known.args.size known.args.step known.args.tape.old) known.patches.result known.in-Ok.field-0 known.patches.ensures.told known.in-Ok.is, known.borrow-patches.new, known.in-Ok.field-0, known.patches.ensures.recorded known.in-Ok.field-0 known.in-Ok.is,
+      inl (known.in-Err-mean_along.field-0, told-err (specs.Unmeant known.in-Ok.field-0 5 known.args.size known.borrow-patches.new) known.mean_along.result known.in-Err-mean_along.field-0 known.mean_along.ensures.told known.in-Err-mean_along.is, refl))
+
+pub mean_of-returns-in-Err-2-clause-kept : goal.mean_of-returns-in-Err-2-clause-kept-goal
+mean_of-returns-in-Err-2-clause-kept known _ _ =
+    ends known.args.tape.old known.borrow-mean_along.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-patches.new known.borrow-mean_along.new (patches-longer known.args.x known.args.size known.args.size known.args.step known.args.tape.old known.borrow-patches.new known.in-Ok.field-0 (known.patches.ensures.recorded known.in-Ok.field-0 known.in-Ok.is)) (known.mean_along.ensures.kept known.in-Err-mean_along.field-0 known.in-Err-mean_along.is))
+
+pub mean_of-returns-in-Err-3-clause-told : goal.mean_of-returns-in-Err-3-clause-told-goal
+mean_of-returns-in-Err-3-clause-told known =
+    inr (told-ok (specs.Unpatched known.args.x known.args.size known.args.size known.args.step known.args.tape.old) known.patches.result known.in-Ok.field-0 known.patches.ensures.told known.in-Ok.is, known.borrow-patches.new, known.in-Ok.field-0, known.patches.ensures.recorded known.in-Ok.field-0 known.in-Ok.is,
+      inr (told-ok (specs.Unmeant known.in-Ok.field-0 5 known.args.size known.borrow-patches.new) known.mean_along.result known.in-Ok-mean_along.field-0 known.mean_along.ensures.told known.in-Ok-mean_along.is, known.borrow-mean_along.new, known.in-Ok-mean_along.field-0, known.mean_along.ensures.recorded known.in-Ok-mean_along.field-0 known.in-Ok-mean_along.is,
+      inl (known.in-Err-mean_along-2.field-0, told-err (specs.Unmeant known.in-Ok-mean_along.field-0 4 known.args.size known.borrow-mean_along.new) known.mean_along-2.result known.in-Err-mean_along-2.field-0 known.mean_along-2.ensures.told known.in-Err-mean_along-2.is, refl)))
+
+pub mean_of-returns-in-Err-3-clause-kept : goal.mean_of-returns-in-Err-3-clause-kept-goal
+mean_of-returns-in-Err-3-clause-kept known _ _ =
+    ends known.args.tape.old known.borrow-mean_along-2.new known.args.tape.new known.end-tape (longer known.args.tape.old known.borrow-mean_along.new known.borrow-mean_along-2.new (longer known.args.tape.old known.borrow-patches.new known.borrow-mean_along.new (patches-longer known.args.x known.args.size known.args.size known.args.step known.args.tape.old known.borrow-patches.new known.in-Ok.field-0 (known.patches.ensures.recorded known.in-Ok.field-0 known.in-Ok.is))
+      (mean-along-longer known.in-Ok.field-0 5 known.args.size known.borrow-patches.new known.borrow-mean_along.new known.in-Ok-mean_along.field-0 (known.mean_along.ensures.recorded known.in-Ok-mean_along.field-0 known.in-Ok-mean_along.is))) (known.mean_along-2.ensures.kept known.in-Err-mean_along-2.field-0 known.in-Err-mean_along-2.is))
+
+pub mean_of-returns-clause-told : goal.mean_of-returns-clause-told-goal
+mean_of-returns-clause-told known =
+    told-map (specs.Unplaned known.in-Ok-mean_along-2.field-0 known.in-Ok.field-0 known.args.count known.borrow-mean_along-2.new) (specs.Unmean_of known.args.x known.args.count known.args.size known.args.step known.args.tape.old) known.planes.result
+      (λ fault bad. inr (told-ok (specs.Unpatched known.args.x known.args.size known.args.size known.args.step known.args.tape.old) known.patches.result known.in-Ok.field-0 known.patches.ensures.told known.in-Ok.is, known.borrow-patches.new, known.in-Ok.field-0, known.patches.ensures.recorded known.in-Ok.field-0 known.in-Ok.is,
+      inr (told-ok (specs.Unmeant known.in-Ok.field-0 5 known.args.size known.borrow-patches.new) known.mean_along.result known.in-Ok-mean_along.field-0 known.mean_along.ensures.told known.in-Ok-mean_along.is, known.borrow-mean_along.new, known.in-Ok-mean_along.field-0, known.mean_along.ensures.recorded known.in-Ok-mean_along.field-0 known.in-Ok-mean_along.is,
+      inr (told-ok (specs.Unmeant known.in-Ok-mean_along.field-0 4 known.args.size known.borrow-mean_along.new) known.mean_along-2.result known.in-Ok-mean_along-2.field-0 known.mean_along-2.ensures.told known.in-Ok-mean_along-2.is, known.borrow-mean_along-2.new, known.in-Ok-mean_along-2.field-0, known.mean_along-2.ensures.recorded known.in-Ok-mean_along-2.field-0 known.in-Ok-mean_along-2.is,
+      bad))))
+      known.planes.ensures.told
+
+pub mean_of-returns-clause-kept : goal.mean_of-returns-clause-kept-goal
+mean_of-returns-clause-kept known error is =
+    longer known.args.tape.old known.borrow-mean_along-2.new known.args.tape.new (longer known.args.tape.old known.borrow-mean_along.new known.borrow-mean_along-2.new (longer known.args.tape.old known.borrow-patches.new known.borrow-mean_along.new (patches-longer known.args.x known.args.size known.args.size known.args.step known.args.tape.old known.borrow-patches.new known.in-Ok.field-0 (known.patches.ensures.recorded known.in-Ok.field-0 known.in-Ok.is))
+      (mean-along-longer known.in-Ok.field-0 5 known.args.size known.borrow-patches.new known.borrow-mean_along.new known.in-Ok-mean_along.field-0 (known.mean_along.ensures.recorded known.in-Ok-mean_along.field-0 known.in-Ok-mean_along.is)))
+      (mean-along-longer known.in-Ok-mean_along.field-0 4 known.args.size known.borrow-mean_along.new known.borrow-mean_along-2.new known.in-Ok-mean_along-2.field-0 (known.mean_along-2.ensures.recorded known.in-Ok-mean_along-2.field-0 known.in-Ok-mean_along-2.is))) (known.planes.ensures.kept error is)
+
+
+pub pad-returns-in-None-clause-kept : goal.pad-returns-in-None-clause-kept-goal
+pad-returns-in-None-clause-kept known _ _ =
+    stayed known.args.tape.old known.args.tape.new known.end-tape
+
+pub pad-returns-then-axis-len-clause-kept : goal.pad-returns-then-axis-len-clause-kept-goal
+pad-returns-then-axis-len-clause-kept known _ _ =
+    stayed known.args.tape.old known.args.tape.new known.end-tape
+
+pub pad-returns-else-checked_add-clause-kept : goal.pad-returns-else-checked_add-clause-kept-goal
+pad-returns-else-checked_add-clause-kept known _ _ =
+    stayed known.args.tape.old known.args.tape.new known.end-tape
+
+pub pad-returns-else-checked_add-2-clause-kept : goal.pad-returns-else-checked_add-2-clause-kept-goal
+pad-returns-else-checked_add-2-clause-kept known _ _ =
+    stayed known.args.tape.old known.args.tape.new known.end-tape
+
+pub pad-returns-else-checked_add-clause-told : goal.pad-returns-else-checked_add-clause-told-goal
+pad-returns-else-checked_add-clause-told known =
+    let table = known.in-Some.field-0.now in
+    let table-is = found known.args.tape.old.values known.args.x known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let axis = known.args.axis in
+    let to-is : known.to_vec-to.result ≡ table.shape = all_equal same-number _ _ known.to_vec-to.ensures.value ∙ known.shape.ensures.value in
+    let less : axis < length table.shape =
+      let long = known.len.ensures.value ∙ ap length to-is in let test = known.if-axis-len.is in omega only (long, test) in
+    let size-is : known.element-value.value ≡ get_or table.shape axis 0 =
+      sym (read known.deref.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) (known.deref.ensures.value ∙ to-is) in
+    let bits = known.wide_words.address_space in
+    let much : 2 ^ 64 ≤ known.args.before + known.element-value.value =
+      let value = known.checked_add-end.ensures.value in let none = known.in-None-checked_add.is in grind (value, none, bits, known.target-width) in
+    inr (at_bound known.args.tape.old.values known.args.x table-is, (table, table-is, inr (less, inl ((λ few. omega only (few, much, size-is)), refl))))
+
+pub pad-returns-else-checked_add-2-clause-told : goal.pad-returns-else-checked_add-2-clause-told-goal
+pad-returns-else-checked_add-2-clause-told known =
+    let table = known.in-Some.field-0.now in
+    let table-is = found known.args.tape.old.values known.args.x known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let axis = known.args.axis in
+    let to-is : known.to_vec-to.result ≡ table.shape = all_equal same-number _ _ known.to_vec-to.ensures.value ∙ known.shape.ensures.value in
+    let less : axis < length table.shape =
+      let long = known.len.ensures.value ∙ ap length to-is in let test = known.if-axis-len.is in omega only (long, test) in
+    let size-is : known.element-value.value ≡ get_or table.shape axis 0 =
+      sym (read known.deref.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) (known.deref.ensures.value ∙ to-is) in
+    let bits = known.wide_words.address_space in
+    let end : (known.args.before + known.element-value.value < 2 ^ 64) × (known.in-Some-checked_add.field-0 ≡ known.args.before + known.element-value.value) =
+      let value = known.checked_add-end.ensures.value in let is = known.in-Some-checked_add.is in grind (value, is, bits, known.target-width) in
+    let end-is : known.in-Some-checked_add.field-0 ≡ known.args.before + get_or table.shape axis 0 = end.1 ∙ ap (λ it. known.args.before + it) size-is in
+    let much : 2 ^ 64 ≤ known.in-Some-checked_add.field-0 + known.args.after =
+      let value = known.checked_add-len.ensures.value in let none = known.in-None-checked_add-2.is in grind (value, none, bits, known.target-width) in
+    inr (at_bound known.args.tape.old.values known.args.x table-is, (table, table-is, inr (less, inl ((λ few. omega only (few, much, end-is)), refl))))
+
+shape-same : (P : ℕ → List ℕ → Type 0) (a b : ℕ) (c d : List ℕ) → a ≡ b → c ≡ d → P a c → P b d
+shape-same P a b c d one two is = subst (λ x. P x d) one (subst (P a) two is)
+
+pub pad-returns-clause-recorded : goal.pad-returns-clause-recorded-goal
+pad-returns-clause-recorded known at is =
+    let table = known.in-Some.field-0.now in
+    let table-is = found known.args.tape.old.values known.args.x known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let axis = known.args.axis in
+    let to-is : known.to_vec-to.result ≡ table.shape = all_equal same-number _ _ known.to_vec-to.ensures.value ∙ known.shape.ensures.value in
+    let less : axis < length table.shape =
+      let long = known.len.ensures.value ∙ ap length to-is in let test = known.if-axis-len.is in omega only (long, test) in
+    let size-is : known.element-value.value ≡ get_or table.shape axis 0 =
+      sym (read known.deref.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) (known.deref.ensures.value ∙ to-is) in
+    let bits = known.wide_words.address_space in
+    let end : (known.args.before + known.element-value.value < 2 ^ 64) × (known.in-Some-checked_add.field-0 ≡ known.args.before + known.element-value.value) =
+      let value = known.checked_add-end.ensures.value in let is = known.in-Some-checked_add.is in grind (value, is, bits, known.target-width) in
+    let end-is : known.in-Some-checked_add.field-0 ≡ known.args.before + get_or table.shape axis 0 = end.1 ∙ ap (λ it. known.args.before + it) size-is in
+    let last : (known.in-Some-checked_add.field-0 + known.args.after < 2 ^ 64) × (known.in-Some-checked_add-2.field-0 ≡ known.in-Some-checked_add.field-0 + known.args.after) =
+      let value = known.checked_add-len.ensures.value in let is = known.in-Some-checked_add-2.is in grind (value, is, bits, known.target-width) in
+    let last-is : known.in-Some-checked_add-2.field-0 ≡ known.args.before + get_or table.shape axis 0 + known.args.after =
+      last.1 ∙ ap (λ it. it + known.args.after) end-is in
+    let shape-is : known.borrow-deref_mut.new ≡ set table.shape axis (known.args.before + get_or table.shape axis 0 + known.args.after) =
+      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap₂ (λ x y. set x axis y) (known.deref_mut.ensures.before ∙ to-is) last-is in
+    (table, table-is, less, shape-same (λ end to. tape_specs.Recorded (Pads axis known.args.before end 1 known.args.x) (tape_specs.Unslices axis known.args.before end 1 to known.args.x known.args.tape.old.values)
+        known.args.tape.old.steps known.args.tape.old.values known.args.tape.new.steps known.args.tape.new.values at)
+      known.in-Some-checked_add.field-0 (known.args.before + get_or table.shape axis 0) known.borrow-deref_mut.new
+      (set table.shape axis (known.args.before + get_or table.shape axis 0 + known.args.after)) end-is shape-is (known.unslice.ensures.restored at is))
+
+pub pad-returns-clause-told : goal.pad-returns-clause-told-goal
+pad-returns-clause-told known =
+    let table = known.in-Some.field-0.now in
+    let table-is = found known.args.tape.old.values known.args.x known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let axis = known.args.axis in
+    let to-is : known.to_vec-to.result ≡ table.shape = all_equal same-number _ _ known.to_vec-to.ensures.value ∙ known.shape.ensures.value in
+    let less : axis < length table.shape =
+      let long = known.len.ensures.value ∙ ap length to-is in let test = known.if-axis-len.is in omega only (long, test) in
+    let size-is : known.element-value.value ≡ get_or table.shape axis 0 =
+      sym (read known.deref.result.now axis known.element-value.value known.element-value.is)
+        ∙ ap (λ it. get_or it axis 0) (known.deref.ensures.value ∙ to-is) in
+    let bits = known.wide_words.address_space in
+    let end : (known.args.before + known.element-value.value < 2 ^ 64) × (known.in-Some-checked_add.field-0 ≡ known.args.before + known.element-value.value) =
+      let value = known.checked_add-end.ensures.value in let is = known.in-Some-checked_add.is in grind (value, is, bits, known.target-width) in
+    let end-is : known.in-Some-checked_add.field-0 ≡ known.args.before + get_or table.shape axis 0 = end.1 ∙ ap (λ it. known.args.before + it) size-is in
+    let last : (known.in-Some-checked_add.field-0 + known.args.after < 2 ^ 64) × (known.in-Some-checked_add-2.field-0 ≡ known.in-Some-checked_add.field-0 + known.args.after) =
+      let value = known.checked_add-len.ensures.value in let is = known.in-Some-checked_add-2.is in grind (value, is, bits, known.target-width) in
+    let last-is : known.in-Some-checked_add-2.field-0 ≡ known.args.before + get_or table.shape axis 0 + known.args.after =
+      last.1 ∙ ap (λ it. it + known.args.after) end-is in
+    let shape-is : known.borrow-deref_mut.new ≡ set table.shape axis (known.args.before + get_or table.shape axis 0 + known.args.after) =
+      sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap₂ (λ x y. set x axis y) (known.deref_mut.ensures.before ∙ to-is) last-is in
+    told-map (tape_specs.Ununslices axis known.args.before known.in-Some-checked_add.field-0 1 known.borrow-deref_mut.new known.args.x known.args.tape.old.values)
+      (specs.Unpadded known.args.x axis known.args.before known.args.after known.args.tape.old) known.unslice.result
+      (λ fault bad. inr (at_bound known.args.tape.old.values known.args.x table-is, (table, table-is, inr (less, inr (let few = last.0 in let it : known.args.before + get_or table.shape axis 0 + known.args.after < 2 ^ 64 = omega only (few, end-is) in it,
+        shape-same (λ end to. tape_specs.Ununslices axis known.args.before end 1 to known.args.x known.args.tape.old.values fault)
+          known.in-Some-checked_add.field-0 (known.args.before + get_or table.shape axis 0) known.borrow-deref_mut.new
+      (set table.shape axis (known.args.before + get_or table.shape axis 0 + known.args.after)) end-is shape-is bad)))))
+      known.unslice.ensures.told
+
+pub pad-returns-clause-kept : goal.pad-returns-clause-kept-goal
+pad-returns-clause-kept known error is =
+    unchanged known.args.tape.old known.args.tape.new (known.unslice.ensures.kept error is)
+
+pub flatten-returns-in-None-clause-kept : goal.flatten-returns-in-None-clause-kept-goal
+flatten-returns-in-None-clause-kept known _ _ =
+    stayed known.args.tape.old known.args.tape.new known.end-tape
+
+pub flatten-returns-then-split-len-clause-kept : goal.flatten-returns-then-split-len-clause-kept-goal
+flatten-returns-then-split-len-clause-kept known _ _ =
+    stayed known.args.tape.old known.args.tape.new known.end-tape
+
+pub flatten-returns-else-count-clause-kept : goal.flatten-returns-else-count-clause-kept-goal
+flatten-returns-else-count-clause-kept known _ _ =
+    stayed known.args.tape.old known.args.tape.new known.end-tape
+
+pub flatten-returns-else-count-2-clause-kept : goal.flatten-returns-else-count-2-clause-kept-goal
+flatten-returns-else-count-2-clause-kept known _ _ =
+    stayed known.args.tape.old known.args.tape.new known.end-tape
+
+pub flatten-returns-else-count-clause-told : goal.flatten-returns-else-count-clause-told-goal
+flatten-returns-else-count-clause-told known =
+    let table = known.in-Some.field-0.now in
+    let table-is = found known.args.tape.old.values known.args.x known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let split = known.args.split in
+    let shape-is = known.shape-shape.ensures.value in
+    let less : split ≤ length table.shape =
+      let long = known.len.ensures.value ∙ ap length shape-is in let test = known.if-split-len.is in omega only (long, test) in
+    let front-is : known.split_at-front.result.0.now ≡ take split table.shape = known.split_at-front.ensures.front ∙ ap (take split) shape-is in
+    let rest-is : known.split_at-front.result.1.now ≡ drop split table.shape = known.split_at-front.ensures.rest ∙ ap (drop split) shape-is in
+    inr (at_bound known.args.tape.old.values known.args.x table-is, (table, table-is, inr (less, inl ((λ ok. uncounted (take split table.shape) known.split_at-front.result.0.now known.count-rows.result front-is
+      known.count-rows.ensures.told known.in-None-count.is ok.0), refl))))
+
+pub flatten-returns-else-count-2-clause-told : goal.flatten-returns-else-count-2-clause-told-goal
+flatten-returns-else-count-2-clause-told known =
+    let table = known.in-Some.field-0.now in
+    let table-is = found known.args.tape.old.values known.args.x known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let split = known.args.split in
+    let shape-is = known.shape-shape.ensures.value in
+    let less : split ≤ length table.shape =
+      let long = known.len.ensures.value ∙ ap length shape-is in let test = known.if-split-len.is in omega only (long, test) in
+    let front-is : known.split_at-front.result.0.now ≡ take split table.shape = known.split_at-front.ensures.front ∙ ap (take split) shape-is in
+    let rest-is : known.split_at-front.result.1.now ≡ drop split table.shape = known.split_at-front.ensures.rest ∙ ap (drop split) shape-is in
+    inr (at_bound known.args.tape.old.values known.args.x table-is, (table, table-is, inr (less, inl ((λ ok. uncounted (drop split table.shape) known.split_at-front.result.1.now known.count-cells.result rest-is
+      known.count-cells.ensures.told known.in-None-count-2.is ok.1), refl))))
+
+pub flatten-returns-clause-kept : goal.flatten-returns-clause-kept-goal
+flatten-returns-clause-kept known error is =
+    unchanged known.args.tape.old known.args.tape.new (known.reshape.ensures.kept error is)
+
+pub planes-returns-in-None-clause-kept : goal.planes-returns-in-None-clause-kept-goal
+planes-returns-in-None-clause-kept known _ _ =
+    stayed known.args.tape.old known.args.tape.new known.end-tape
+
+pub planes-returns-then-len-lt3-clause-kept : goal.planes-returns-then-len-lt3-clause-kept-goal
+planes-returns-then-len-lt3-clause-kept known _ _ =
+    stayed known.args.tape.old known.args.tape.new known.end-tape
+
+pub planes-returns-clause-told : goal.planes-returns-clause-told-goal
+planes-returns-clause-told known =
+    let table = known.in-Some.field-0.now in
+    let table-is = found known.args.tape.old.values known.args.parts known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let shape-is = known.shape-shape.ensures.value in
+    let some : 3 ≤ length table.shape =
+      let long = known.len.ensures.value ∙ ap length shape-is in let test = known.if-len-lt3.is in omega only (long, test) in
+    let to-is : known.borrow-push.new ≡ take 3 table.shape ++ known.args.last ∷ [] =
+      known.push.ensures.value ∙ ap (λ it. it ++ known.args.last ∷ []) (all_equal same-number _ _ known.to_vec-to.ensures.value ∙ known.split_at.ensures.front ∙ ap (take 3) shape-is) in
+    told-map (specs.Unbacked known.args.x known.borrow-push.new known.args.tape.old) (specs.Unplaned known.args.x known.args.parts known.args.last known.args.tape.old) known.channels_back.result
+      (λ fault bad. inr (at_bound known.args.tape.old.values known.args.parts table-is, (table, table-is, inr (some, subst (λ to. specs.Unbacked known.args.x to known.args.tape.old fault) to-is bad))))
+      known.channels_back.ensures.told
+
+pub conv2d-returns-in-None-clause-kept : goal.conv2d-returns-in-None-clause-kept-goal
+conv2d-returns-in-None-clause-kept known _ _ =
+    stayed known.args.tape.old known.args.tape.new known.end-tape
+
+pub conv2d-returns-in-None-2-clause-kept : goal.conv2d-returns-in-None-2-clause-kept-goal
+conv2d-returns-in-None-2-clause-kept known _ _ =
+    stayed known.args.tape.old known.args.tape.new known.end-tape
+
+pub conv2d-returns-then-axes-ne4-clause-kept : goal.conv2d-returns-then-axes-ne4-clause-kept-goal
+conv2d-returns-then-axes-ne4-clause-kept known _ _ =
+    stayed known.args.tape.old known.args.tape.new known.end-tape
+
+pub conv2d-returns-then-len-ne4-clause-kept : goal.conv2d-returns-then-len-ne4-clause-kept-goal
+conv2d-returns-then-len-ne4-clause-kept known _ _ =
+    stayed known.args.tape.old known.args.tape.new known.end-tape
+
+pub conv2d-returns-then-axes-ne4-clause-told : goal.conv2d-returns-then-axes-ne4-clause-told-goal
+conv2d-returns-then-axes-ne4-clause-told known =
+    let images = known.in-Some.field-0.now in
+    let images-is = found known.args.tape.old.values known.args.x known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let filters = known.in-Some-value.field-0.now in
+    let filters-is = found known.args.tape.old.values known.args.weights known.value-2.result known.in-Some-value.field-0 known.value-2.ensures.value known.in-Some-value.is in
+    let image-long : known.len-axes.result ≡ length images.shape = known.len-axes.ensures.value ∙ ap length known.shape.ensures.value in
+    let shape-is = known.shape-shape.ensures.value in
+    let no = known.if-axes-ne4.is in
+    inr (at_bound known.args.tape.old.values known.args.x images-is, (images, images-is, inr (at_bound known.args.tape.old.values known.args.weights filters-is, (filters, filters-is, inl ((λ ok. no (image-long ∙ ok.0)), refl)))))
+
+pub conv2d-returns-then-len-ne4-clause-told : goal.conv2d-returns-then-len-ne4-clause-told-goal
+conv2d-returns-then-len-ne4-clause-told known =
+    let images = known.in-Some.field-0.now in
+    let images-is = found known.args.tape.old.values known.args.x known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let filters = known.in-Some-value.field-0.now in
+    let filters-is = found known.args.tape.old.values known.args.weights known.value-2.result known.in-Some-value.field-0 known.value-2.ensures.value known.in-Some-value.is in
+    let image-long : known.len-axes.result ≡ length images.shape = known.len-axes.ensures.value ∙ ap length known.shape.ensures.value in
+    let shape-is = known.shape-shape.ensures.value in
+    let long : known.len.result ≡ length filters.shape = known.len.ensures.value ∙ ap length shape-is in
+    let no = known.if-len-ne4.is in
+    inr (at_bound known.args.tape.old.values known.args.x images-is, (images, images-is, inr (at_bound known.args.tape.old.values known.args.weights filters-is, (filters, filters-is, inl ((λ ok. no (long ∙ ok.1)), refl)))))
+
+pub conv2d-returns-clause-recorded : goal.conv2d-returns-clause-recorded-goal
+conv2d-returns-clause-recorded known at is =
+    let images = known.in-Some.field-0.now in
+    let images-is = found known.args.tape.old.values known.args.x known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let filters = known.in-Some-value.field-0.now in
+    let filters-is = found known.args.tape.old.values known.args.weights known.value-2.result known.in-Some-value.field-0 known.value-2.ensures.value known.in-Some-value.is in
+    let image-long : known.len-axes.result ≡ length images.shape = known.len-axes.ensures.value ∙ ap length known.shape.ensures.value in
+    let shape-is = known.shape-shape.ensures.value in
+    let long : known.len.result ≡ length filters.shape = known.len.ensures.value ∙ ap length shape-is in
+    let ranks : (length images.shape ≡ 4) × (length filters.shape ≡ 4) = (sym image-long ∙ known.if-axes-ne4.is, sym long ∙ known.if-len-ne4.is) in
+    let count-is : known.element-shape.value ≡ get_or filters.shape 0 0 =
+      sym (read known.shape-shape.result.now 0 known.element-shape.value known.element-shape.is) ∙ ap (λ it. get_or it 0 0) shape-is in
+    let rows-is : known.element-shape-2.value ≡ get_or filters.shape 2 0 =
+      sym (read known.shape-shape.result.now 2 known.element-shape-2.value known.element-shape-2.is) ∙ ap (λ it. get_or it 2 0) shape-is in
+    let columns-is : known.element-shape-3.value ≡ get_or filters.shape 3 0 =
+      sym (read known.shape-shape.result.now 3 known.element-shape-3.value known.element-shape-3.is) ∙ ap (λ it. get_or it 3 0) shape-is in
+    (images, filters, images-is, filters-is, ranks.0, ranks.1,
+        subst (λ c. specs.Filtered known.args.x known.args.weights known.args.start c (get_or filters.shape 2 0) (get_or filters.shape 3 0) known.args.step known.args.edge known.args.tape.old known.args.tape.new at) count-is
+          (subst (λ r. specs.Filtered known.args.x known.args.weights known.args.start known.element-shape.value r (get_or filters.shape 3 0) known.args.step known.args.edge known.args.tape.old known.args.tape.new at) rows-is
+            (subst (λ c. specs.Filtered known.args.x known.args.weights known.args.start known.element-shape.value known.element-shape-2.value c known.args.step known.args.edge known.args.tape.old known.args.tape.new at) columns-is (known.filtered.ensures.recorded at is))))
+
+pub conv2d-returns-clause-told : goal.conv2d-returns-clause-told-goal
+conv2d-returns-clause-told known =
+    let images = known.in-Some.field-0.now in
+    let images-is = found known.args.tape.old.values known.args.x known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let filters = known.in-Some-value.field-0.now in
+    let filters-is = found known.args.tape.old.values known.args.weights known.value-2.result known.in-Some-value.field-0 known.value-2.ensures.value known.in-Some-value.is in
+    let image-long : known.len-axes.result ≡ length images.shape = known.len-axes.ensures.value ∙ ap length known.shape.ensures.value in
+    let shape-is = known.shape-shape.ensures.value in
+    let long : known.len.result ≡ length filters.shape = known.len.ensures.value ∙ ap length shape-is in
+    let ranks : (length images.shape ≡ 4) × (length filters.shape ≡ 4) = (sym image-long ∙ known.if-axes-ne4.is, sym long ∙ known.if-len-ne4.is) in
+    let count-is : known.element-shape.value ≡ get_or filters.shape 0 0 =
+      sym (read known.shape-shape.result.now 0 known.element-shape.value known.element-shape.is) ∙ ap (λ it. get_or it 0 0) shape-is in
+    let rows-is : known.element-shape-2.value ≡ get_or filters.shape 2 0 =
+      sym (read known.shape-shape.result.now 2 known.element-shape-2.value known.element-shape-2.is) ∙ ap (λ it. get_or it 2 0) shape-is in
+    let columns-is : known.element-shape-3.value ≡ get_or filters.shape 3 0 =
+      sym (read known.shape-shape.result.now 3 known.element-shape-3.value known.element-shape-3.is) ∙ ap (λ it. get_or it 3 0) shape-is in
+    told-map (specs.Unfiltered known.args.x known.args.weights known.args.start known.element-shape.value known.element-shape-2.value known.element-shape-3.value known.args.step known.args.edge known.args.tape.old)
+      (specs.Unconvolved known.args.x known.args.weights known.args.start known.args.step known.args.edge known.args.tape.old) known.filtered.result
+      (λ fault bad. inr (at_bound known.args.tape.old.values known.args.x images-is, (images, images-is, inr (at_bound known.args.tape.old.values known.args.weights filters-is, (filters, filters-is, inr (ranks,
+        subst (λ c. specs.Unfiltered known.args.x known.args.weights known.args.start c (get_or filters.shape 2 0) (get_or filters.shape 3 0) known.args.step known.args.edge known.args.tape.old fault) count-is
+          (subst (λ r. specs.Unfiltered known.args.x known.args.weights known.args.start known.element-shape.value r (get_or filters.shape 3 0) known.args.step known.args.edge known.args.tape.old fault) rows-is
+            (subst (λ c. specs.Unfiltered known.args.x known.args.weights known.args.start known.element-shape.value known.element-shape-2.value c known.args.step known.args.edge known.args.tape.old fault) columns-is bad))))))))
+      known.filtered.ensures.told
+
+pub max_pool2d-returns-in-None-clause-kept : goal.max_pool2d-returns-in-None-clause-kept-goal
+max_pool2d-returns-in-None-clause-kept known _ _ =
+    stayed known.args.tape.old known.args.tape.new known.end-tape
+
+pub max_pool2d-returns-then-len-ne4-clause-kept : goal.max_pool2d-returns-then-len-ne4-clause-kept-goal
+max_pool2d-returns-then-len-ne4-clause-kept known _ _ =
+    stayed known.args.tape.old known.args.tape.new known.end-tape
+
+pub max_pool2d-returns-clause-recorded : goal.max_pool2d-returns-clause-recorded-goal
+max_pool2d-returns-clause-recorded known at is =
+    let images = known.in-Some.field-0.now in
+    let images-is = found known.args.tape.old.values known.args.x known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let shape-is = known.shape-shape.ensures.value in
+    let four : length images.shape ≡ 4 = sym (known.len.ensures.value ∙ ap length shape-is) ∙ known.if-len-ne4.is in
+    let count-is : known.element-shape.value ≡ get_or images.shape 1 0 =
+      sym (read known.shape-shape.result.now 1 known.element-shape.value known.element-shape.is) ∙ ap (λ it. get_or it 1 0) shape-is in
+    (images, images-is, four, subst (λ c. specs.TopOf known.args.x c known.args.size known.args.step known.args.tape.old known.args.tape.new at) count-is (known.top_of.ensures.recorded at is))
+
+pub max_pool2d-returns-clause-told : goal.max_pool2d-returns-clause-told-goal
+max_pool2d-returns-clause-told known =
+    let images = known.in-Some.field-0.now in
+    let images-is = found known.args.tape.old.values known.args.x known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let shape-is = known.shape-shape.ensures.value in
+    let four : length images.shape ≡ 4 = sym (known.len.ensures.value ∙ ap length shape-is) ∙ known.if-len-ne4.is in
+    let count-is : known.element-shape.value ≡ get_or images.shape 1 0 =
+      sym (read known.shape-shape.result.now 1 known.element-shape.value known.element-shape.is) ∙ ap (λ it. get_or it 1 0) shape-is in
+    told-map (specs.Untopped known.args.x known.element-shape.value known.args.size known.args.step known.args.tape.old) (specs.Unpooled known.args.x known.args.size known.args.step known.args.tape.old) known.top_of.result
+      (λ fault bad. inr (at_bound known.args.tape.old.values known.args.x images-is, (images, images-is, inr (four, subst (λ c. specs.Untopped known.args.x c known.args.size known.args.step known.args.tape.old fault) count-is bad))))
+      known.top_of.ensures.told
+
+pub mean_pool2d-returns-in-None-clause-kept : goal.mean_pool2d-returns-in-None-clause-kept-goal
+mean_pool2d-returns-in-None-clause-kept known _ _ =
+    stayed known.args.tape.old known.args.tape.new known.end-tape
+
+pub mean_pool2d-returns-then-len-ne4-clause-kept : goal.mean_pool2d-returns-then-len-ne4-clause-kept-goal
+mean_pool2d-returns-then-len-ne4-clause-kept known _ _ =
+    stayed known.args.tape.old known.args.tape.new known.end-tape
+
+pub mean_pool2d-returns-clause-recorded : goal.mean_pool2d-returns-clause-recorded-goal
+mean_pool2d-returns-clause-recorded known at is =
+    let images = known.in-Some.field-0.now in
+    let images-is = found known.args.tape.old.values known.args.x known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let shape-is = known.shape-shape.ensures.value in
+    let four : length images.shape ≡ 4 = sym (known.len.ensures.value ∙ ap length shape-is) ∙ known.if-len-ne4.is in
+    let count-is : known.element-shape.value ≡ get_or images.shape 1 0 =
+      sym (read known.shape-shape.result.now 1 known.element-shape.value known.element-shape.is) ∙ ap (λ it. get_or it 1 0) shape-is in
+    (images, images-is, four, subst (λ c. specs.MeanOf known.args.x c known.args.size known.args.step known.args.tape.old known.args.tape.new at) count-is (known.mean_of.ensures.recorded at is))
+
+pub mean_pool2d-returns-clause-told : goal.mean_pool2d-returns-clause-told-goal
+mean_pool2d-returns-clause-told known =
+    let images = known.in-Some.field-0.now in
+    let images-is = found known.args.tape.old.values known.args.x known.value.result known.in-Some.field-0 known.value.ensures.value known.in-Some.is in
+    let shape-is = known.shape-shape.ensures.value in
+    let four : length images.shape ≡ 4 = sym (known.len.ensures.value ∙ ap length shape-is) ∙ known.if-len-ne4.is in
+    let count-is : known.element-shape.value ≡ get_or images.shape 1 0 =
+      sym (read known.shape-shape.result.now 1 known.element-shape.value known.element-shape.is) ∙ ap (λ it. get_or it 1 0) shape-is in
+    told-map (specs.Unmean_of known.args.x known.element-shape.value known.args.size known.args.step known.args.tape.old) (specs.Unmean_pooled known.args.x known.args.size known.args.step known.args.tape.old) known.mean_of.result
+      (λ fault bad. inr (at_bound known.args.tape.old.values known.args.x images-is, (images, images-is, inr (four, subst (λ c. specs.Unmean_of known.args.x c known.args.size known.args.step known.args.tape.old fault) count-is bad))))
+      known.mean_of.ensures.told

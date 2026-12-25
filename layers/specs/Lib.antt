@@ -1,8 +1,11 @@
-from Prim.Native.Nat use bit_or, bit_xor, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌^◌, ◌<◌
+from Prim.Native.Nat use bit_or, bit_xor, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.kernels.types use Add, Binary, Div, Exp, Largest, Ln, Mul, Sqrt, Sub, Sum, Unary
-from Rattle.tapes.specs use Adds, Combines, Maps, Multiplies, Reads, Recorded, Unadds, Uncombines, Unmapped, Unmultiplies
-from Rattle.tapes.types use Along, Cells, Fixed, Pairs, Product, Step, Tape
+from Rattle.tapes.specs use
+    Adds, Combines, Maps, Multiplies, Picks, Reads, Recorded, Reshapes, Turns, Unadds, Uncombines, Unmapped, Unmultiplies, Unreshapes, Unslices,
+    Unturns, Ununslices, Unwindows, Windows
+from Rattle.tapes.types use Along, Cells, Fixed, Pads, Pairs, Peaks, Product, Shaped, Step, Tape, Turned, Views
 from Rattle.tensors.specs use After, Combined, Counts, Folded, Folds, Passes, Unfolded, Unless
+from Rattle.shapes.specs use cells
 from Rattle.tensors.types use Error, Mismatch, Shape, Tensor
 from RattleIeee.Arithmetic use mul, sub
 from RattleIeee.Bits use of_bits
@@ -11,7 +14,7 @@ from RattleGenerated.Prelude use None, Option, Some
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64, neg
 from RattleIntegers.Integer use pos
-from native.List use get_elem?, get_or, length
+from native.List use drop, get_elem?, get_or, length, set, take
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
@@ -180,6 +183,184 @@ Uncrossed scores want old =
 -- The sums over the rows and the scores can be counted.
 abbrev pub Unshared : (shape : List ℕ) → Option Error → Type 0
 Unshared shape = Unless (1 < length shape) Mismatch (Unless (Folds 1 shape × Counts shape) Shape Passes)
+
+-- ---- Images
+
+abbrev pub Viewed : (axis size step a : ℕ) (old new : Tape) (at : ℕ) → Type 0
+Viewed axis size step a old new at =
+    Recorded (Views axis step a) (Windows axis size step a old.values) old.steps old.values new.steps new.values at
+
+abbrev pub Exchanged : (first second a : ℕ) (old new : Tape) (at : ℕ) → Type 0
+Exchanged first second a old new at =
+    Recorded (Turned first second a) (Turns first second a old.values) old.steps old.values new.steps new.values at
+
+abbrev pub Highest : (axis a : ℕ) (old new : Tape) (at : ℕ) → Type 0
+Highest axis a old new at = Recorded (Peaks axis a) (Picks Largest axis a old.values) old.steps old.values new.steps new.values at
+
+abbrev pub Reshaped : (shape : List ℕ) (a : ℕ) (old new : Tape) (at : ℕ) → Type 0
+Reshaped shape a old new at = Recorded (Shaped a) (Reshapes a shape old.values) old.steps old.values new.steps new.values at
+
+-- The array lies among zeros, `before` of them before it and `after` after it.
+abbrev pub PadOf : (table : Tensor) (x axis before after : ℕ) (old new : Tape) (at : ℕ) → Type 0
+PadOf table x axis before after old new at =
+    Recorded (Pads axis before (before + get_or table.shape axis 0) 1 x)
+      (Unslices axis before (before + get_or table.shape axis 0) 1 (set table.shape axis (before + get_or table.shape axis 0 + after)) x old.values)
+      old.steps old.values new.steps new.values at
+
+abbrev pub Padded : (x axis before after : ℕ) (old new : Tape) (at : ℕ) → Type 0
+Padded x axis before after old new at =
+    (table : Tensor) × (get_elem? old.values x ≡ Some table) × (axis < length table.shape) × PadOf table x axis before after old new at
+
+abbrev pub Unpadded : (x axis before after : ℕ) (old : Tape) → Option Error → Type 0
+Unpadded x axis before after old =
+    Reads x old.values (λ table.
+      Unless (axis < length table.shape) Mismatch
+        (Unless (before + get_or table.shape axis 0 + after < 2 ^ 64) Shape
+          (Ununslices axis before (before + get_or table.shape axis 0) 1 (set table.shape axis (before + get_or table.shape axis 0 + after)) x old.values)))
+
+-- A table with a row for each place of the first `split` axes.
+abbrev pub Flat : (x split : ℕ) (old new : Tape) (at : ℕ) → Type 0
+Flat x split old new at =
+    (table : Tensor) × (get_elem? old.values x ≡ Some table) × (split ≤ length table.shape)
+      × Reshaped (cells (take split table.shape) ∷ cells (drop split table.shape) ∷ []) x old new at
+
+abbrev pub Unflat : (x split : ℕ) (old : Tape) → Option Error → Type 0
+Unflat x split old =
+    Reads x old.values (λ table.
+      Unless (split ≤ length table.shape) Mismatch
+        (Unless (Counts (take split table.shape) × Counts (drop split table.shape)) Shape
+          (Unreshapes x (cells (take split table.shape) ∷ cells (drop split table.shape) ∷ []) old.values)))
+
+-- Windows along two axes, and then the channels after the places of the windows.
+abbrev pub Patches : (x : ℕ) (rows : ℕ) (columns : ℕ) (step : ℕ) (old new : Tape) (at : ℕ) → Type 0
+Patches x rows columns step old new at =
+    (t1 : Tape) × (t2 : Tape) × (t3 : Tape) × (tall : ℕ) × (wide : ℕ) × (turned : ℕ)
+      × Viewed 2 rows step x old t1 tall
+      × Viewed 3 columns step tall t1 t2 wide
+      × Exchanged 1 2 wide t2 t3 turned
+      × Exchanged 2 3 turned t3 new at
+
+abbrev pub Unpatched : (x : ℕ) (rows : ℕ) (columns : ℕ) (step : ℕ) (old : Tape) → Option Error → Type 0
+Unpatched x rows columns step old =
+    Then (Unwindows 2 rows step x old.values) (Viewed 2 rows step x old) (λ t1 tall.
+      Then (Unwindows 3 columns step tall t1.values) (Viewed 3 columns step tall t1) (λ t2 wide.
+        Then (Unturns 1 2 wide t2.values) (Exchanged 1 2 wide t2) (λ t3 turned.
+          Unturns 2 3 turned t3.values)))
+
+-- The array in the shape `to`, with its last of four axes moved to place 1.
+abbrev pub ChannelsBack : (x : ℕ) (to : List ℕ) (old new : Tape) (at : ℕ) → Type 0
+ChannelsBack x to old new at =
+    (t1 : Tape) × (t2 : Tape) × (table : ℕ) × (turned : ℕ)
+      × Reshaped to x old t1 table
+      × Exchanged 2 3 table t1 t2 turned
+      × Exchanged 1 2 turned t2 new at
+
+abbrev pub Unbacked : (x : ℕ) (to : List ℕ) (old : Tape) → Option Error → Type 0
+Unbacked x to old =
+    Then (Unreshapes x to old.values) (Reshaped to x old) (λ t1 table.
+      Then (Unturns 2 3 table t1.values) (Exchanged 2 3 table t1) (λ t2 turned.
+        Unturns 1 2 turned t2.values))
+
+-- The first three axes of the array at `parts`, and `last` channels at place 1.
+abbrev pub Planes : (x parts last : ℕ) (old new : Tape) (at : ℕ) → Type 0
+Planes x parts last old new at =
+    (table : Tensor) × (get_elem? old.values parts ≡ Some table) × (3 ≤ length table.shape)
+      × ChannelsBack x (take 3 table.shape ++ last ∷ []) old new at
+
+abbrev pub Unplaned : (x parts last : ℕ) (old : Tape) → Option Error → Type 0
+Unplaned x parts last old =
+    Reads parts old.values (λ table.
+      Unless (3 ≤ length table.shape) Mismatch (Unbacked x (take 3 table.shape ++ last ∷ []) old))
+
+-- Zeros around the images, then the windows as the rows of a table. Its product with
+-- the filters as columns has a cell for each window and filter. Last, `start` is added.
+abbrev pub Filtered : (x : ℕ) (weights : ℕ) (start : ℕ) (count : ℕ) (rows : ℕ) (columns : ℕ) (step : ℕ) (edge : ℕ) (old new : Tape) (at : ℕ) → Type 0
+Filtered x weights start count rows columns step edge old new at =
+    (t1 : Tape) × (t2 : Tape) × (t3 : Tape) × (t4 : Tape) × (t5 : Tape) × (t6 : Tape) × (t7 : Tape) × (t8 : Tape) × (tall : ℕ) × (wide : ℕ) × (parts : ℕ) × (table : ℕ) × (filters : ℕ) × (turned : ℕ) × (product : ℕ) × (planes : ℕ)
+      × Padded x 2 edge edge old t1 tall
+      × Padded tall 3 edge edge t1 t2 wide
+      × Patches wide rows columns step t2 t3 parts
+      × Flat parts 3 t3 t4 table
+      × Flat weights 1 t4 t5 filters
+      × Exchanged 0 1 filters t5 t6 turned
+      × Multiplied table turned t6 t7 product
+      × Planes product parts count t7 t8 planes
+      × Paired Add planes start t8 new at
+
+abbrev pub Unfiltered : (x : ℕ) (weights : ℕ) (start : ℕ) (count : ℕ) (rows : ℕ) (columns : ℕ) (step : ℕ) (edge : ℕ) (old : Tape) → Option Error → Type 0
+Unfiltered x weights start count rows columns step edge old =
+    Then (Unpadded x 2 edge edge old) (Padded x 2 edge edge old) (λ t1 tall.
+      Then (Unpadded tall 3 edge edge t1) (Padded tall 3 edge edge t1) (λ t2 wide.
+        Then (Unpatched wide rows columns step t2) (Patches wide rows columns step t2) (λ t3 parts.
+          Then (Unflat parts 3 t3) (Flat parts 3 t3) (λ t4 table.
+            Then (Unflat weights 1 t4) (Flat weights 1 t4) (λ t5 filters.
+              Then (Unturns 0 1 filters t5.values) (Exchanged 0 1 filters t5) (λ t6 turned.
+                Then (Unmultiplies table turned t6.values) (Multiplied table turned t6) (λ t7 product.
+                  Then (Unplaned product parts count t7) (Planes product parts count t7) (λ t8 planes.
+                    Uncombines planes start t8.values))))))))
+
+-- The images and the filters have four axes. The filters give their count and size.
+abbrev pub Conv2d : (x weights start step edge : ℕ) (old new : Tape) (at : ℕ) → Type 0
+Conv2d x weights start step edge old new at =
+    (images : Tensor) × (filters : Tensor) × (get_elem? old.values x ≡ Some images) × (get_elem? old.values weights ≡ Some filters)
+      × (length images.shape ≡ 4) × (length filters.shape ≡ 4)
+      × Filtered x weights start (get_or filters.shape 0 0) (get_or filters.shape 2 0) (get_or filters.shape 3 0) step edge old new at
+
+abbrev pub Unconvolved : (x weights start step edge : ℕ) (old : Tape) → Option Error → Type 0
+Unconvolved x weights start step edge old =
+    Reads x old.values (λ images. Reads weights old.values (λ filters.
+      Unless ((length images.shape ≡ 4) × (length filters.shape ≡ 4)) Mismatch
+        (Unfiltered x weights start (get_or filters.shape 0 0) (get_or filters.shape 2 0) (get_or filters.shape 3 0) step edge old)))
+
+-- The largest cell of each window, in images with `count` channels.
+abbrev pub TopOf : (x : ℕ) (count : ℕ) (size : ℕ) (step : ℕ) (old new : Tape) (at : ℕ) → Type 0
+TopOf x count size step old new at =
+    (t1 : Tape) × (t2 : Tape) × (t3 : Tape) × (parts : ℕ) × (rows : ℕ) × (tops : ℕ)
+      × Patches x size size step old t1 parts
+      × Highest 5 parts t1 t2 rows
+      × Highest 4 rows t2 t3 tops
+      × Planes tops parts count t3 new at
+
+abbrev pub Untopped : (x : ℕ) (count : ℕ) (size : ℕ) (step : ℕ) (old : Tape) → Option Error → Type 0
+Untopped x count size step old =
+    Then (Unpatched x size size step old) (Patches x size size step old) (λ t1 parts.
+      Then (Unadds 5 parts t1.values) (Highest 5 parts t1) (λ t2 rows.
+        Then (Unadds 4 rows t2.values) (Highest 4 rows t2) (λ t3 tops.
+          Unplaned tops parts count t3)))
+
+-- The mean of each window, in images with `count` channels.
+abbrev pub MeanOf : (x : ℕ) (count : ℕ) (size : ℕ) (step : ℕ) (old new : Tape) (at : ℕ) → Type 0
+MeanOf x count size step old new at =
+    (t1 : Tape) × (t2 : Tape) × (t3 : Tape) × (parts : ℕ) × (rows : ℕ) × (means : ℕ)
+      × Patches x size size step old t1 parts
+      × MeanAlong parts 5 size t1 t2 rows
+      × MeanAlong rows 4 size t2 t3 means
+      × Planes means parts count t3 new at
+
+abbrev pub Unmean_of : (x : ℕ) (count : ℕ) (size : ℕ) (step : ℕ) (old : Tape) → Option Error → Type 0
+Unmean_of x count size step old =
+    Then (Unpatched x size size step old) (Patches x size size step old) (λ t1 parts.
+      Then (Unmeant parts 5 size t1) (MeanAlong parts 5 size t1) (λ t2 rows.
+        Then (Unmeant rows 4 size t2) (MeanAlong rows 4 size t2) (λ t3 means.
+          Unplaned means parts count t3)))
+
+abbrev pub MaxPool2d : (x size step : ℕ) (old new : Tape) (at : ℕ) → Type 0
+MaxPool2d x size step old new at =
+    (images : Tensor) × (get_elem? old.values x ≡ Some images) × (length images.shape ≡ 4)
+      × TopOf x (get_or images.shape 1 0) size step old new at
+
+abbrev pub Unpooled : (x size step : ℕ) (old : Tape) → Option Error → Type 0
+Unpooled x size step old =
+    Reads x old.values (λ images. Unless (length images.shape ≡ 4) Mismatch (Untopped x (get_or images.shape 1 0) size step old))
+
+abbrev pub MeanPool2d : (x size step : ℕ) (old new : Tape) (at : ℕ) → Type 0
+MeanPool2d x size step old new at =
+    (images : Tensor) × (get_elem? old.values x ≡ Some images) × (length images.shape ≡ 4)
+      × MeanOf x (get_or images.shape 1 0) size step old new at
+
+abbrev pub Unmean_pooled : (x size step : ℕ) (old : Tape) → Option Error → Type 0
+Unmean_pooled x size step old =
+    Reads x old.values (λ images. Unless (length images.shape ≡ 4) Mismatch (Unmean_of x (get_or images.shape 1 0) size step old))
 
 -- ---- Random numbers
 
