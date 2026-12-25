@@ -26,6 +26,7 @@ A shape and its cells in row-major order. A shape without axes has one cell.
 | `scale_in_place(op, number, threads)` | `scale`, written over this array on up to `threads` threads |
 | `swap_axes(a, b)` | A copy with two axes exchanged. For a matrix, `swap_axes(0, 1)` is its transpose. `Error::Mismatch` if there is no such axis |
 | `slice(axis, start, end, step)` | A copy of the cells at `start`, `start + step` and so on before `end` on one axis. `Error::Mismatch` if there is no such axis, the range doesn't fit it, or the step is zero |
+| `unslice(axis, start, end, step, shape)` | The reverse of `slice`: an array of shape `shape` with these cells where `slice` would take them from, and zeros everywhere else. `Error::Mismatch` if such a slice of `shape` would have another shape |
 | `join(other, axis)` | This array and then the other along one axis. `Error::Mismatch` if there is no such axis or another axis differs |
 | `fold(op, axis)` | The cells along an axis folded into one. The axis stays, with length one, so the result broadcasts against the array. `Error::Mismatch` if there is no such axis |
 | `mean(axis)` | The sum along an axis over its length. The axis stays, with length one |
@@ -55,9 +56,11 @@ operations take and return places.
 | `combine(op, a, b)` | The place of `op` on each pair of cells, with broadcasting |
 | `matmul(a, b, threads)` | The place of a matrix product |
 | `sum(x, axis)` | The place of a sum along an axis. The axis stays, with length one |
+| `largest(x, axis)`, `smallest(x, axis)` | The place of the largest or smallest number along an axis. The axis stays, with length one. Cells that are equally large share the gradient equally |
 | `reshape(x, shape)` | The place of the same cells in another shape |
 | `swap_axes(x, a, b)` | The place of a copy with two axes exchanged |
 | `join(a, b, axis)` | The place of one array and then another along an axis |
+| `slice(x, axis, start, end, step)` | The place of a range of an axis, with a step |
 | `matmul_each(a, b, threads)` | The place of the products of each two matrices at the same place |
 | `value(place)` | The array at a place, or `None` |
 | `backward(place, threads)` | How the array at `place` changes with each array on the tape. It must have one cell, or the result is `Error::Shape`. A constant has `None`, and so does an array that it doesn't depend on |
@@ -65,7 +68,8 @@ operations take and return places.
 An operation gives the same errors as on `Tensor`, and `Error::Mismatch` for a
 place that doesn't exist. After an error, the tape is as it was. `Relu` and `Abs` have slope zero at zero, and
 comparisons have slope zero everywhere. When both cells are equal, `Max` and
-`Min` pass the whole change to the right one.
+`Min` pass the whole change to the right one. If a line holds only NaNs, its
+gradient through `largest` or `smallest` is NaN too.
 
 ## Layers and losses
 

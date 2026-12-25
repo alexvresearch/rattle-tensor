@@ -32,7 +32,7 @@ operation is proved as it is added.
 | Take the larger or smaller cell, or compare two arrays | `combine` |
 | Apply `exp`, `ln`, `tanh`, `sqrt`, `sigmoid` or `relu` to each cell | `map` |
 | Exchange two axes, or transpose a matrix | `swap_axes` |
-| Take a range of an axis, with a step | `slice` |
+| Take a range of an axis, with a step, or put it back | `slice`, `unslice` |
 | Join two arrays along an axis | `join` |
 | Take sums, extremes or means along an axis | `fold`, `mean` |
 | Fold all cells into one | `fold_all`, `sum` |
