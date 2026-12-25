@@ -31,9 +31,27 @@ fn network(inputs: &[Tensor], threads: usize) -> (Tape, usize) {
     (tape, total)
 }
 
-fn main() {
-    let inputs = [numbers(&[6, 3], 1), numbers(&[3, 4], 20), numbers(&[4], 50), numbers(&[4, 2], 70), numbers(&[6, 2], 90)];
-    let (tape, total) = network(&inputs, 1);
+/// Joined arrays and stacks of matrices. `a` is used in both.
+fn stacks(inputs: &[Tensor], threads: usize) -> (Tape, usize) {
+    let mut tape = Tape::new();
+    let (a, b, c) = (tape.input(inputs[0].clone()), tape.input(inputs[1].clone()), tape.input(inputs[2].clone()));
+    let wide = tape.join(a, b, 1).unwrap();
+    let made = tape.matmul_each(wide, c, threads).unwrap();
+    let made = tape.map(Unary::Tanh, made).unwrap();
+    let twice = tape.join(made, made, 0).unwrap();
+    let ends = tape.join(a, twice, 2);
+    assert_eq!(ends, Err(Error::Mismatch));
+    let squares = tape.combine(Binary::Mul, twice, twice).unwrap();
+    let mut total = tape.combine(Binary::Add, squares, twice).unwrap();
+    for axis in 0..3 {
+        total = tape.sum(total, axis).unwrap();
+    }
+    (tape, total)
+}
+
+/// Each gradient is near the slope that small steps give.
+fn check(inputs: &[Tensor], build: fn(&[Tensor], usize) -> (Tape, usize)) {
+    let (tape, total) = build(inputs, 1);
     let grads = tape.backward(total, 1).unwrap();
     assert_eq!(tape.backward(total, 4).unwrap(), grads);
     let step = 1e-6;
@@ -42,17 +60,24 @@ fn main() {
         assert_eq!(grad.shape(), input.shape());
         for i in 0..input.data().len() {
             let moved = |by: f64| {
-                let mut inputs = inputs.clone();
+                let mut inputs = inputs.to_vec();
                 let mut cells = input.data().to_vec();
                 cells[i] += by;
                 inputs[place] = Tensor::new(input.shape().to_vec(), cells).unwrap();
-                let (tape, total) = network(&inputs, 1);
+                let (tape, total) = build(&inputs, 1);
                 tape.value(total).unwrap().data()[0]
             };
             let slope = (moved(step) - moved(-step)) / (2.0 * step);
             assert!((slope - grad.data()[i]).abs() < 1e-6 * (1.0 + slope.abs()), "input {place}, cell {i}: {} against {slope}", grad.data()[i]);
         }
     }
+}
+
+fn main() {
+    check(&[numbers(&[2, 1, 3], 7), numbers(&[2, 3, 3], 31), numbers(&[2, 3, 2], 64)], stacks);
+    let inputs = [numbers(&[6, 3], 1), numbers(&[3, 4], 20), numbers(&[4], 50), numbers(&[4, 2], 70), numbers(&[6, 2], 90)];
+    check(&inputs, network);
+    let (tape, total) = network(&inputs, 1);
 
     // Following the gradient makes the loss smaller.
     let mut inputs = inputs;
@@ -113,6 +138,9 @@ fn main() {
     assert_eq!(tape.sum(one, 1), Err(Error::Mismatch));
     assert_eq!(tape.reshape(unused, vec![3]), Err(Error::Shape));
     assert_eq!(tape.swap_axes(unused, 0, 1), Err(Error::Mismatch));
+    assert_eq!(tape.join(unused, one, 1), Err(Error::Mismatch));
+    assert_eq!(tape.join(unused, 9, 0), Err(Error::Mismatch));
+    assert_eq!(tape.matmul_each(unused, one, 1), Err(Error::Mismatch));
     assert_eq!(tape.reshape(9, vec![3]), Err(Error::Mismatch));
     assert!(tape.value(9).is_none());
     println!("tapes ok");

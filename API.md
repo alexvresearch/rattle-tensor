@@ -57,6 +57,8 @@ operations take and return places.
 | `sum(x, axis)` | The place of a sum along an axis. The axis stays, with length one |
 | `reshape(x, shape)` | The place of the same cells in another shape |
 | `swap_axes(x, a, b)` | The place of a copy with two axes exchanged |
+| `join(a, b, axis)` | The place of one array and then another along an axis |
+| `matmul_each(a, b, threads)` | The place of the products of each two matrices at the same place |
 | `value(place)` | The array at a place, or `None` |
 | `backward(place, threads)` | How the array at `place` changes with each array on the tape. It must have one cell, or the result is `Error::Shape`. A constant has `None`, and so does an array that it doesn't depend on |
 
