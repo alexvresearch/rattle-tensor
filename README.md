@@ -244,7 +244,9 @@ written by hand for this network, without a tape:
 Convolution with 3 x 3 filters and pooling over 2 x 2 windows, on one thread, for
 8 images of 3 x 32 x 32 with 16 filters and 16 images of 16 x 32 x 32 with 32
 filters. NumPy's side is written by hand for each case, without a tape. NumPy is
-still faster at most of these, above all at the gradient of mean pooling:
+still faster at most of these, above all at the gradient of mean pooling. Unlike
+the other tables, this one comes from an Apple M4 Pro, where both sides run as
+x86-64 programs under translation. Don't compare its times with the others:
 
 | Operation | 8 images | NumPy | 16 images | NumPy |
 | --- | ---: | ---: | ---: | ---: |

@@ -1,0 +1,96 @@
+use crew::{Pool, Started};
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering::SeqCst;
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Maps `count` numbers, and checks the order and that each ran exactly once.
+fn check(pool: &Pool, count: usize, aside: bool) {
+    let inputs: Vec<usize> = (0..count).map(|i| i * 7919 % 1009).collect();
+    let runs: Vec<AtomicUsize> = (0..1009).map(|_| AtomicUsize::new(0)).collect();
+    let each = |input: &usize| {
+        runs[*input].fetch_add(1, SeqCst);
+        input * 3 + 1
+    };
+    let outputs = if aside { pool.map_aside(&inputs, each) } else { pool.map(&inputs, each) };
+    let right: Vec<usize> = inputs.iter().map(|input| input * 3 + 1).collect();
+    assert_eq!(outputs, right);
+    let mut expected = vec![0usize; 1009];
+    for input in &inputs { expected[*input] += 1; }
+    let seen: Vec<usize> = runs.iter().map(|run| run.load(SeqCst)).collect();
+    assert_eq!(seen, expected);
+}
+
+/// Whether `wanted` tasks were all running at one moment.
+fn meet(pool: &Pool, wanted: usize) -> bool {
+    let here = AtomicUsize::new(0);
+    let inputs: Vec<usize> = (0..wanted).collect();
+    let met = pool.map(&inputs, |_| {
+        here.fetch_add(1, SeqCst);
+        let start = Instant::now();
+        while here.load(SeqCst) < wanted {
+            if start.elapsed() > Duration::from_secs(20) { return false; }
+            thread::yield_now();
+        }
+        true
+    });
+    met.len() == wanted && met.iter().all(|one| *one)
+}
+
+fn main() {
+    let started = Started::new();
+
+    for threads in [0usize, 1, 2, 3, 8] {
+        let pool = Pool::noting(threads, &started);
+        assert_eq!(pool.threads(), threads.max(1));
+        for count in [0usize, 1, 2, 3, 7, 8, 9, 64, 1000, 10_007] { check(&pool, count, false); }
+        for count in [0usize, 1, 2, 9, 40] { check(&pool, count, true); }
+        assert!(meet(&pool, threads.max(1)));
+    }
+
+    // A pool grows, and never shrinks.
+    let pool = Pool::noting(2, &started);
+    pool.grow(5, &started);
+    assert_eq!(pool.threads(), 5);
+    assert!(meet(&pool, 5));
+    pool.grow(3, &started);
+    assert_eq!(pool.threads(), 5);
+    check(&pool, 1000, false);
+
+    // This one has no threads besides the caller, and can't grow.
+    let alone = pool.alone();
+    assert_eq!(alone.threads(), 1);
+    alone.grow(4, &started);
+    assert_eq!(alone.threads(), 1);
+    check(&alone, 1000, false);
+
+    // A task may use the pool that runs it.
+    let rows: Vec<usize> = (0..40).collect();
+    let sums = pool.map(&rows, |row| {
+        let cells: Vec<usize> = (0..50).map(|cell| row * 50 + cell).collect();
+        pool.map(&cells, |cell| cell * 2).iter().sum::<usize>()
+    });
+    let right: Vec<usize> = rows.iter().map(|row| (0..50).map(|cell| (row * 50 + cell) * 2).sum()).collect();
+    assert_eq!(sums, right);
+
+    // Several callers share one pool, with pauses in which its threads fall asleep.
+    thread::scope(|scope| {
+        for caller in 0..6usize {
+            let pool = &pool;
+            scope.spawn(move || {
+                for turn in 0..200usize {
+                    check(pool, 1 + (caller * 31 + turn * 17) % 300, false);
+                    thread::sleep(Duration::from_micros((turn * 37 % 800) as u64));
+                }
+            });
+        }
+    });
+
+    // A pool may go while its threads look for work, or after they fell asleep.
+    for turn in 0..60u64 {
+        let brief = Pool::noting(4, &started);
+        check(&brief, 100, false);
+        thread::sleep(Duration::from_micros(turn % 3 * 600));
+    }
+    println!("crew ok");
+}
