@@ -89,3 +89,16 @@ rattle_library(
 
 Point the `rattle` module override at the `rattle` folder of the
 upstream checkout.
+
+## Use the contracts in a proof
+
+The target above lets you call `svd` and `eigen` from a proved library.
+If your own contracts name terms from another crate, Bazel needs that
+crate as a direct dependency too. For example, to state how the values
+are ordered with `Rattle.solving.specs` and describe errors with
+`Rattle.tensors.specs`, add these two entries to `deps`.
+
+```starlark
+"@rattle_tensor//solving:solving",
+"@rattle_tensor//tensors:tensors",
+```
