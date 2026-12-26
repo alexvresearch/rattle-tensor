@@ -10,7 +10,7 @@ ghost { use Rattle.gradients.specs as grad_specs };
 ghost { use Rattle.tapes.specs as specs };
 ghost { use Rattle.tensors.specs as tensor_specs };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
-ghost { from Rattle.tapes.types use Along, Cells, Cuts, Determines, Fixed, Input, Inverts, Joins, Matrices, Pads, Pairs, Peaks, Product, Shaped, Solves, Turned, Views };
+ghost { from Rattle.tapes.types use Along, Cells, Cuts, Determines, Fixed, Input, Inverts, Joins, Matrices, Pads, Pairs, Peaks, Product, Shaped, Solves, Turned, Values, Views };
 ghost { from Rattle.kernels.types use Largest, Smallest };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from native.List use get_elem?, length, replicate, set };
@@ -50,6 +50,9 @@ pub enum Step {
     Solves(usize, usize),
     Inverts(usize),
     Determines(usize),
+    /// The singular values or eigenvalues of an array, and then the arrays of the
+    /// left and right vectors that belong to them.
+    Values(usize, usize, usize),
 }
 
 /// Arrays in the order that they were made, and how.
@@ -336,6 +339,40 @@ impl Tape {
         Ok(self.record(Step::Determines(x), made))
     }
 
+    /// The singular values of the matrix at `x`, largest first. The left and right
+    /// vectors are recorded before them, as constants.
+    pub fn singular_values(&mut self, x: usize) -> Result<usize, Error>
+        ensures parted {
+            (at : _) → result ≡ Ok at
+              → specs.Parts x self.old.steps self.old.values self.new.steps self.new.values at
+        }
+        ensures told { tensor_specs.Told (specs.Unparts x self.old.values) result }
+        ensures kept { (error : _) → result ≡ Err error → (self.new.steps ≡ self.old.steps) × (self.new.values ≡ self.old.values) }
+    {
+        let Some(x_value) = self.values.get(x) else { return Err(Error::Mismatch); };
+        let (left, made, right) = match solving::svd(x_value) { Ok(it) => it, Err(error) => return Err(error) };
+        let first = self.record(Step::Fixed, left);
+        let second = self.record(Step::Fixed, right);
+        Ok(self.record(Step::Values(x, first, second), made))
+    }
+
+    /// The eigenvalues of the symmetric matrix at `x`, smallest first. The vectors
+    /// are recorded before them, as a constant. Only the lower triangle is read, and
+    /// the gradient is symmetric.
+    pub fn eigenvalues(&mut self, x: usize) -> Result<usize, Error>
+        ensures balanced {
+            (at : _) → result ≡ Ok at
+              → specs.Balances x self.old.steps self.old.values self.new.steps self.new.values at
+        }
+        ensures told { tensor_specs.Told (specs.Unbalances x self.old.values) result }
+        ensures kept { (error : _) → result ≡ Err error → (self.new.steps ≡ self.old.steps) × (self.new.values ≡ self.old.values) }
+    {
+        let Some(x_value) = self.values.get(x) else { return Err(Error::Mismatch); };
+        let (made, vectors) = match solving::eigen(x_value) { Ok(it) => it, Err(error) => return Err(error) };
+        let first = self.record(Step::Fixed, vectors);
+        Ok(self.record(Step::Values(x, first, first), made))
+    }
+
     /// The array at a place, or none.
     pub fn value(&self, at: usize) -> Option<&Tensor>
         ensures { elim result [ Some it ↦ get_elem? self.now.values at ≡ Some it.now | None ↦ length self.now.values ≤ at ] }
@@ -451,6 +488,10 @@ fn send(steps: &[Step], values: &[Tensor], k: usize, grads: Vec<Option<Tensor>>,
             let change = match to_determinant(steps, values, x, &values[k], g) { Ok(it) => it, Err(error) => return Err(error) };
             return pass(grads, x, change);
         }
+        Step::Values(x, left, right) => {
+            let change = match to_values(steps, values, x, left, right, g, threads) { Ok(it) => it, Err(error) => return Err(error) };
+            return pass(grads, x, change);
+        }
     }
 }
 
@@ -477,6 +518,7 @@ fn fixed(step: Step) -> bool
         Step::Solves(_, _) => return false,
         Step::Inverts(_) => return false,
         Step::Determines(_) => return false,
+        Step::Values(_, _, _) => return false,
     }
 }
 
@@ -753,6 +795,19 @@ fn to_determinant(steps: &[Step], values: &[Tensor], x: usize, y: &Tensor, g: &T
     if x >= values.len() || x >= steps.len() { return Err(Error::Mismatch); }
     if fixed(steps[x]) { return Ok(None); }
     match gradients::through_determinant(&values[x], y, g) {
+        Ok(it) => return Ok(Some(it)),
+        Err(error) => return Err(error),
+    }
+}
+
+/// The change of a matrix that gave its singular values or eigenvalues.
+fn to_values(steps: &[Step], values: &[Tensor], x: usize, left: usize, right: usize, g: &Tensor, threads: usize) -> Result<Option<Tensor>, Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.ToValues steps.now values.now x left right g.now it }
+    ensures told { tensor_specs.Told (specs.UntoValues steps.now values.now x left right g.now) result }
+{
+    if left >= values.len() || right >= values.len() || x >= steps.len() { return Err(Error::Mismatch); }
+    if fixed(steps[x]) { return Ok(None); }
+    match gradients::through_values(&values[left], &values[right], g, threads) {
         Ok(it) => return Ok(Some(it)),
         Err(error) => return Err(error),
     }

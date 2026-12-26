@@ -9,17 +9,20 @@
 use matrices::Matrix;
 use pivots::Lu;
 use singular::Svd;
+use spectra::Eigen;
 use tensors::{Error, Tensor};
 
 ghost { use Rattle.matrices.specs as matrix_specs };
 ghost { use Rattle.pivots.specs as pivot_specs };
 ghost { use Rattle.singular.specs as singular_specs };
 ghost { use Rattle.solving.specs as specs };
+ghost { use Rattle.spectra.specs as spectra_specs };
 ghost { use Rattle.tensors.specs as tensor_specs };
 ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
 ghost { from RattleGenerated.Prelude use Err, Ok };
 
 ghost { from std.Bool use cond, false, true };
+ghost { from native.List use length };
 ghost { from std.List use [], ◌∷◌ };
 ghost { from std.Path use ◌≡◌ };
 
@@ -128,6 +131,7 @@ pub fn determinant(a: &Tensor) -> Result<f64, Error>
 /// The singular values and vectors of a matrix.
 fn split(a: &Tensor) -> Result<Svd, Error>
     ensures split { (it : _) → result ≡ Ok it → specs.Split a.now it }
+    ensures sorted { (it : _) → result ≡ Ok it → specs.Falling it.values }
     ensures told { tensor_specs.Told (specs.Unsplit a.now) result }
 {
     if a.shape().len() != 2 { return Err(Error::Mismatch); }
@@ -176,4 +180,43 @@ pub fn rank(a: &Tensor) -> Result<usize, Error>
     ensures told { tensor_specs.Told (specs.Unsplit a.now) result }
 {
     match split(a) { Ok(it) => Ok(it.rank()), Err(error) => Err(error) }
+}
+
+/// A vector as an array.
+fn vector(values: &[f64]) -> Tensor
+    ensures shape { result.shape ≡ length values.now ∷ [] }
+    ensures values { result.values ≡ values.now }
+{
+    let mut shape = Vec::new();
+    shape.push(values.len());
+    let Ok(out) = Tensor::new(shape, copied(values)) else { unreachable!() };
+    out
+}
+
+/// The singular values and vectors of a matrix: `left`, the values and `right`.
+/// The values come largest first, and column `j` of `left` and of `right`
+/// belongs to value `j`. The matrix is `left`, each column times its value,
+/// times `right` with its axes exchanged.
+pub fn svd(a: &Tensor) -> Result<(Tensor, Tensor, Tensor), Error>
+    ensures split { (it : _) → result ≡ Ok it → specs.Parted a.now it.0 it.1 it.2 }
+    ensures sorted { (it : _) → result ≡ Ok it → specs.Falling it.1.values }
+    ensures told { tensor_specs.Told (specs.Unsplit a.now) result }
+{
+    let parts = match split(a) { Ok(it) => it, Err(error) => return Err(error) };
+    Ok((array(parts.left(), false), vector(parts.values()), array(parts.right(), false)))
+}
+
+/// The eigenvalues and eigenvectors of a symmetric matrix, of which only the
+/// lower triangle is read. The values come smallest first, and column `j` of
+/// the second array belongs to value `j`.
+pub fn eigen(a: &Tensor) -> Result<(Tensor, Tensor), Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.Balanced a.now it.0 it.1 }
+    ensures sorted { (it : _) → result ≡ Ok it → specs.Rising it.0.values }
+    ensures told { tensor_specs.Told (specs.Unbalanced a.now) result }
+{
+    if !square(a.shape()) { return Err(Error::Mismatch); }
+    match Eigen::new(&table(a)) {
+        Ok(it) => Ok((vector(it.values()), array(it.vectors(), false))),
+        Err(error) => Err(failed(error)),
+    }
 }

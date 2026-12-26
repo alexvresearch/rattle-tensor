@@ -9,12 +9,12 @@ from Rattle.tensors.specs.Faults use told-err, told-map, told-ok
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
-from Rattle.tapes.types use Along, Cuts, Fixed, Input, Inverts, Joins, Matrices, Pads, Pairs, Peaks, Product, Shaped, Solves, Step, Turned, Views
+from Rattle.tapes.types use Along, Cuts, Fixed, Input, Inverts, Joins, Matrices, Pads, Pairs, Peaks, Product, Shaped, Solves, Step, Turned, Values, Views
 from Rattle.tensors.types use Tensor
 from RattleGenerated.Prelude use None, Option, Some
 from std.Bool use Bool, false
 from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, length-append, length-replicate, replicate, set
-from std.List use List, [], ◌∷◌, ◌++◌
+from std.List use List, [], append_assoc, ◌∷◌, ◌++◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
 
@@ -1590,3 +1590,133 @@ to_determinant-returns-in-Ok-clause-found known it is =
     (x, known.element-values.is, inr
       ( (λ same. known.fixed.ensures.no known.if-fixed.is (let it : Some step ≡ Some Fixed = sym known.element-steps.is ∙ same in grind only it))
       , out, grind only is, known.through_determinant.ensures.passed out known.in-Ok.is))
+
+-- ---- Singular values and eigenvalues
+
+pub send-returns-in-Values-clause-sent : goal.send-returns-in-Values-clause-sent-goal
+send-returns-in-Values-clause-sent known it is =
+    let old = known.args.grads in
+    let k = known.args.k in
+    let values = known.args.values.now in
+    let g = known.in-Some.field-0 in
+    let changed : get_elem? old k ≡ Some (Some g) =
+      ap (λ x. get_elem? x k) (sym known.deref-g.ensures.value) ∙ known.element-value.is ∙ ap Some known.in-Some.is in
+    let y-is = there values g k (let a = known.if-k-len-else-k-len.is in let b = known.len-else-k-len.ensures.value in
+        let it : k < length values = omega only (a, b) in it) in
+    let made = known.in-Values in
+    let change = known.in-Ok-to_values.field-0 in
+    inr (Values made.field-0 made.field-1 made.field-2, get_or values k g, g, known.element-steps.is ∙ ap Some made.is, y-is, changed
+      , (change, known.to_values.ensures.found change known.in-Ok-to_values.is, known.pass-in-Values.ensures.passed it is))
+
+pub send-returns-in-Err-25-clause-told : goal.send-returns-in-Err-25-clause-told-goal
+send-returns-in-Err-25-clause-told known =
+    let steps = known.args.steps.now in
+    let old = known.args.grads in
+    let k = known.args.k in
+    let values = known.args.values.now in
+    let g = known.in-Some.field-0 in
+    let changed : get_elem? old k ≡ Some (Some g) =
+      ap (λ x. get_elem? x k) (sym known.deref-g.ensures.value) ∙ known.element-value.is ∙ ap Some known.in-Some.is in
+    let bounds : (k < length steps) × (k < length values) × (k < length old) =
+      ( (let a = known.if-k-len.is in let b = known.len.ensures.value in omega only (a, b))
+      , (let a = known.if-k-len-else-k-len.is in let b = known.len-else-k-len.ensures.value in omega only (a, b))
+      , (let a = known.if-k-len-else-k-len-2.is in let b = known.len-else-k-len-2.ensures.value in omega only (a, b)) ) in
+    let y = get_or values k g in
+    let y-is = there values g k bounds.1 in
+    let made = known.in-Values in
+    let a = made.field-0 in
+    let call = known.to_values in
+    let error = known.in-Err-to_values.field-0 in
+    inr (bounds, inr (Values made.field-0 made.field-1 made.field-2, y, g, known.element-steps.is ∙ ap Some made.is, y-is, changed,
+        inl (error, told-err (specs.UntoValues steps values a made.field-1 made.field-2 g) call.result error call.ensures.told known.in-Err-to_values.is, refl)))
+
+pub send-returns-in-Values-clause-told : goal.send-returns-in-Values-clause-told-goal
+send-returns-in-Values-clause-told known =
+    let steps = known.args.steps.now in
+    let old = known.args.grads in
+    let k = known.args.k in
+    let values = known.args.values.now in
+    let g = known.in-Some.field-0 in
+    let changed : get_elem? old k ≡ Some (Some g) =
+      ap (λ x. get_elem? x k) (sym known.deref-g.ensures.value) ∙ known.element-value.is ∙ ap Some known.in-Some.is in
+    let bounds : (k < length steps) × (k < length values) × (k < length old) =
+      ( (let a = known.if-k-len.is in let b = known.len.ensures.value in omega only (a, b))
+      , (let a = known.if-k-len-else-k-len.is in let b = known.len-else-k-len.ensures.value in omega only (a, b))
+      , (let a = known.if-k-len-else-k-len-2.is in let b = known.len-else-k-len-2.ensures.value in omega only (a, b)) ) in
+    let y = get_or values k g in
+    let y-is = there values g k bounds.1 in
+    let made = known.in-Values in
+    let a = made.field-0 in
+    let call = known.to_values in
+    let change = known.in-Ok-to_values.field-0 in
+    told-map (specs.Unpassed a change old) (specs.Unsent steps values k old) known.pass-in-Values.result
+      (λ fault bad. inr (bounds, inr (Values made.field-0 made.field-1 made.field-2, y, g, known.element-steps.is ∙ ap Some made.is, y-is, changed,
+        inr (told-ok (specs.UntoValues steps values a made.field-1 made.field-2 g) call.result change call.ensures.told known.in-Ok-to_values.is, change, call.ensures.found change known.in-Ok-to_values.is, bad))))
+      known.pass-in-Values.ensures.told
+
+pub to_values-returns-then-fixed-clause-found : goal.to_values-returns-then-fixed-clause-found-goal
+to_values-returns-then-fixed-clause-found known it is =
+    let values = known.args.values.now in
+    let g = known.args.g.now in
+    let left = known.args.left in
+    let right = known.args.right in
+    let one : left < length values = let a = known.if-left-len.is in let b = known.len.ensures.value in omega only (a, b) in
+    let two : right < length values = let a = known.if-right-len.is in let b = known.len-else-left-len.ensures.value in omega only (a, b) in
+    (get_or values left g, get_or values right g, there values g left one, there values g right two
+      , inl (known.element-steps.is ∙ ap Some (known.fixed.ensures.yes known.if-fixed.is), grind only is))
+
+pub to_values-returns-in-Ok-clause-found : goal.to_values-returns-in-Ok-clause-found-goal
+to_values-returns-in-Ok-clause-found known it is =
+    let step = known.element-steps.value in
+    let out = known.in-Ok.field-0 in
+    (known.element-values.value, known.element-values-2.value, known.element-values.is, known.element-values-2.is, inr
+      ( (λ same. known.fixed.ensures.no known.if-fixed.is (let it : Some step ≡ Some Fixed = sym known.element-steps.is ∙ same in grind only it))
+      , out, grind only is, known.through_values.ensures.passed out known.in-Ok.is))
+
+-- Something at the end, and then more.
+twice : {A : Type 0} (old mid new : List A) (a : A) (rest : List A) → mid ≡ old ++ a ∷ [] → new ≡ mid ++ rest → new ≡ old ++ a ∷ rest
+twice old mid new a rest one two = two ∙ ap (λ it. it ++ rest) one ∙ append_assoc old (a ∷ []) rest
+
+longer : {A : Type 0} (old mid : List A) (a : A) → mid ≡ old ++ a ∷ [] → length mid ≡ length old + 1
+longer old mid a one = ap length one ∙ length-append old (a ∷ [])
+
+pub impl-Tape-singular_values-returns-clause-parted : goal.impl-Tape-singular_values-returns-clause-parted-goal
+impl-Tape-singular_values-returns-clause-parted known at is =
+    let old = known.args.self.old in
+    let one = known.borrow-record.new in
+    let two = known.borrow-record-2.new in
+    let new = known.args.self.new in
+    let x = known.args.x in
+    let made = known.in-Ok.field-0 in
+    let first = known.record-first.ensures.value in
+    let second = known.record-second.ensures.value in
+    let last = known.record.ensures.value in
+    let n = length old.values in
+    let next : known.record-second.result ≡ n + 1 = second.0 ∙ longer old.values one.values made.0 first.2 in
+    let long = longer one.values two.values made.2 second.2 in
+    let before = longer old.values one.values made.0 first.2 in
+    let place : at ≡ n + 2 = let a : known.record.result ≡ at = grind only is in let b = last.0 in omega only (a, b, long, before) in
+    let here : get_elem? old.values x ≡ Some known.in-Some.field-0.now = grind_qf in
+    ( known.in-Some.field-0.now, made.0, made.1, made.2, here, known.svd.ensures.split made known.in-Ok.is, place
+    , twice old.steps one.steps new.steps Fixed (Fixed ∷ Values x n (n + 1) ∷ []) first.1
+        (twice one.steps two.steps new.steps Fixed (Values x n (n + 1) ∷ []) second.1
+          (last.1 ∙ ap₂ (λ a b. two.steps ++ Values x a b ∷ []) first.0 next))
+    , twice old.values one.values new.values made.0 (made.2 ∷ made.1 ∷ []) first.2
+        (twice one.values two.values new.values made.2 (made.1 ∷ []) second.2 last.2) )
+
+pub impl-Tape-eigenvalues-returns-clause-balanced : goal.impl-Tape-eigenvalues-returns-clause-balanced-goal
+impl-Tape-eigenvalues-returns-clause-balanced known at is =
+    let old = known.args.self.old in
+    let one = known.borrow-record.new in
+    let new = known.args.self.new in
+    let x = known.args.x in
+    let made = known.in-Ok.field-0 in
+    let first = known.record-first.ensures.value in
+    let last = known.record.ensures.value in
+    let n = length old.values in
+    let before = longer old.values one.values made.1 first.2 in
+    let place : at ≡ n + 1 = let a : known.record.result ≡ at = grind only is in let b = last.0 in omega only (a, b, before) in
+    let here : get_elem? old.values x ≡ Some known.in-Some.field-0.now = grind_qf in
+    ( known.in-Some.field-0.now, made.0, made.1, here, known.eigen.ensures.found made known.in-Ok.is, place
+    , twice old.steps one.steps new.steps Fixed (Values x n n ∷ []) first.1 (last.1 ∙ ap (λ a. one.steps ++ Values x a a ∷ []) first.0)
+    , twice old.values one.values new.values made.1 (made.0 ∷ []) first.2 last.2 )

@@ -5,6 +5,7 @@ from Rattle.matrices.types.Error use InvalidPenalty, NoConvergence, NonFinite, N
 from Rattle.pivots.specs use Factored, Refused, Solves, numbers, place
 use Rattle.pivots.specs as pivot_specs
 use Rattle.singular.specs as singular_specs
+use Rattle.spectra.specs as spectra_specs
 from Rattle.pivots.specs use Unknown
 from Rattle.singular.specs use counted, longer, usual
 from Rattle.singular.types use Svd
@@ -12,9 +13,10 @@ from Rattle.tensors.specs use Passes, Unless
 from Rattle.tensors.types use Error, Tensor
 from Rattle.tensors.types.Error use Mismatch, NoConvergence as Unsettled, NonFinite as Endless, Singular as Dependent
 from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Compare use lt
 from RattleIeee.Float use Float
 from native.List use get_or, length
-from std.Bool use Bool
+from std.Bool use Bool, false
 from std.List use List, [], ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
@@ -110,3 +112,27 @@ Unreversed a = Unless (length a.shape ≡ 2) Mismatch (Then singular_specs.Uninv
 
 abbrev pub Ranked : Tensor → ℕ → Type 0
 Ranked a count = (svd : Svd) × Split a svd × (count ≡ counted svd.cutoff svd.values (length svd.values))
+
+-- A vector, and a matrix that keeps both axes.
+abbrev pub Row : Tensor → List Float → Type 0
+Row x values = (x.shape ≡ length values ∷ []) × (x.values ≡ values)
+
+abbrev pub Wide : Tensor → Matrix → Type 0
+Wide x matrix = (x.shape ≡ matrix.height ∷ matrix.width ∷ []) × (x.values ≡ matrix.values)
+
+-- No number is less than a later one, or no later one is less than it.
+abbrev pub Falling : List Float → Type 0
+Falling values = (j k : ℕ) → j < k → k < length values → lt (item values j) (item values k) ≡ false
+
+abbrev pub Rising : List Float → Type 0
+Rising values = (j k : ℕ) → j < k → k < length values → lt (item values k) (item values j) ≡ false
+
+abbrev pub Parted : (a left values right : Tensor) → Type 0
+Parted a left values right = (svd : Svd) × Split a svd × Wide left svd.left × Row values svd.values × Wide right svd.right
+
+abbrev pub Balanced : (a values vectors : Tensor) → Type 0
+Balanced a values vectors =
+    (matrix out : Matrix) × (list : List Float) × Table a matrix × spectra_specs.Found matrix list out × Row values list × Wide vectors out
+
+abbrev pub Unbalanced : Tensor → Option Error → Type 0
+Unbalanced a = Unless (Square a.shape) Mismatch (Fails spectra_specs.Refused a)

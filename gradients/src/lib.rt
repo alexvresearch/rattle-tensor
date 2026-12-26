@@ -261,3 +261,13 @@ pub fn through_determinant(a: &Tensor, y: &Tensor, g: &Tensor) -> Result<Tensor,
     let scale = match g.combine(Binary::Mul, y) { Ok(it) => it, Err(error) => return Err(error) };
     scale.combine(Binary::Mul, &turned)
 }
+
+/// Pass `g` back through the singular values of a matrix with these vectors,
+/// or through the eigenvalues of a symmetric one, where both are the same.
+pub fn through_values(left: &Tensor, right: &Tensor, g: &Tensor, threads: usize) -> Result<Tensor, Error>
+    ensures passed { (it : _) → result ≡ Ok it → specs.Rebuilt left.now right.now g.now it }
+    ensures told { tensor_specs.Told (specs.Unrebuilt left.now right.now g.now) result }
+{
+    let each = match left.combine(Binary::Mul, g) { Ok(it) => it, Err(error) => return Err(error) };
+    through_rows(right, &each, threads)
+}

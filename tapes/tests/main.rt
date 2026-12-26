@@ -116,6 +116,51 @@ fn systems(inputs: &[Tensor], threads: usize) -> (Tape, usize) {
     (tape, total)
 }
 
+/// The singular values of a wide and a tall matrix, and the eigenvalues of a
+/// symmetric one. The weights keep each value's change apart.
+fn spectra(inputs: &[Tensor], _threads: usize) -> (Tape, usize) {
+    let mut tape = Tape::new();
+    let (a, b) = (tape.input(inputs[0].clone()), tape.input(inputs[1].clone()));
+    let weights = tape.constant(Tensor::new(vec![3], vec![1.0, -2.0, 0.5]).unwrap());
+    let turned = tape.swap_axes(a, 0, 1).unwrap();
+    let tall = tape.map(Unary::Tanh, turned).unwrap();
+    let one = tape.singular_values(a).unwrap();
+    let two = tape.singular_values(tall).unwrap();
+    let turned = tape.swap_axes(b, 0, 1).unwrap();
+    let even = tape.combine(Binary::Add, b, turned).unwrap();
+    let three = tape.eigenvalues(even).unwrap();
+    for it in [one, two, three] { assert_eq!(tape.value(it).unwrap().shape(), [3]); }
+    let all = tape.combine(Binary::Mul, one, weights).unwrap();
+    let all = tape.combine(Binary::Add, all, two).unwrap();
+    let all = tape.combine(Binary::Mul, all, three).unwrap();
+    let total = tape.sum(all, 0).unwrap();
+    (tape, total)
+}
+
+/// What these calls leave on the tape, and their errors.
+fn values() {
+    let mut tape = Tape::new();
+    let x = tape.input(numbers(&[2, 3], 9));
+    let y = tape.input(numbers(&[2, 2], 9));
+    let held = tape.constant(numbers(&[2, 2], 9));
+    assert_eq!(tape.singular_values(x), Ok(5));
+    assert_eq!(tape.value(3).unwrap().shape(), [2, 2]);
+    assert_eq!(tape.value(4).unwrap().shape(), [3, 2]);
+    assert_eq!(tape.eigenvalues(y), Ok(7));
+    assert_eq!(tape.value(6).unwrap().shape(), [2, 2]);
+    let some = tape.eigenvalues(held).unwrap();
+    let total = tape.sum(some, 0).unwrap();
+    let grads = tape.backward(total, 1).unwrap();
+    assert!(grads[held].is_none() && grads[some].is_some());
+    assert_eq!(tape.eigenvalues(x), Err(Error::Mismatch));
+    assert_eq!(tape.eigenvalues(99), Err(Error::Mismatch));
+    assert_eq!(tape.singular_values(99), Err(Error::Mismatch));
+    let bad = tape.input(Tensor::new(vec![1, 1], vec![f64::NAN]).unwrap());
+    assert_eq!(tape.singular_values(bad), Err(Error::NonFinite));
+    assert_eq!(tape.eigenvalues(bad), Err(Error::NonFinite));
+    assert_eq!(tape.input(numbers(&[1], 1)), bad + 1);
+}
+
 /// Constants in a system, a matrix without an inverse, and arrays that don't fit.
 fn unsolved() {
     let a = Tensor::new(vec![2, 2], vec![3.0, 1.0, 1.0, 2.0]).unwrap();
@@ -186,6 +231,8 @@ fn check(inputs: &[Tensor], build: fn(&[Tensor], usize) -> (Tape, usize)) {
 fn main() {
     ties();
     unsolved();
+    values();
+    check(&[numbers(&[3, 4], 17), numbers(&[3, 3], 58)], spectra);
     // More on the diagonal keeps the matrix away from one without an inverse.
     let mut cells = numbers(&[4, 4], 13).data().to_vec();
     for i in 0..4 { cells[i * 5] += 1.5; }

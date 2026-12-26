@@ -55,6 +55,8 @@ These take arrays with two axes. `b` can also be a vector, an array with one axi
 | `determinant(&a)` | The determinant. Zero where `solve` would give `Error::Singular` |
 | `least_squares(&a, &b)` | The vector whose product with `a` is nearest to the vector `b`. If several are, the shortest of them |
 | `pseudo_inverse(&a)` | The Moore-Penrose inverse. Its product with a matrix solves least squares for each column |
+| `svd(&a)` | Three arrays: the left vectors, the singular values, largest first, and the right vectors. Column `j` of the vectors belongs to value `j` |
+| `eigen(&a)` | Two arrays: the eigenvalues of a symmetric matrix, smallest first, and the vectors. Only the lower triangle is read |
 | `rank(&a)` | How many columns are not combinations of others, to within rounding |
 
 | Error | When |
@@ -62,7 +64,7 @@ These take arrays with two axes. `b` can also be a vector, an array with one axi
 | `Error::Mismatch` | The shapes don't fit, or `a` isn't square where it has to be |
 | `Error::Singular` | Some columns are combinations of others, or are to within rounding. Only from `solve` and `inverse` |
 | `Error::NonFinite` | A number on the way to the answer is infinite or NaN |
-| `Error::NoConvergence` | The singular values didn't settle within 60 rounds. No matrix is known that does this |
+| `Error::NoConvergence` | The singular values didn't settle in time. No matrix is known that does this |
 
 `solve` can give a far-off answer for a matrix that is close to singular, without an
 error. `least_squares`, `pseudo_inverse` and `rank` count a singular value as zero up to
@@ -93,6 +95,8 @@ operations take and return places.
 | `solve(a, b)` | The place of the array whose product with the square matrix at `a` is the one at `b` |
 | `inverse(x)` | The place of the inverse of a matrix |
 | `determinant(x)` | The place of the determinant, as an array without axes |
+| `singular_values(x)` | The place of the singular values of a matrix, largest first. The left and right vectors are at the two places before it, as constants |
+| `eigenvalues(x)` | The place of the eigenvalues of a symmetric matrix, smallest first. The vectors are at the place before it, as a constant |
 | `value(place)` | The array at a place, or `None` |
 | `backward(place, threads)` | How the array at `place` changes with each array on the tape. It must have one cell, or the result is `Error::Shape`. A constant has `None`, and so does an array that it doesn't depend on |
 
@@ -109,6 +113,11 @@ one just wasn't. The gradient of `determinant` needs the inverse, so `backward` 
 `Singular` for a matrix that has none, even though its determinant is zero. It is also scaled by
 the determinant, so if that is too large or too small for a float, the gradient is lost
 with it.
+
+Gradients pass through singular values and eigenvalues, but not through their vectors.
+For `eigenvalues`, the gradient is symmetric too: a cell and its mirror image each get
+half of what changing both gives. Where two values are equal, they have no single slope,
+and the gradient is the one for the vectors that were found.
 
 ## Layers and losses
 

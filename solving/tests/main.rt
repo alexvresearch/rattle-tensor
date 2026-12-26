@@ -1,4 +1,4 @@
-use solving::{determinant, inverse, least_squares, pseudo_inverse, rank, solve};
+use solving::{determinant, eigen, inverse, least_squares, pseudo_inverse, rank, solve, svd};
 use tensors::{Binary, Error, Tensor};
 
 fn array(shape: &[usize], values: &[f64]) -> Tensor {
@@ -26,7 +26,41 @@ fn unit(n: usize) -> Tensor {
     Tensor::new(vec![n, n], (0..n * n).map(|i| if i / n == i % n { 1.0 } else { 0.0 }).collect()).unwrap()
 }
 
+/// The parts put together give the matrix, and the vectors are at right angles.
+fn parts() {
+    for (rows, cols) in [(1, 1), (5, 3), (3, 5), (20, 20), (0, 3), (3, 0)] {
+        let a = noise(&[rows, cols], 3);
+        let few = rows.min(cols);
+        let (left, values, right) = svd(&a).unwrap();
+        assert_eq!((left.shape(), values.shape(), right.shape()), (&[rows, few][..], &[few][..], &[cols, few][..]));
+        for i in 1..few { assert!(values.data()[i - 1] >= values.data()[i] && values.data()[i] >= 0.0); }
+        let back = left.combine(Binary::Mul, &values).unwrap().matmul(&right.swap_axes(0, 1).unwrap()).unwrap();
+        assert!(apart(&back, &a) < 1e-13);
+        for side in [&left, &right] {
+            assert!(apart(&side.swap_axes(0, 1).unwrap().matmul(side).unwrap(), &unit(few)) < 1e-13);
+        }
+    }
+    for n in [0, 1, 2, 9, 30] {
+        let a = noise(&[n, n], 5);
+        let a = a.combine(Binary::Add, &a.swap_axes(0, 1).unwrap()).unwrap();
+        let (values, vectors) = eigen(&a).unwrap();
+        assert_eq!((values.shape(), vectors.shape()), (&[n][..], &[n, n][..]));
+        for i in 1..n { assert!(values.data()[i - 1] <= values.data()[i]); }
+        let back = vectors.combine(Binary::Mul, &values).unwrap().matmul(&vectors.swap_axes(0, 1).unwrap()).unwrap();
+        assert!(apart(&back, &a) < 1e-12);
+    }
+    let (values, _) = eigen(&array(&[2, 2], &[2.0, 9e9, 1.0, 2.0])).unwrap();
+    assert!(apart(&values, &array(&[2], &[1.0, 3.0])) < 1e-14);
+    assert_eq!(svd(&array(&[2], &[1.0, 2.0])), Err(Error::Mismatch));
+    assert_eq!(eigen(&noise(&[2, 3], 1)), Err(Error::Mismatch));
+    assert_eq!(eigen(&array(&[2], &[1.0, 2.0])), Err(Error::Mismatch));
+    let bad = array(&[2, 2], &[1.0, 2.0, f64::INFINITY, 1.0]);
+    assert_eq!(svd(&bad), Err(Error::NonFinite));
+    assert_eq!(eigen(&bad), Err(Error::NonFinite));
+}
+
 fn main() {
+    parts();
     let a = array(&[2, 2], &[1.0, 2.0, 3.0, 4.0]);
     assert!(apart(&solve(&a, &array(&[2], &[5.0, 11.0])).unwrap(), &array(&[2], &[1.0, 2.0])) < 1e-14);
     assert!((determinant(&a).unwrap() + 2.0).abs() < 1e-14);

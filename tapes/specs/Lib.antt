@@ -1,14 +1,14 @@
-from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
 from Rattle.gradients.specs use
-    Back, Between, Columns, ColumnsEach, Front, Left, Multiplied, Outer, Peaked, Resolved, Right, Rows, RowsEach, Scaled, Unbetween, Unouter,
+    Back, Between, Columns, ColumnsEach, Front, Left, Multiplied, Outer, Peaked, Rebuilt, Resolved, Right, Rows, RowsEach, Scaled, Unbetween, Unouter,
     UnpassedBack, UnpassedColumns, UnpassedColumnsEach, UnpassedFront, UnpassedMap, UnpassedPair, UnpassedPeak, UnpassedRows, UnpassedRowsEach,
-    Unresolved, Unscaled, With
+    Unrebuilt, Unresolved, Unscaled, With
 from Rattle.kernels.specs use Each, Mapped, item, number, one
 from Rattle.kernels.types use Add, Binary, fold-Fold as Fold, Sum, Unary
 from Rattle.slopes.specs use backs
-from Rattle.solving.specs use Determined, Inverted, Solved, Undetermined, Uninverted, Unsolved
+from Rattle.solving.specs use Balanced, Determined, Inverted, Parted, Solved, Unbalanced, Undetermined, Uninverted, Unsolved, Unsplit
 from Rattle.tapes.types use
-    Along, Cells, Cuts, Determines, Fixed, Input, Inverts, Joins, Matrices, Pads, Pairs, Peaks, Product, Shaped, Solves, Step, Turned, Views
+    Along, Cells, Cuts, Determines, Fixed, Input, Inverts, Joins, Matrices, Pads, Pairs, Peaks, Product, Shaped, Solves, Step, Turned, Values, Views
 from Rattle.tensors.specs use
     After, Combined, Folded, Joined, Overlaid, Passes as Succeeds, Products, Restored, Sliced, Spread, Swapped, Uncombined, Unfolded, Unjoined,
     Unless, Unmade, Unmultiplied, UnmultipliedEach, Unoverlaid, Unrestored, Unsliced, Unspread, Unswapped, Unwindowed, Windowed
@@ -129,6 +129,11 @@ abbrev pub ToDeterminant : (steps : List Step) (values : List Tensor) (a : ℕ) 
 ToDeterminant steps values a y g found =
     (x : Tensor) × (get_elem? values a ≡ Some x) × Wanted steps a (Scaled x y g) found
 
+abbrev pub ToValues : (steps : List Step) (values : List Tensor) (a left right : ℕ) (g : Tensor) (found : Option Tensor) → Type 0
+ToValues steps values a left right g found =
+    (one : Tensor) × (two : Tensor) × (get_elem? values left ≡ Some one) × (get_elem? values right ≡ Some two)
+      × Wanted steps a (Rebuilt one two g) found
+
 -- What an array with the change `g`, made by a step, adds to the arrays before it.
 abbrev pub Passes : (steps : List Step) (step : Step) (values : List Tensor) (y g : Tensor) (old new : Changes) → Type 0
 Passes steps Input values y g old new = new ≡ old
@@ -172,6 +177,8 @@ Passes steps (Inverts a) values y g old new =
     (change : Option Tensor) × ToInverse steps a y g change × Passed a change old new
 Passes steps (Determines a) values y g old new =
     (change : Option Tensor) × ToDeterminant steps values a y g change × Passed a change old new
+Passes steps (Values a left right) values y g old new =
+    (change : Option Tensor) × ToValues steps values a left right g change × Passed a change old new
 
 -- The array at `k` passes its change on, if one has reached it.
 abbrev pub Sent : (steps : List Step) (values : List Tensor) (k : ℕ) (old new : Changes) → Type 0
@@ -266,6 +273,19 @@ Recorded step Made steps values steps-new values-new at =
     (made : Tensor) × Made made × (at ≡ length values)
       × (steps-new ≡ steps ++ step ∷ []) × (values-new ≡ values ++ made ∷ [])
 
+-- The vectors come first, as constants, and then the values.
+abbrev pub Parts : (a : ℕ) (steps : List Step) (values : List Tensor) (steps-new : List Step) (values-new : List Tensor) (at : ℕ) → Type 0
+Parts a steps values steps-new values-new at =
+    (x left made right : Tensor) × (get_elem? values a ≡ Some x) × Parted x left made right × (at ≡ length values + 2)
+      × (steps-new ≡ steps ++ Fixed ∷ Fixed ∷ Values a (length values) (length values + 1) ∷ [])
+      × (values-new ≡ values ++ left ∷ right ∷ made ∷ [])
+
+abbrev pub Balances : (a : ℕ) (steps : List Step) (values : List Tensor) (steps-new : List Step) (values-new : List Tensor) (at : ℕ) → Type 0
+Balances a steps values steps-new values-new at =
+    (x made vectors : Tensor) × (get_elem? values a ≡ Some x) × Balanced x made vectors × (at ≡ length values + 1)
+      × (steps-new ≡ steps ++ Fixed ∷ Values a (length values) (length values) ∷ [])
+      × (values-new ≡ values ++ vectors ∷ made ∷ [])
+
 -- ---- Which errors a step on the tape can meet
 
 -- There is an array at `a`, and then what comes next with it.
@@ -313,6 +333,12 @@ Unreverses a values = Reads a values Uninverted
 
 abbrev pub Unweighs : (a : ℕ) (values : List Tensor) → Option Error → Type 0
 Unweighs a values = Reads a values Undetermined
+
+abbrev pub Unparts : (a : ℕ) (values : List Tensor) → Option Error → Type 0
+Unparts a values = Reads a values Unsplit
+
+abbrev pub Unbalances : (a : ℕ) (values : List Tensor) → Option Error → Type 0
+Unbalances a values = Reads a values Unbalanced
 
 -- ---- Which errors `backward` can meet
 
@@ -414,6 +440,9 @@ UntoDeterminant steps values a y g =
     Unless ((a < length values) × (a < length steps)) Mismatch
       (Unwanted steps a (λ fault. (x : Tensor) × (get_elem? values a ≡ Some x) × Unscaled x y g fault))
 
+abbrev pub UntoValues : (steps : List Step) (values : List Tensor) (a left right : ℕ) (g : Tensor) → Option Error → Type 0
+UntoValues steps values a left right g = UntoPair steps values left right a (λ one two. Unrebuilt one two g)
+
 -- The changes of a solved system, as one thing to look for.
 abbrev pub Two : Type 0
 Two = Option Tensor × Option Tensor
@@ -462,6 +491,8 @@ Unpasses steps (Inverts a) values y g old =
     With (UntoInverse steps a y g) (ToInverse steps a y g) (λ change. Unpassed a change old)
 Unpasses steps (Determines a) values y g old =
     With (UntoDeterminant steps values a y g) (ToDeterminant steps values a y g) (λ change. Unpassed a change old)
+Unpasses steps (Values a left right) values y g old =
+    With (UntoValues steps values a left right g) (ToValues steps values a left right g) (λ change. Unpassed a change old)
 
 abbrev pub Unsent : (steps : List Step) (values : List Tensor) (k : ℕ) (old : Changes) → Option Error → Type 0
 Unsent steps values k old =

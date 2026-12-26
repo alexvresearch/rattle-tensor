@@ -8,6 +8,7 @@ rattle_library(
         "@rattle_linear_algebra//matrices:matrices",
         "@rattle_linear_algebra//pivots:pivots",
         "@rattle_linear_algebra//singular:singular",
+        "@rattle_linear_algebra//spectra:spectra",
         "@rattle//library/std",
     ],
 )

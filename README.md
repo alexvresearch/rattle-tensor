@@ -32,6 +32,7 @@ operation is proved as it is added.
 | Take the larger or smaller cell, or compare two arrays | `combine` |
 | Apply `exp`, `ln`, `tanh`, `sqrt`, `sigmoid` or `relu` to each cell | `map` |
 | Solve equations, or find an inverse or a determinant | `solve`, `inverse`, `determinant` |
+| Split a matrix into singular values or eigenvalues and their vectors | `svd`, `eigen` |
 | Fit more equations than unknowns, even if columns depend on each other | `least_squares`, `pseudo_inverse`, `rank` |
 | Exchange two axes, or transpose a matrix | `swap_axes` |
 | Take a range of an axis, with a step, or put it back | `slice`, `unslice` |
@@ -47,6 +48,7 @@ operation is proved as it is added.
 | Find the shape that two shapes broadcast to | `broadcast` |
 | Record operations and find the gradient of each input | `Tape` |
 | Record solving equations, an inverse or a determinant | `solve`, `inverse` and `determinant` of `Tape` |
+| Record singular values or eigenvalues | `singular_values` and `eigenvalues` of `Tape` |
 | Record a dense layer, layer normalization or a loss | `dense`, `layer_norm`, `mean_squares`, `cross_entropy` |
 | Record a convolution or pooling over images | `conv2d`, `max_pool2d`, `mean_pool2d`, `pad`, `flatten` |
 | Turn scores into shares, or make random weights | `softmax`, `random` |

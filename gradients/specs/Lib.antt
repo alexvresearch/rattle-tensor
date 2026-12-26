@@ -106,6 +106,13 @@ Scaled a y g out =
       × Combined Mul g.shape g.values y.shape y.values scale.shape scale.values
       × Combined Mul scale.shape scale.values turned.shape turned.values out.shape out.values
 
+-- The left vectors, each times the change of its value, times the right ones with
+-- their axes exchanged.
+abbrev pub Rebuilt : (left right g out : Tensor) → Type 0
+Rebuilt left right g out =
+    (each : Tensor) × Combined Mul left.shape left.values g.shape g.values each.shape each.values
+      × Rows right.shape right.values each.shape each.values out.shape out.values
+
 -- ---- Which errors a change can meet on its way
 
 -- The first call's error, and else what comes next with what it found.
@@ -171,3 +178,8 @@ Unscaled a y g =
       With (Unswapped 0 1 back.shape) (λ (turned : Tensor). Swapped 0 1 back.shape back.values turned.shape turned.values) (λ turned.
         With (Uncombined g.shape y.shape) (λ (scale : Tensor). Combined Mul g.shape g.values y.shape y.values scale.shape scale.values)
           (λ (scale : Tensor). Uncombined scale.shape turned.shape)))
+
+abbrev pub Unrebuilt : (left right g : Tensor) → Option Error → Type 0
+Unrebuilt left right g =
+    With (Uncombined left.shape g.shape) (λ (each : Tensor). Combined Mul left.shape left.values g.shape g.values each.shape each.values)
+      (λ (each : Tensor). UnpassedRows right.shape each.shape)

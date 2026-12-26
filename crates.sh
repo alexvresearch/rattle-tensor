@@ -7,7 +7,7 @@ workers kernels,pieces
 slopes kernels
 stretching kernels,shapes
 tensors kernels,shapes,stretching,workers
-solving tensors,matrices,pivots,singular
+solving tensors,matrices,pivots,singular,spectra
 gradients kernels,shapes,slopes,solving,stretching,tensors,workers
 tapes gradients,kernels,shapes,slopes,solving,stretching,tensors,workers
 optimizers kernels,shapes,stretching,tensors,workers
