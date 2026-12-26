@@ -1,6 +1,6 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
 from Rattle.gradients.specs use
-    Back, Between, Columns, ColumnsEach, Front, Left, LogScaled, Multiplied, Outer, Peaked, Rebuilt, Resolved, Right, Rows, RowsEach, Scaled, Unbetween, UnlogScaled, Unouter,
+    Back, Between, Cofactors, Columns, ColumnsEach, Front, Left, LogScaled, Multiplied, Outer, Peaked, Rebuilt, Resolved, Right, Rows, RowsEach, Scaled, Unbetween, Uncofactored, UnlogScaled, Unouter,
     UnpassedBack, UnpassedColumns, UnpassedColumnsEach, UnpassedFront, UnpassedMap, UnpassedPair, UnpassedPeak, UnpassedRows, UnpassedRowsEach,
     Unrebuilt, Unresolved, Unscaled, With
 from Rattle.kernels.specs use Each, Mapped, item, number, one
@@ -12,10 +12,11 @@ from Rattle.tapes.types use
 from Rattle.tensors.specs use
     After, Combined, Folded, Joined, Overlaid, Passes as Succeeds, Products, Restored, Sliced, Spread, Swapped, Uncombined, Unfolded, Unjoined,
     Unless, Unmade, Unmultiplied, UnmultipliedEach, Unoverlaid, Unrestored, Unsliced, Unspread, Unswapped, Unwindowed, Windowed
-from Rattle.tensors.types use Error, Mismatch, Tensor
+from Rattle.tensors.types use Error, Mismatch, Singular, Tensor
 from RattleGenerated.Prelude use None, Option, Some
 from RattleIeee.Float use Float
 from native.List use get_elem?, length, replicate, set
+from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use ◌≢◌, ◌⊎◌
 from std.Path use ◌≡◌
@@ -125,9 +126,14 @@ ToSolve steps values a b y g system answer =
 abbrev pub ToInverse : (steps : List Step) (a : ℕ) (y g : Tensor) (found : Option Tensor) → Type 0
 ToInverse steps a y g found = Wanted steps a (Between y g) found
 
-abbrev pub ToDeterminant : (steps : List Step) (values : List Tensor) (a : ℕ) (y g : Tensor) (found : Option Tensor) → Type 0
-ToDeterminant steps values a y g found =
-    (x : Tensor) × (get_elem? values a ≡ Some x) × Wanted steps a (Scaled x y g) found
+-- Only a failed inverse can select the cofactor rule.
+abbrev pub DetChange : Bool → Tensor → Tensor → Tensor → Tensor → Type 0
+DetChange false a y g out = Scaled a y g out
+DetChange true a y g out = Scaled a y g out ⊎ (Unscaled a y g (Some Singular) × Cofactors a g out)
+
+abbrev pub ToDeterminant : (cofactors : Bool) (steps : List Step) (values : List Tensor) (a : ℕ) (y g : Tensor) (found : Option Tensor) → Type 0
+ToDeterminant cofactors steps values a y g found =
+    (x : Tensor) × (get_elem? values a ≡ Some x) × Wanted steps a (DetChange cofactors x y g) found
 
 abbrev pub ToLogAbsDet : (steps : List Step) (values : List Tensor) (a : ℕ) (g : Tensor) (found : Option Tensor) → Type 0
 ToLogAbsDet steps values a g found =
@@ -139,72 +145,75 @@ ToValues steps values a left right g found =
       × Wanted steps a (Rebuilt one two g) found
 
 -- What an array with the change `g`, made by a step, adds to the arrays before it.
-abbrev pub Passes : (steps : List Step) (step : Step) (values : List Tensor) (y g : Tensor) (old new : Changes) → Type 0
-Passes steps Input values y g old new = new ≡ old
-Passes steps Fixed values y g old new = new ≡ old
-Passes steps (Cells op a) values y g old new =
+abbrev pub Passes : (cofactors : Bool) (steps : List Step) (step : Step) (values : List Tensor) (y g : Tensor) (old new : Changes) → Type 0
+Passes cofactors steps Input values y g old new = new ≡ old
+Passes cofactors steps Fixed values y g old new = new ≡ old
+Passes cofactors steps (Cells op a) values y g old new =
     (change : Option Tensor) × ToCells steps values op a y g change × Passed a change old new
-Passes steps (Pairs op a b) values y g old new =
+Passes cofactors steps (Pairs op a b) values y g old new =
     (left : Option Tensor) × (right : Option Tensor) × (mid : Changes)
       × ToLeft steps values op a b y g left × ToRight steps values op a b y g right
       × Passed a left old mid × Passed b right mid new
-Passes steps (Product a b) values y g old new =
+Passes cofactors steps (Product a b) values y g old new =
     (left : Option Tensor) × (right : Option Tensor) × (mid : Changes)
       × ToRows steps values a b g left × ToColumns steps values a b g right
       × Passed a left old mid × Passed b right mid new
-Passes steps (Along axis a) values y g old new =
+Passes cofactors steps (Along axis a) values y g old new =
     (change : Option Tensor) × ToSum steps values a g change × Passed a change old new
-Passes steps (Shaped a) values y g old new =
+Passes cofactors steps (Shaped a) values y g old new =
     (change : Option Tensor) × ToShaped steps values a g change × Passed a change old new
-Passes steps (Turned first second a) values y g old new =
+Passes cofactors steps (Turned first second a) values y g old new =
     (change : Option Tensor) × ToTurned steps first second a g change × Passed a change old new
-Passes steps (Joins axis a b) values y g old new =
+Passes cofactors steps (Joins axis a b) values y g old new =
     (left : Option Tensor) × (right : Option Tensor) × (mid : Changes)
       × ToFront steps values axis a b g left × ToBack steps values axis a b g right
       × Passed a left old mid × Passed b right mid new
-Passes steps (Matrices a b) values y g old new =
+Passes cofactors steps (Matrices a b) values y g old new =
     (left : Option Tensor) × (right : Option Tensor) × (mid : Changes)
       × ToRowsEach steps values a b g left × ToColumnsEach steps values a b g right
       × Passed a left old mid × Passed b right mid new
-Passes steps (Cuts axis start end step a) values y g old new =
+Passes cofactors steps (Cuts axis start end step a) values y g old new =
     (change : Option Tensor) × ToSlice steps values axis start end step a g change × Passed a change old new
-Passes steps (Peaks axis a) values y g old new =
+Passes cofactors steps (Peaks axis a) values y g old new =
     (change : Option Tensor) × ToPeak steps values axis a y g change × Passed a change old new
-Passes steps (Views axis step a) values y g old new =
+Passes cofactors steps (Views axis step a) values y g old new =
     (change : Option Tensor) × ToWindows steps values axis step a g change × Passed a change old new
-Passes steps (Pads axis start end step a) values y g old new =
+Passes cofactors steps (Pads axis start end step a) values y g old new =
     (change : Option Tensor) × ToPad steps axis start end step a g change × Passed a change old new
-Passes steps (Solves a b) values y g old new =
+Passes cofactors steps (Solves a b) values y g old new =
     (left : Option Tensor) × (right : Option Tensor) × (mid : Changes)
       × ToSolve steps values a b y g left right × Passed a left old mid × Passed b right mid new
-Passes steps (Inverts a) values y g old new =
+Passes cofactors steps (Inverts a) values y g old new =
     (change : Option Tensor) × ToInverse steps a y g change × Passed a change old new
-Passes steps (Determines a) values y g old new =
-    (change : Option Tensor) × ToDeterminant steps values a y g change × Passed a change old new
-Passes steps (Logs a) values y g old new =
+Passes cofactors steps (Determines a) values y g old new =
+    (change : Option Tensor) × ToDeterminant cofactors steps values a y g change × Passed a change old new
+Passes cofactors steps (Logs a) values y g old new =
     (change : Option Tensor) × ToLogAbsDet steps values a g change × Passed a change old new
-Passes steps (Values a left right) values y g old new =
+Passes cofactors steps (Values a left right) values y g old new =
     (change : Option Tensor) × ToValues steps values a left right g change × Passed a change old new
 
 -- The array at `k` passes its change on, if one has reached it.
-abbrev pub Sent : (steps : List Step) (values : List Tensor) (k : ℕ) (old new : Changes) → Type 0
-Sent steps values k old new =
+abbrev pub Sent : (cofactors : Bool) (steps : List Step) (values : List Tensor) (k : ℕ) (old new : Changes) → Type 0
+Sent cofactors steps values k old new =
     ((get_elem? old k ≡ Some None) × (new ≡ old))
       ⊎ ((step : Step) × (y : Tensor) × (g : Tensor)
           × (get_elem? steps k ≡ Some step) × (get_elem? values k ≡ Some y) × (get_elem? old k ≡ Some (Some g))
-          × Passes steps step values y g old new)
+          × Passes cofactors steps step values y g old new)
 
 -- The first `count` arrays pass their changes on, from the last to the first.
-abbrev pub Walked : (steps : List Step) (values : List Tensor) (count : ℕ) (old new : Changes) → Type 0
-Walked steps values zero old new = new ≡ old
-Walked steps values (suc k) old new = (mid : Changes) × Sent steps values k old mid × Walked steps values k mid new
+abbrev pub Walked : (cofactors : Bool) (steps : List Step) (values : List Tensor) (count : ℕ) (old new : Changes) → Type 0
+Walked cofactors steps values zero old new = new ≡ old
+Walked cofactors steps values (suc k) old new = (mid : Changes) × Sent cofactors steps values k old mid × Walked cofactors steps values k mid new
 
 -- The array at `from` starts with a change of one, and no other has any.
-abbrev pub Backward : (steps : List Step) (values : List Tensor) (from : ℕ) (out : Changes) → Type 0
-Backward steps values from out =
+abbrev pub BackwardWith : (cofactors : Bool) (steps : List Step) (values : List Tensor) (from : ℕ) (out : Changes) → Type 0
+BackwardWith cofactors steps values from out =
     (y : Tensor) × (seed : Tensor) × (get_elem? values from ≡ Some y) × (seed.shape ≡ y.shape)
       × (length seed.values ≡ 1) × (number (item seed.values 0) ≡ one)
-      × Walked steps values (suc from) (set (replicate (length values) None) from (Some seed)) out
+      × Walked cofactors steps values (suc from) (set (replicate (length values) None) from (Some seed)) out
+
+abbrev pub Backward : (steps : List Step) (values : List Tensor) (from : ℕ) (out : Changes) → Type 0
+Backward = BackwardWith false
 
 -- What an array made by an operation has to be.
 abbrev pub Maps : (op : Unary) (a : ℕ) (values : List Tensor) (made : Tensor) → Type 0
@@ -448,10 +457,17 @@ UntoSolve steps values a b y g =
 abbrev pub UntoInverse : (steps : List Step) (a : ℕ) (y g : Tensor) → Option Error → Type 0
 UntoInverse steps a y g = Unless (a < length steps) Mismatch (Unwanted steps a (Unbetween y g))
 
-abbrev pub UntoDeterminant : (steps : List Step) (values : List Tensor) (a : ℕ) (y g : Tensor) → Option Error → Type 0
-UntoDeterminant steps values a y g =
+-- Preserve every other error. If a minor fails, report its error.
+abbrev pub UndetChange : Bool → Tensor → Tensor → Tensor → Option Error → Type 0
+UndetChange false a y g fault = Unscaled a y g fault
+UndetChange true a y g fault =
+    ((fault ≢ Some Singular) × Unscaled a y g fault)
+      ⊎ (Unscaled a y g (Some Singular) × Uncofactored a g fault)
+
+abbrev pub UntoDeterminant : (cofactors : Bool) (steps : List Step) (values : List Tensor) (a : ℕ) (y g : Tensor) → Option Error → Type 0
+UntoDeterminant cofactors steps values a y g =
     Unless ((a < length values) × (a < length steps)) Mismatch
-      (Unwanted steps a (λ fault. (x : Tensor) × (get_elem? values a ≡ Some x) × Unscaled x y g fault))
+      (Unwanted steps a (λ fault. (x : Tensor) × (get_elem? values a ≡ Some x) × UndetChange cofactors x y g fault))
 
 abbrev pub UntoLogAbsDet : (steps : List Step) (values : List Tensor) (a : ℕ) (g : Tensor) → Option Error → Type 0
 UntoLogAbsDet steps values a g =
@@ -471,65 +487,68 @@ Untwo a b one two Left-one Right-one old =
     With one Left-one (λ left. With two Right-one (λ right.
       With (Unpassed a left old) (Passed a left old) (λ mid. Unpassed b right mid)))
 
-abbrev pub Unpasses : (steps : List Step) (step : Step) (values : List Tensor) (y g : Tensor) (old : Changes) → Option Error → Type 0
-Unpasses steps Input values y g old = Succeeds
-Unpasses steps Fixed values y g old = Succeeds
-Unpasses steps (Cells op a) values y g old =
+abbrev pub Unpasses : (cofactors : Bool) (steps : List Step) (step : Step) (values : List Tensor) (y g : Tensor) (old : Changes) → Option Error → Type 0
+Unpasses cofactors steps Input values y g old = Succeeds
+Unpasses cofactors steps Fixed values y g old = Succeeds
+Unpasses cofactors steps (Cells op a) values y g old =
     With (UntoCells steps values a y g) (ToCells steps values op a y g) (λ change. Unpassed a change old)
-Unpasses steps (Pairs op a b) values y g old =
+Unpasses cofactors steps (Pairs op a b) values y g old =
     Untwo a b (UntoLeft steps values a b y g) (UntoRight steps values a b y g)
       (ToLeft steps values op a b y g) (ToRight steps values op a b y g) old
-Unpasses steps (Product a b) values y g old =
+Unpasses cofactors steps (Product a b) values y g old =
     Untwo a b (UntoRows steps values a b g) (UntoColumns steps values a b g)
       (ToRows steps values a b g) (ToColumns steps values a b g) old
-Unpasses steps (Along axis a) values y g old =
+Unpasses cofactors steps (Along axis a) values y g old =
     With (UntoSum steps values a g) (ToSum steps values a g) (λ change. Unpassed a change old)
-Unpasses steps (Shaped a) values y g old =
+Unpasses cofactors steps (Shaped a) values y g old =
     With (UntoShaped steps values a g) (ToShaped steps values a g) (λ change. Unpassed a change old)
-Unpasses steps (Turned first second a) values y g old =
+Unpasses cofactors steps (Turned first second a) values y g old =
     With (UntoTurned steps first second a g) (ToTurned steps first second a g) (λ change. Unpassed a change old)
-Unpasses steps (Joins axis a b) values y g old =
+Unpasses cofactors steps (Joins axis a b) values y g old =
     Untwo a b (UntoFront steps values axis a b g) (UntoBack steps values axis a b g)
       (ToFront steps values axis a b g) (ToBack steps values axis a b g) old
-Unpasses steps (Matrices a b) values y g old =
+Unpasses cofactors steps (Matrices a b) values y g old =
     Untwo a b (UntoRowsEach steps values a b g) (UntoColumnsEach steps values a b g)
       (ToRowsEach steps values a b g) (ToColumnsEach steps values a b g) old
-Unpasses steps (Cuts axis start end step a) values y g old =
+Unpasses cofactors steps (Cuts axis start end step a) values y g old =
     With (UntoSlice steps values axis start end step a g) (ToSlice steps values axis start end step a g) (λ change. Unpassed a change old)
-Unpasses steps (Peaks axis a) values y g old =
+Unpasses cofactors steps (Peaks axis a) values y g old =
     With (UntoPeak steps values axis a y g) (ToPeak steps values axis a y g) (λ change. Unpassed a change old)
-Unpasses steps (Views axis step a) values y g old =
+Unpasses cofactors steps (Views axis step a) values y g old =
     With (UntoWindows steps values axis step a g) (ToWindows steps values axis step a g) (λ change. Unpassed a change old)
-Unpasses steps (Pads axis start end step a) values y g old =
+Unpasses cofactors steps (Pads axis start end step a) values y g old =
     With (UntoPad steps axis start end step a g) (ToPad steps axis start end step a g) (λ change. Unpassed a change old)
-Unpasses steps (Solves a b) values y g old =
+Unpasses cofactors steps (Solves a b) values y g old =
     With {A = Two} (UntoSolve steps values a b y g) (λ both. ToSolve steps values a b y g both.0 both.1)
       (λ both. With (Unpassed a both.0 old) (Passed a both.0 old) (λ mid. Unpassed b both.1 mid))
-Unpasses steps (Inverts a) values y g old =
+Unpasses cofactors steps (Inverts a) values y g old =
     With (UntoInverse steps a y g) (ToInverse steps a y g) (λ change. Unpassed a change old)
-Unpasses steps (Determines a) values y g old =
-    With (UntoDeterminant steps values a y g) (ToDeterminant steps values a y g) (λ change. Unpassed a change old)
-Unpasses steps (Logs a) values y g old =
+Unpasses cofactors steps (Determines a) values y g old =
+    With (UntoDeterminant cofactors steps values a y g) (ToDeterminant cofactors steps values a y g) (λ change. Unpassed a change old)
+Unpasses cofactors steps (Logs a) values y g old =
     With (UntoLogAbsDet steps values a g) (ToLogAbsDet steps values a g) (λ change. Unpassed a change old)
-Unpasses steps (Values a left right) values y g old =
+Unpasses cofactors steps (Values a left right) values y g old =
     With (UntoValues steps values a left right g) (ToValues steps values a left right g) (λ change. Unpassed a change old)
 
-abbrev pub Unsent : (steps : List Step) (values : List Tensor) (k : ℕ) (old : Changes) → Option Error → Type 0
-Unsent steps values k old =
+abbrev pub Unsent : (cofactors : Bool) (steps : List Step) (values : List Tensor) (k : ℕ) (old : Changes) → Option Error → Type 0
+Unsent cofactors steps values k old =
     Unless ((k < length steps) × (k < length values) × (k < length old)) Mismatch
       (λ fault. ((get_elem? old k ≡ Some None) × (fault ≡ None))
         ⊎ ((step : Step) × (y : Tensor) × (g : Tensor)
             × (get_elem? steps k ≡ Some step) × (get_elem? values k ≡ Some y) × (get_elem? old k ≡ Some (Some g))
-            × Unpasses steps step values y g old fault))
+            × Unpasses cofactors steps step values y g old fault))
 
 -- The error of the first step that has one, from the last to the first.
-abbrev pub Unwalked : (steps : List Step) (values : List Tensor) (count : ℕ) (old : Changes) → Option Error → Type 0
-Unwalked steps values zero old = Succeeds
-Unwalked steps values (suc k) old = With (Unsent steps values k old) (Sent steps values k old) (Unwalked steps values k)
+abbrev pub Unwalked : (cofactors : Bool) (steps : List Step) (values : List Tensor) (count : ℕ) (old : Changes) → Option Error → Type 0
+Unwalked cofactors steps values zero old = Succeeds
+Unwalked cofactors steps values (suc k) old = With (Unsent cofactors steps values k old) (Sent cofactors steps values k old) (Unwalked cofactors steps values k)
 
-abbrev pub Unbacked : (steps : List Step) (values : List Tensor) (from : ℕ) → Option Error → Type 0
-Unbacked steps values from =
+abbrev pub UnbackedWith : (cofactors : Bool) (steps : List Step) (values : List Tensor) (from : ℕ) → Option Error → Type 0
+UnbackedWith cofactors steps values from =
     Reads from values (λ y.
       With (Unmade y.shape 1)
         (λ seed. (seed.shape ≡ y.shape) × (length seed.values ≡ 1) × (number (item seed.values 0) ≡ one))
-        (λ seed. Unwalked steps values (suc from) (set (replicate (length values) None) from (Some seed))))
+        (λ seed. Unwalked cofactors steps values (suc from) (set (replicate (length values) None) from (Some seed))))
+
+abbrev pub Unbacked : (steps : List Step) (values : List Tensor) (from : ℕ) → Option Error → Type 0
+Unbacked = UnbackedWith false

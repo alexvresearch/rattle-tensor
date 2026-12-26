@@ -262,6 +262,18 @@ pub fn through_determinant(a: &Tensor, y: &Tensor, g: &Tensor) -> Result<Tensor,
     scale.combine(Binary::Mul, &turned)
 }
 
+/// Pass the scalar change of a determinant back through its signed minors.
+/// This works for a singular matrix and takes O(n^5) work.
+pub fn through_cofactors(a: &Tensor, g: &Tensor) -> Result<Tensor, Error>
+    ensures passed { (it : _) → result ≡ Ok it → specs.Cofactors a.now g.now it }
+    ensures told { tensor_specs.Told (specs.Uncofactored a.now g.now) result }
+{
+    if g.data().len() != 1 { return Err(Error::Mismatch); }
+    let mut change = match solving::determinant_gradient(a) { Ok(it) => it, Err(error) => return Err(error) };
+    change.scale_in_place(Binary::Mul, g.data()[0], 1);
+    Ok(change)
+}
+
 /// Pass the scalar change of the log absolute determinant back to `a`.
 /// This needs the inverse but never forms the determinant.
 pub fn through_logabsdet(a: &Tensor, g: &Tensor) -> Result<Tensor, Error>

@@ -324,7 +324,103 @@ fn singular_gradients() {
     }
 }
 
+/// At a singular matrix, each determinant contributes its change times the
+/// cofactor matrix. The usual backward pass still requires an inverse.
+fn cofactor_gradients() {
+    let mut tape = Tape::new();
+    let x = tape.input(Tensor::new(vec![2, 2], vec![-2.0, -4.0, 3.0, 6.0]).unwrap());
+    let shear = tape.constant(Tensor::new(vec![2, 2], vec![1.0, 1.0, 0.0, 1.0]).unwrap());
+    let a = tape.matmul(shear, x, 1).unwrap();
+    let first = tape.determinant(a).unwrap();
+    let weight = tape.constant(Tensor::new(vec![], vec![-3.0]).unwrap());
+    let scaled = tape.combine(Binary::Mul, first, weight).unwrap();
+    let second = tape.determinant(a).unwrap();
+    let loss = tape.combine(Binary::Add, scaled, second).unwrap();
+    for threads in [1, 4] {
+        let grads = tape.backward_with_cofactors(loss, threads).unwrap();
+        assert_eq!(grads[first].as_ref().unwrap().data(), [-3.0]);
+        assert_eq!(grads[second].as_ref().unwrap().data(), [1.0]);
+        assert_eq!(grads[a].as_ref().unwrap().shape(), [2, 2]);
+        assert_eq!(grads[a].as_ref().unwrap().data(), [-12.0, 6.0, 4.0, -2.0]);
+        // The transpose of the shear adds the first row into the second.
+        assert_eq!(grads[x].as_ref().unwrap().data(), [-12.0, 6.0, -8.0, 4.0]);
+        assert!(grads[weight].is_none() && grads[shear].is_none());
+        assert_eq!(tape.backward(loss, threads), Err(Error::Singular));
+    }
+}
+
+/// Rank n - 1 can give nonzero cofactors. At lower rank they all vanish.
+fn missing_pivots() {
+    let mut tape = Tape::new();
+    let zero = tape.input(Tensor::new(vec![1, 1], vec![0.0]).unwrap());
+    let single = tape.determinant(zero).unwrap();
+    let rank_one = tape.input(Tensor::new(vec![3, 3], vec![
+        1.0, 2.0, 4.0,
+        2.0, 4.0, 8.0,
+        4.0, 8.0, 16.0,
+    ]).unwrap());
+    let volume = tape.determinant(rank_one).unwrap();
+    let both = tape.combine(Binary::Add, single, volume).unwrap();
+    for threads in [1, 4] {
+        let grads = tape.backward_with_cofactors(both, threads).unwrap();
+        assert_eq!(grads[zero].as_ref().unwrap().shape(), [1, 1]);
+        assert_eq!(grads[zero].as_ref().unwrap().data(), [1.0]);
+        assert_eq!(grads[rank_one].as_ref().unwrap().shape(), [3, 3]);
+        assert_eq!(grads[rank_one].as_ref().unwrap().data(), [0.0; 9]);
+    }
+}
+
+/// A successful inverse keeps the same rounding, even if the product of
+/// the pivots underflows. An empty matrix has an empty inverse.
+fn invertible_determinants() {
+    for a in [
+        Tensor::new(vec![2, 2], vec![1.0, 2.0, 4.0, 3.0]).unwrap(),
+        Tensor::new(vec![2, 2], vec![1e-200, 0.0, 0.0, 1e-200]).unwrap(),
+        Tensor::new(vec![0, 0], vec![]).unwrap(),
+    ] {
+        let mut tape = Tape::new();
+        let x = tape.input(a);
+        let size = tape.determinant(x).unwrap();
+        let grads = tape.backward(size, 1).unwrap();
+        for threads in [1, 4] {
+            assert_eq!(tape.backward_with_cofactors(size, threads).unwrap(), grads);
+        }
+    }
+}
+
+fn cofactor_errors() {
+    let mut tape = Tape::new();
+    let wrong = tape.input(numbers(&[1, 2], 7));
+    assert_eq!(tape.determinant(wrong), Err(Error::Mismatch));
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let a = tape.input(Tensor::new(vec![1, 1], vec![bad]).unwrap());
+        assert_eq!(tape.determinant(a), Err(Error::NonFinite));
+    }
+    // The zero first column stops elimination. In the first minor it overflows.
+    let a = Tensor::new(vec![3, 3], vec![
+        0.0, 0.0, 0.0,
+        0.0, 1.0, 1e308,
+        0.0, -1.0, 1e308,
+    ]).unwrap();
+    let x = tape.input(a.clone());
+    let size = tape.determinant(x).unwrap();
+    let held = tape.constant(a);
+    let fixed = tape.determinant(held).unwrap();
+    for threads in [1, 4] {
+        assert_eq!(tape.backward_with_cofactors(99, threads), Err(Error::Mismatch));
+        assert_eq!(tape.backward_with_cofactors(wrong, threads), Err(Error::Shape));
+        assert_eq!(tape.backward(size, threads), Err(Error::Singular));
+        assert_eq!(tape.backward_with_cofactors(size, threads), Err(Error::NonFinite));
+        let grads = tape.backward_with_cofactors(fixed, threads).unwrap();
+        assert!(grads[held].is_none() && grads[size].is_none() && grads[x].is_none());
+    }
+}
+
 fn main() {
+    cofactor_gradients();
+    missing_pivots();
+    invertible_determinants();
+    cofactor_errors();
     ties();
     unsolved();
     values();

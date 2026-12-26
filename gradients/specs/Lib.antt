@@ -3,7 +3,7 @@ from Rattle.kernels.specs use Each, Mapped, Product, item, scaled, zipped
 from Rattle.kernels.types use Binary, Div, Equal, Mul, Negate, fold-Fold as Fold, Sum
 from Rattle.slopes.specs use backs_left, backs_right
 from Rattle.shapes.specs use cells, swap
-from Rattle.solving.specs use Inverted, Solved, Uninverted, Unsolved
+from Rattle.solving.specs use Gradient, Inverted, Solved, Ungraded, Uninverted, Unsolved
 from Rattle.tensors.specs use
     After, Combined, Folded, Products, Sliced, Spread, Summed, Swapped, Uncombined, Unfolded, Unless, Unmade, Unmultiplied, UnmultipliedEach, Unsliced,
     Unspread, Unsummed, Unswapped
@@ -106,6 +106,12 @@ Scaled a y g out =
       × Combined Mul g.shape g.values y.shape y.values scale.shape scale.values
       × Combined Mul scale.shape scale.values turned.shape turned.values out.shape out.values
 
+-- The signed minor in each cell, multiplied by the incoming change.
+abbrev pub Cofactors : (a g out : Tensor) → Type 0
+Cofactors a g out =
+    (length g.values ≡ 1) × (part : Tensor) × Gradient a part × (out.shape ≡ part.shape)
+      × Each (scaled Mul part.values (item g.values 0)) (length part.values) out.values
+
 -- The inverse transpose scaled directly by the incoming change.
 abbrev pub LogScaled : (a g out : Tensor) → Type 0
 LogScaled a g out =
@@ -185,6 +191,9 @@ Unscaled a y g =
       With (Unswapped 0 1 back.shape) (λ (turned : Tensor). Swapped 0 1 back.shape back.values turned.shape turned.values) (λ turned.
         With (Uncombined g.shape y.shape) (λ (scale : Tensor). Combined Mul g.shape g.values y.shape y.values scale.shape scale.values)
           (λ (scale : Tensor). Uncombined scale.shape turned.shape)))
+
+abbrev pub Uncofactored : (a g : Tensor) → Option Error → Type 0
+Uncofactored a g = Unless (length g.values ≡ 1) Mismatch (Ungraded a)
 
 abbrev pub UnlogScaled : (a g : Tensor) → Option Error → Type 0
 UnlogScaled a g =

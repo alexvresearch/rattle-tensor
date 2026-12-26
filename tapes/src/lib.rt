@@ -9,11 +9,13 @@ use tensors::{Error, Tensor};
 ghost { use Rattle.gradients.specs as grad_specs };
 ghost { use Rattle.tapes.specs as specs };
 ghost { use Rattle.tensors.specs as tensor_specs };
+ghost { use Rattle.tensors.types as tensor_types };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
 ghost { from Rattle.tapes.types use Along, Cells, Cuts, Determines, Fixed, Input, Inverts, Joins, Logs, Matrices, Pads, Pairs, Peaks, Product, Shaped, Solves, Turned, Values, Views };
 ghost { from Rattle.kernels.types use Largest, Smallest };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from native.List use get_elem?, length, replicate, set };
+ghost { from std.Bool use false, true };
 ghost { from std.List use [], ◌∷◌, ◌++◌ };
 ghost { from std.Logic use ◌≢◌ };
 ghost { from std.Path use ◌≡◌ };
@@ -325,8 +327,8 @@ impl Tape {
     }
 
     /// The determinant of the matrix at `x`, as an array without axes. It can be
-    /// found for a matrix without an inverse, but then `backward` can't pass
-    /// through it and gives `Singular`.
+    /// found for a matrix without an inverse. In that case `backward` gives
+    /// `Singular` and `backward_with_cofactors` uses the signed minors.
     pub fn determinant(&mut self, x: usize) -> Result<usize, Error>
         ensures weighed {
             (at : _) → result ≡ Ok at → specs.Recorded (Determines x)
@@ -403,6 +405,23 @@ impl Tape {
             (it : _) → result ≡ Ok it → specs.Backward self.now.steps self.now.values from it
         }
         ensures told { tensor_specs.Told (specs.Unbacked self.now.steps self.now.values from) result }
+    { self.walk(from, threads, false) }
+
+    /// Like `backward`, but when a determinant's inverse gives `Singular`,
+    /// multiply each cofactor by the change of the determinant. Computing
+    /// all the minors takes O(n^5) work, so use this for small matrices.
+    pub fn backward_with_cofactors(&self, from: usize, threads: usize) -> Result<Vec<Option<Tensor>>, Error>
+        ensures walked {
+            (it : _) → result ≡ Ok it → specs.BackwardWith true self.now.steps self.now.values from it
+        }
+        ensures told { tensor_specs.Told (specs.UnbackedWith true self.now.steps self.now.values from) result }
+    { self.walk(from, threads, true) }
+
+    fn walk(&self, from: usize, threads: usize, cofactors: bool) -> Result<Vec<Option<Tensor>>, Error>
+        ensures walked {
+            (it : _) → result ≡ Ok it → specs.BackwardWith cofactors self.now.steps self.now.values from it
+        }
+        ensures told { tensor_specs.Told (specs.UnbackedWith cofactors self.now.steps self.now.values from) result }
     {
         if from >= self.values.len() { return Err(Error::Mismatch); }
         let shape = self.values[from].shape().to_vec();
@@ -417,7 +436,7 @@ impl Tape {
         let mut k = from + 1;
         while k > 0 {
             k -= 1;
-            grads = match send(&self.steps, &self.values, k, grads, threads) {
+            grads = match send(&self.steps, &self.values, k, grads, threads, cofactors) {
                 Ok(next) => next,
                 Err(error) => return Err(error),
             };
@@ -427,10 +446,10 @@ impl Tape {
 }
 
 /// Pass the change of the array at `k` back to the arrays that it was made from.
-fn send(steps: &[Step], values: &[Tensor], k: usize, grads: Vec<Option<Tensor>>, threads: usize) -> Result<Vec<Option<Tensor>>, Error>
+fn send(steps: &[Step], values: &[Tensor], k: usize, grads: Vec<Option<Tensor>>, threads: usize, cofactors: bool) -> Result<Vec<Option<Tensor>>, Error>
     ensures long { (it : _) → result ≡ Ok it → length it ≡ length «grads» }
-    ensures sent { (it : _) → result ≡ Ok it → specs.Sent steps.now values.now k «grads» it }
-    ensures told { tensor_specs.Told (specs.Unsent steps.now values.now k «grads») result }
+    ensures sent { (it : _) → result ≡ Ok it → specs.Sent cofactors steps.now values.now k «grads» it }
+    ensures told { tensor_specs.Told (specs.Unsent cofactors steps.now values.now k «grads») result }
 {
     if k >= steps.len() || k >= values.len() || k >= grads.len() { return Err(Error::Mismatch); }
     let Some(g) = &grads[k] else { return Ok(grads); };
@@ -503,7 +522,7 @@ fn send(steps: &[Step], values: &[Tensor], k: usize, grads: Vec<Option<Tensor>>,
             return pass(grads, x, change);
         }
         Step::Determines(x) => {
-            let change = match to_determinant(steps, values, x, &values[k], g) { Ok(it) => it, Err(error) => return Err(error) };
+            let change = match to_determinant(steps, values, x, &values[k], g, cofactors) { Ok(it) => it, Err(error) => return Err(error) };
             return pass(grads, x, change);
         }
         Step::Values(x, left, right) => {
@@ -810,14 +829,40 @@ fn to_inverse(steps: &[Step], x: usize, y: &Tensor, g: &Tensor, threads: usize) 
     }
 }
 
+fn singular(error: Error) -> bool
+    ensures yes { result ≡ true → «error» ≡ tensor_types.Singular }
+    ensures no { result ≡ false → «error» ≢ tensor_types.Singular }
+{
+    match error {
+        Error::Singular => true,
+        Error::Shape | Error::Mismatch | Error::NonFinite | Error::NoConvergence => false,
+    }
+}
+
+/// A zero determinant alone can be due to underflow. Only a missing pivot
+/// takes the cofactor path.
+fn determinant_change(a: &Tensor, y: &Tensor, g: &Tensor, cofactors: bool) -> Result<Tensor, Error>
+    ensures passed { (it : _) → result ≡ Ok it → specs.DetChange cofactors a.now y.now g.now it }
+    ensures told { tensor_specs.Told (specs.UndetChange cofactors a.now y.now g.now) result }
+{
+    match gradients::through_determinant(a, y, g) {
+        Ok(it) => return Ok(it),
+        Err(error) => {
+            if !cofactors { return Err(error); }
+            if !singular(error) { return Err(error); }
+            return gradients::through_cofactors(a, g);
+        }
+    }
+}
+
 /// The change of a matrix that gave its determinant.
-fn to_determinant(steps: &[Step], values: &[Tensor], x: usize, y: &Tensor, g: &Tensor) -> Result<Option<Tensor>, Error>
-    ensures found { (it : _) → result ≡ Ok it → specs.ToDeterminant steps.now values.now x y.now g.now it }
-    ensures told { tensor_specs.Told (specs.UntoDeterminant steps.now values.now x y.now g.now) result }
+fn to_determinant(steps: &[Step], values: &[Tensor], x: usize, y: &Tensor, g: &Tensor, cofactors: bool) -> Result<Option<Tensor>, Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.ToDeterminant cofactors steps.now values.now x y.now g.now it }
+    ensures told { tensor_specs.Told (specs.UntoDeterminant cofactors steps.now values.now x y.now g.now) result }
 {
     if x >= values.len() || x >= steps.len() { return Err(Error::Mismatch); }
     if fixed(steps[x]) { return Ok(None); }
-    match gradients::through_determinant(&values[x], y, g) {
+    match determinant_change(&values[x], y, g, cofactors) {
         Ok(it) => return Ok(Some(it)),
         Err(error) => return Err(error),
     }

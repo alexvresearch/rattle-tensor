@@ -7,8 +7,8 @@ from RattleGenerated.Prelude use None
 from native.List use length, replicate
 from std.Path use ◌≡◌
 
-abbrev pub impl-Tape-backward : goal.impl-Tape-backward-given {0}
-impl-Tape-backward = record {
+abbrev pub impl-Tape-walk : goal.impl-Tape-walk-given {0}
+impl-Tape-walk = record {
   loop-grads = λ now. record {
     inside : length now.grads ≤ length now.self.now.values;
     empty : now.grads ≡ replicate (length now.grads) None;
@@ -16,9 +16,9 @@ impl-Tape-backward = record {
   loop-k = λ now. record {
     inside : now.k ≤ suc now.from;
     long : length now.grads ≡ length now.self.now.values;
-    told : (fault : _) → specs.Unwalked now.self.now.steps now.self.now.values now.k now.grads fault
-      → specs.Unwalked now.self.now.steps now.self.now.values (suc now.from) now.grads-initial fault;
-    rest : (new : specs.Changes) → specs.Walked now.self.now.steps now.self.now.values now.k now.grads new
-      → specs.Walked now.self.now.steps now.self.now.values (suc now.from) now.grads-initial new;
+    told : (fault : _) → specs.Unwalked now.cofactors now.self.now.steps now.self.now.values now.k now.grads fault
+      → specs.Unwalked now.cofactors now.self.now.steps now.self.now.values (suc now.from) now.grads-initial fault;
+    rest : (new : specs.Changes) → specs.Walked now.cofactors now.self.now.steps now.self.now.values now.k now.grads new
+      → specs.Walked now.cofactors now.self.now.steps now.self.now.values (suc now.from) now.grads-initial new;
   };
 }

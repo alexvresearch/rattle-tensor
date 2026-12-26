@@ -116,6 +116,22 @@ through_determinant-returns-clause-told known =
           , scale, known.combine.ensures.combined scale known.in-Ok-combine.is, bad)))
       known.combine-2.ensures.told
 
+pub through_cofactors-returns-clause-passed : goal.through_cofactors-returns-clause-passed-goal
+through_cofactors-returns-clause-passed known it is =
+    let g = known.args.g.now in
+    let part = known.in-Ok.field-0 in
+    let one : length g.values ≡ 1 = grind (known.if-len-ne1.is, known.len.ensures.value, known.data.ensures.value) in
+    let inside : 0 < length g.values = omega only one in
+    let here : get_elem? g.values 0 ≡ Some (kernel_specs.item g.values 0) = get_elem?-eq-get_or g.values kernel_specs.none inside in
+    let by = known.element-value.value in
+    let there : get_elem? g.values 0 ≡ Some by =
+      subst (λ x. get_elem? x 0 ≡ Some by) known.data-2.ensures.value known.element-value.is in
+    let scalar : by ≡ kernel_specs.item g.values 0 = grind only (here, there) in
+    let cells : known.borrow-scale_in_place.new.values ≡ it.values = grind only is in
+    (one, part, known.determinant_gradient.ensures.value part known.in-Ok.is, grind (is, known.scale_in_place.ensures.shape)
+      , subst (λ n. kernel_specs.Each (kernel_specs.scaled Mul part.values n) (length part.values) it.values) scalar
+          (subst (kernel_specs.Each (kernel_specs.scaled Mul part.values by) (length part.values)) cells known.scale_in_place.ensures.cells))
+
 -- Scaling changes the cells in place. The shape of the transpose stays put.
 pub through_logabsdet-returns-clause-passed : goal.through_logabsdet-returns-clause-passed-goal
 through_logabsdet-returns-clause-passed known it is =
