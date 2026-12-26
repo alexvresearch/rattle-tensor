@@ -32,6 +32,7 @@ operation is proved as it is added.
 | Take the larger or smaller cell, or compare two arrays | `combine` |
 | Apply `exp`, `ln`, `tanh`, `sqrt`, `sigmoid` or `relu` to each cell | `map` |
 | Solve equations, or find an inverse or a determinant | `solve`, `inverse`, `determinant` |
+| Differentiate a determinant even at a singular matrix | [`determinant_gradient`](examples/determinant_gradient.rt) (main) |
 | Find the sign and log magnitude of a determinant | [`slogdet`](examples/slogdet.rt) (main) |
 | Split a matrix into singular values or eigenvalues and their vectors | `svd`, `eigen` |
 | Fit more equations than unknowns, even if columns depend on each other | `least_squares`, `pseudo_inverse`, `rank` |
@@ -140,6 +141,11 @@ y = 1.96x + 1.06
 
 The runner fetches [Rattle Linear Algebra 0.2.1](https://github.com/alexvresearch/rattle-linear-algebra/releases/tag/v0.2.1)
 at a fixed commit. A tape can record `solve`, `inverse` and `determinant`.
+
+A parallelogram whose adjacent sides lie on the same line has zero area.
+Moving one side can still change its signed area. On main, run
+[`./run examples/determinant_gradient.rt`](examples/determinant_gradient.rt)
+to find that change using cofactors, even though the matrix has no inverse.
 
 On main, run [`./run examples/slogdet.rt`](examples/slogdet.rt) for a matrix
 whose determinant is −10⁴⁰⁰. Its sign and log magnitude still fit in two floats.

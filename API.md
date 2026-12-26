@@ -53,6 +53,7 @@ These take arrays with two axes. `b` can also be a vector, an array with one axi
 | `solve(&a, &b)` | The array whose product with the square matrix `a` is `b`, in the shape of `b`. Each column of a matrix `b` is solved on its own |
 | `inverse(&a)` | The matrix whose product with `a` is the identity |
 | `determinant(&a)` | The determinant. Zero where `solve` would give `Error::Singular` |
+| `determinant_gradient(&a)` (main) | The cofactor matrix of `a`, in the same shape, even when `a` is singular |
 | `slogdet(&a)` (main) | For a square matrix, the sign and the natural log of the absolute determinant, both `f64`. A singular matrix gives `(0.0, f64::NEG_INFINITY)` and shape `[0, 0]` gives `(1.0, 0.0)` |
 | `least_squares(&a, &b)` | The vector whose product with `a` is nearest to the vector `b`. If several are, the shortest of them |
 | `pseudo_inverse(&a)` | The Moore-Penrose inverse. Its product with a matrix solves least squares for each column |
@@ -66,6 +67,17 @@ These take arrays with two axes. `b` can also be a vector, an array with one axi
 | `Error::Singular` | Some columns are combinations of others, or are to within rounding. Only from `solve` and `inverse` |
 | `Error::NonFinite` | A number on the way to the answer is infinite or NaN |
 | `Error::NoConvergence` | The singular value or eigenvalue algorithm reached its iteration limit |
+
+On main, [`determinant_gradient`](examples/determinant_gradient.rt) checks
+that `a` is square, then rejects any infinite or NaN input with
+`Error::NonFinite`. At row `i`, column `j`, delete that row and column,
+take the determinant and negate it if `i + j` is odd. For a single cell
+the gradient is one, even at zero. Shape `[0, 0]` gives an empty gradient.
+
+This method is for small matrices. Computing n² minors takes O(n⁵) work
+and O(n²) space. Each minor uses the same pivoting as `determinant`.
+Elimination can lose accuracy or give `Error::NonFinite`. The product
+of the pivots can overflow or underflow without an error.
 
 On main, [`slogdet`](examples/slogdet.rt) checks the shape first and rejects any
 infinite or NaN input with `Error::NonFinite`, even for a singular matrix.
@@ -116,10 +128,13 @@ gradient through `largest` or `smallest` is NaN too.
 `solve`, `inverse` and `determinant` give the errors under
 [Solving equations](#solving-equations). `backward` through `solve` solves once more, with
 the axes of the matrix exchanged. Rounding can make that system `Singular` when the first
-one just wasn't. The gradient of `determinant` needs the inverse, so `backward` gives
+one just wasn't. The tape uses the inverse for `determinant`, so `backward` gives
 `Singular` for a matrix that has none, even though its determinant is zero. It is also scaled by
 the determinant, so if that is too large or too small for a float, the gradient is lost
-with it.
+with it. For small matrices that can be singular, call
+[`determinant_gradient(&a)`](#solving-equations) directly on main.
+For an incoming scalar derivative `g`, multiply this gradient by `g` using
+[`scale(Binary::Mul, g)`](examples/determinant_gradient.rt).
 
 On main, `logabsdet` records the second result of `slogdet` for either sign.
 A missing pivot gives `Error::Singular` before anything is recorded.

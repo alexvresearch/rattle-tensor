@@ -1,0 +1,27 @@
+//! On main. A collapsed parallelogram can still gain signed area.
+
+use tensor::{determinant, determinant_gradient, Binary, Tensor};
+
+fn main() {
+    let mut sides = Tensor::new(vec![2, 2], vec![1.0, 2.0, 3.0, 6.0]).unwrap();
+    let area = determinant(&sides).unwrap();
+    assert_eq!(area, 0.0);
+
+    // Tape::determinant needs an inverse during backward. For small matrices
+    // that can be singular, use the cofactor gradient directly.
+    let gradient = determinant_gradient(&sides).unwrap();
+    assert_eq!(gradient.data(), [6.0, -3.0, -2.0, 1.0]);
+
+    // For a loss of (area - 1)^2, multiply by its derivative with respect to area.
+    let incoming = 2.0 * (area - 1.0);
+    let loss_gradient = gradient.scale(Binary::Mul, incoming);
+    assert_eq!(loss_gradient.data(), [-12.0, 6.0, 4.0, -2.0]);
+
+    // Move the first side vertically. The second side spans three units
+    // horizontally, so a unit of height costs three units of signed area.
+    let rise = 0.25;
+    sides.data_mut()[1] += rise;
+    let area = determinant(&sides).unwrap();
+    assert!((area - rise * gradient.data()[1]).abs() < 1e-14);
+    println!("signed area after the move = {:.2}", area);
+}
