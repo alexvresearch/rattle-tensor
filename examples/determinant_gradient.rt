@@ -1,21 +1,28 @@
 //! On main. A collapsed parallelogram can still gain signed area.
 
-use tensor::{determinant, determinant_gradient, Binary, Tensor};
+use tensor::{determinant, determinant_gradient, Binary, Error, Tape, Tensor};
 
 fn main() {
     let mut sides = Tensor::new(vec![2, 2], vec![1.0, 2.0, 3.0, 6.0]).unwrap();
     let area = determinant(&sides).unwrap();
     assert_eq!(area, 0.0);
 
-    // Tape::determinant needs an inverse during backward. For small matrices
-    // that can be singular, use the cofactor gradient directly.
+    // Each entry is the signed minor for that side and coordinate.
     let gradient = determinant_gradient(&sides).unwrap();
     assert_eq!(gradient.data(), [6.0, -3.0, -2.0, 1.0]);
 
-    // For a loss of (area - 1)^2, multiply by its derivative with respect to area.
-    let incoming = 2.0 * (area - 1.0);
-    let loss_gradient = gradient.scale(Binary::Mul, incoming);
-    assert_eq!(loss_gradient.data(), [-12.0, 6.0, 4.0, -2.0]);
+    // Aim for one unit of signed area. The squared error changes at a rate
+    // of -2 per unit of area here, even though the sides are parallel.
+    let mut tape = Tape::new();
+    let x = tape.input(sides.clone());
+    let target = tape.constant(Tensor::new(vec![], vec![1.0]).unwrap());
+    let signed = tape.determinant(x).unwrap();
+    let miss = tape.combine(Binary::Sub, signed, target).unwrap();
+    let loss = tape.combine(Binary::Mul, miss, miss).unwrap();
+    assert_eq!(tape.backward(loss, 1), Err(Error::Singular));
+    let grads = tape.backward_with_cofactors(loss, 1).unwrap();
+    assert_eq!(grads[signed].as_ref().unwrap().data(), [-2.0]);
+    assert_eq!(grads[x].as_ref().unwrap().data(), [-12.0, 6.0, 4.0, -2.0]);
 
     // Move the first side vertically. The second side spans three units
     // horizontally, so a unit of height costs three units of signed area.

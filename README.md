@@ -50,6 +50,7 @@ operation is proved as it is added.
 | Find the shape that two shapes broadcast to | `broadcast` |
 | Record operations and find the gradient of each input | `Tape` |
 | Record solving equations, an inverse or a determinant | `solve`, `inverse` and `determinant` of `Tape` |
+| Differentiate a determinant on tape at a singular matrix | [`Tape::backward_with_cofactors`](examples/determinant_gradient.rt) (main) |
 | Differentiate the log of an absolute determinant | [`Tape::logabsdet`](examples/slogdet.rt) (main) |
 | Record singular values or eigenvalues | `singular_values` and `eigenvalues` of `Tape` |
 | Record a dense layer, layer normalization or a loss | `dense`, `layer_norm`, `mean_squares`, `cross_entropy` |
@@ -145,7 +146,9 @@ at a fixed commit. A tape can record `solve`, `inverse` and `determinant`.
 A parallelogram whose adjacent sides lie on the same line has zero area.
 Moving one side can still change its signed area. On main, run
 [`./run examples/determinant_gradient.rt`](examples/determinant_gradient.rt)
-to find that change using cofactors, even though the matrix has no inverse.
+to find that change using cofactors. The example also uses
+`Tape::backward_with_cofactors` to find how each side affects the squared
+error from a target area of one.
 
 On main, run [`./run examples/slogdet.rt`](examples/slogdet.rt) for a matrix
 whose determinant is −10⁴⁰⁰. Its sign and log magnitude still fit in two floats.

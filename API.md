@@ -118,6 +118,7 @@ operations take and return places.
 | `eigenvalues(x)` | The place of the eigenvalues of a symmetric matrix, smallest first. The vectors are at the place before it, as a constant |
 | `value(place)` | The array at a place, or `None` |
 | `backward(place, threads)` | How the array at `place` changes with each array on the tape. It must have one cell, or the result is `Error::Shape`. The starting place gets a gradient of one, even if it holds a constant. Other constants and unused arrays get `None` |
+| [`backward_with_cofactors(place, threads)`](examples/determinant_gradient.rt) (main) | As `backward`, with a cofactor calculation when a determinant's matrix has no inverse |
 
 An operation gives the same errors as on `Tensor`, and `Error::Mismatch` for a
 place that doesn't exist. After an error, the tape is as it was. `Relu` and `Abs` have slope zero at zero, and
@@ -128,13 +129,20 @@ gradient through `largest` or `smallest` is NaN too.
 `solve`, `inverse` and `determinant` give the errors under
 [Solving equations](#solving-equations). `backward` through `solve` solves once more, with
 the axes of the matrix exchanged. Rounding can make that system `Singular` when the first
-one just wasn't. The tape uses the inverse for `determinant`, so `backward` gives
-`Singular` for a matrix that has none, even though its determinant is zero. It is also scaled by
-the determinant, so if that is too large or too small for a float, the gradient is lost
-with it. For small matrices that can be singular, call
-[`determinant_gradient(&a)`](#solving-equations) directly on main.
-For an incoming scalar derivative `g`, multiply this gradient by `g` using
-[`scale(Binary::Mul, g)`](examples/determinant_gradient.rt).
+one just wasn't.
+
+For `determinant`, `backward` multiplies the inverse transpose by the change
+times the recorded determinant. It gives `Error::Singular` if the matrix has
+no inverse. On main, use `backward_with_cofactors` for small matrices that
+can be singular. When the inverse gives `Error::Singular`, the tape
+multiplies each cell of [`determinant_gradient(&a)`](#solving-equations)
+by the incoming change. This takes O(n⁵) work and O(n²) space. Errors from
+the minors, such as `Error::NonFinite`, pass through to the caller.
+All other steps follow the same rules as `backward`.
+
+Both methods use the inverse when it succeeds. If the determinant overflows
+or underflows, the gradient can be lost. Call `determinant_gradient(&a)`
+directly to use cofactors even for invertible matrices.
 
 On main, `logabsdet` records the second result of `slogdet` for either sign.
 A missing pivot gives `Error::Singular` before anything is recorded.
