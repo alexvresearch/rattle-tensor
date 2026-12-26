@@ -53,6 +53,7 @@ These take arrays with two axes. `b` can also be a vector, an array with one axi
 | `solve(&a, &b)` | The array whose product with the square matrix `a` is `b`, in the shape of `b`. Each column of a matrix `b` is solved on its own |
 | `inverse(&a)` | The matrix whose product with `a` is the identity |
 | `determinant(&a)` | The determinant. Zero where `solve` would give `Error::Singular` |
+| `slogdet(&a)` (main) | For a square matrix, the sign and the natural log of the absolute determinant, both `f64`. A singular matrix gives `(0.0, f64::NEG_INFINITY)` and shape `[0, 0]` gives `(1.0, 0.0)` |
 | `least_squares(&a, &b)` | The vector whose product with `a` is nearest to the vector `b`. If several are, the shortest of them |
 | `pseudo_inverse(&a)` | The Moore-Penrose inverse. Its product with a matrix solves least squares for each column |
 | `svd(&a)` | For shape `[m, n]`, returns `(left, values, right)` with shapes `[m, k]`, `[k]` and `[n, k]`, where `k = min(m, n)`. Values are largest first. Column `j` of each matrix belongs to value `j` |
@@ -65,6 +66,11 @@ These take arrays with two axes. `b` can also be a vector, an array with one axi
 | `Error::Singular` | Some columns are combinations of others, or are to within rounding. Only from `solve` and `inverse` |
 | `Error::NonFinite` | A number on the way to the answer is infinite or NaN |
 | `Error::NoConvergence` | The singular value or eigenvalue algorithm reached its iteration limit |
+
+On main, [`slogdet`](examples/slogdet.rt) checks the shape first and rejects any
+infinite or NaN input with `Error::NonFinite`, even for a singular matrix.
+Summing the logs of the absolute pivots avoids overflow and underflow in
+their product. Elimination can still overflow or lose accuracy near singularity.
 
 `solve` can give a far-off answer for a matrix that is close to singular, without an
 error. `least_squares`, `pseudo_inverse` and `rank` count a singular value as zero up to
