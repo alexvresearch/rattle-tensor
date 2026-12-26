@@ -55,7 +55,7 @@ Clone this repository and [Rattle Linear Algebra](https://github.com/alexvresear
 which it uses, beside your project.
 
 ```sh
-git clone --branch v0.5.0 https://github.com/alexvresearch/rattle-tensor.git
+git clone --branch v0.6.0 https://github.com/alexvresearch/rattle-tensor.git
 git clone --branch v0.2.1 https://github.com/alexvresearch/rattle-linear-algebra.git
 ```
 
@@ -63,7 +63,7 @@ In your `MODULE.bazel`, declare both.
 
 ```starlark
 bazel_dep(name = "rattle")
-bazel_dep(name = "rattle_tensor", version = "0.5.0")
+bazel_dep(name = "rattle_tensor", version = "0.6.0")
 local_path_override(
     module_name = "rattle_tensor",
     path = "../rattle-tensor",
