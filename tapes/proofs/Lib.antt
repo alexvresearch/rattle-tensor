@@ -9,7 +9,7 @@ from Rattle.tensors.specs.Faults use told-err, told-map, told-ok
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
-from Rattle.tapes.types use Along, Cuts, Fixed, Input, Inverts, Joins, Logs, Matrices, Pads, Pairs, Peaks, Product, Shaped, Solves, Step, Turned, Values, Views
+from Rattle.tapes.types use Along, Cuts, Eigenvectors, Fixed, Input, Inverts, Joins, Logs, Matrices, Pads, Pairs, Peaks, Product, Shaped, Solves, Step, Turned, Values, Views
 from Rattle.tensors.types use Singular, Tensor
 from RattleGenerated.Prelude use None, Option, Some
 from std.Bool use Bool, false, true
@@ -1739,6 +1739,98 @@ to_logabsdet-returns-in-Ok-clause-found known it is =
     (x, known.element-values.is, inr
       ( (λ same. known.fixed.ensures.no known.if-fixed.is (let it : Some step ≡ Some Fixed = sym known.element-steps.is ∙ same in grind only it))
       , out, grind only is, known.through_logabsdet.ensures.passed out known.in-Ok.is))
+
+-- ---- Eigenvectors
+
+pub impl-Tape-eigenvectors-returns-clause-vectors : goal.impl-Tape-eigenvectors-returns-clause-vectors-goal
+impl-Tape-eigenvectors-returns-clause-vectors known at is =
+    let old = known.args.self.old in
+    let made = known.in-Ok.field-0 in
+    let last = known.record.ensures.value in
+    let here : get_elem? old.values known.args.x ≡ Some known.in-Some.field-0.now = grind_qf in
+    let place : known.record.result ≡ at = grind only is in
+    ( made.1, (known.in-Some.field-0.now, made.0, here, known.eigen.ensures.found made known.in-Ok.is,
+        known.eigen.ensures.sorted made known.in-Ok.is)
+    , sym place ∙ last.0, last.1, last.2 )
+
+pub send-returns-in-Eigenvectors-clause-sent : goal.send-returns-in-Eigenvectors-clause-sent-goal
+send-returns-in-Eigenvectors-clause-sent known it is =
+    let old = known.args.grads in
+    let k = known.args.k in
+    let values = known.args.values.now in
+    let g = known.in-Some.field-0 in
+    let changed : get_elem? old k ≡ Some (Some g) =
+      ap (λ x. get_elem? x k) (sym known.deref-g.ensures.value) ∙ known.element-value.is ∙ ap Some known.in-Some.is in
+    let y-is = there values g k (let a = known.if-k-len-else-k-len.is in let b = known.len-else-k-len.ensures.value in
+        let it : k < length values = omega only (a, b) in it) in
+    let made = known.in-Eigenvectors in
+    let change = known.in-Ok-to_eigenvectors.field-0 in
+    inr (Eigenvectors made.field-0, get_or values k g, g, known.element-steps.is ∙ ap Some made.is, y-is, changed
+      , (change, known.to_eigenvectors.ensures.found change known.in-Ok-to_eigenvectors.is, known.pass-in-Eigenvectors.ensures.passed it is))
+
+pub send-returns-in-Err-27-clause-told : goal.send-returns-in-Err-27-clause-told-goal
+send-returns-in-Err-27-clause-told known =
+    let steps = known.args.steps.now in
+    let old = known.args.grads in
+    let k = known.args.k in
+    let values = known.args.values.now in
+    let g = known.in-Some.field-0 in
+    let changed : get_elem? old k ≡ Some (Some g) =
+      ap (λ x. get_elem? x k) (sym known.deref-g.ensures.value) ∙ known.element-value.is ∙ ap Some known.in-Some.is in
+    let bounds : (k < length steps) × (k < length values) × (k < length old) =
+      ( (let a = known.if-k-len.is in let b = known.len.ensures.value in omega only (a, b))
+      , (let a = known.if-k-len-else-k-len.is in let b = known.len-else-k-len.ensures.value in omega only (a, b))
+      , (let a = known.if-k-len-else-k-len-2.is in let b = known.len-else-k-len-2.ensures.value in omega only (a, b)) ) in
+    let y = get_or values k g in
+    let y-is = there values g k bounds.1 in
+    let made = known.in-Eigenvectors in
+    let a = made.field-0 in
+    let call = known.to_eigenvectors in
+    let error = known.in-Err-to_eigenvectors.field-0 in
+    inr (bounds, inr (Eigenvectors made.field-0, y, g, known.element-steps.is ∙ ap Some made.is, y-is, changed,
+        inl (error, told-err (specs.UntoEigenvectors steps values a g) call.result error call.ensures.told known.in-Err-to_eigenvectors.is, refl)))
+
+pub send-returns-in-Eigenvectors-clause-told : goal.send-returns-in-Eigenvectors-clause-told-goal
+send-returns-in-Eigenvectors-clause-told known =
+    let steps = known.args.steps.now in
+    let old = known.args.grads in
+    let k = known.args.k in
+    let values = known.args.values.now in
+    let g = known.in-Some.field-0 in
+    let changed : get_elem? old k ≡ Some (Some g) =
+      ap (λ x. get_elem? x k) (sym known.deref-g.ensures.value) ∙ known.element-value.is ∙ ap Some known.in-Some.is in
+    let bounds : (k < length steps) × (k < length values) × (k < length old) =
+      ( (let a = known.if-k-len.is in let b = known.len.ensures.value in omega only (a, b))
+      , (let a = known.if-k-len-else-k-len.is in let b = known.len-else-k-len.ensures.value in omega only (a, b))
+      , (let a = known.if-k-len-else-k-len-2.is in let b = known.len-else-k-len-2.ensures.value in omega only (a, b)) ) in
+    let y = get_or values k g in
+    let y-is = there values g k bounds.1 in
+    let made = known.in-Eigenvectors in
+    let a = made.field-0 in
+    let call = known.to_eigenvectors in
+    let change = known.in-Ok-to_eigenvectors.field-0 in
+    told-map (specs.Unpassed a change old) (specs.Unsent known.args.cofactors steps values k old) known.pass-in-Eigenvectors.result
+      (λ fault bad. inr (bounds, inr (Eigenvectors made.field-0, y, g, known.element-steps.is ∙ ap Some made.is, y-is, changed,
+        inr (told-ok (specs.UntoEigenvectors steps values a g) call.result change call.ensures.told known.in-Ok-to_eigenvectors.is, change, call.ensures.found change known.in-Ok-to_eigenvectors.is, bad))))
+      known.pass-in-Eigenvectors.ensures.told
+
+pub to_eigenvectors-returns-then-fixed-clause-found : goal.to_eigenvectors-returns-then-fixed-clause-found-goal
+to_eigenvectors-returns-then-fixed-clause-found known it is =
+    let values = known.args.values.now in
+    let x = known.args.x in
+    let g = known.args.g.now in
+    let inside : x < length values = let a = known.if-x-len.is in let b = known.len.ensures.value in omega only (a, b) in
+    (get_or values x g, there values g x inside, inl (known.element-steps.is ∙ ap Some (known.fixed.ensures.yes known.if-fixed.is), grind only is))
+
+pub to_eigenvectors-returns-in-Ok-clause-found : goal.to_eigenvectors-returns-in-Ok-clause-found-goal
+to_eigenvectors-returns-in-Ok-clause-found known it is =
+    let steps = known.args.steps.now in
+    let x = known.element-values.value in
+    let out = known.in-Ok.field-0 in
+    let step = known.element-steps.value in
+    (x, known.element-values.is, inr
+      ( (λ same. known.fixed.ensures.no known.if-fixed.is (let it : Some step ≡ Some Fixed = sym known.element-steps.is ∙ same in grind only it))
+      , out, grind only is, known.eigenvector_gradient.ensures.value out known.in-Ok.is))
 
 -- ---- Singular values and eigenvalues
 

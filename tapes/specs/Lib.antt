@@ -6,9 +6,11 @@ from Rattle.gradients.specs use
 from Rattle.kernels.specs use Each, Mapped, item, number, one
 from Rattle.kernels.types use Add, Binary, fold-Fold as Fold, Sum, Unary
 from Rattle.slopes.specs use backs
-from Rattle.solving.specs use Balanced, Determined, Inverted, LogAbsDet, Parted, Solved, Unbalanced, Undetermined, Uninverted, UnlogAbsDet, Unsolved, Unsplit
+from Rattle.solving.specs use
+    Balanced, Determined, EigenvectorGradient, Inverted, LogAbsDet, Parted, Rising, Solved,
+    Unbalanced, Undetermined, Undifferentiated, Uninverted, UnlogAbsDet, Unsolved, Unsplit
 from Rattle.tapes.types use
-    Along, Cells, Cuts, Determines, Fixed, Input, Inverts, Joins, Logs, Matrices, Pads, Pairs, Peaks, Product, Shaped, Solves, Step, Turned, Values, Views
+    Along, Cells, Cuts, Determines, Eigenvectors, Fixed, Input, Inverts, Joins, Logs, Matrices, Pads, Pairs, Peaks, Product, Shaped, Solves, Step, Turned, Values, Views
 from Rattle.tensors.specs use
     After, Combined, Folded, Joined, Overlaid, Passes as Succeeds, Products, Restored, Sliced, Spread, Swapped, Uncombined, Unfolded, Unjoined,
     Unless, Unmade, Unmultiplied, UnmultipliedEach, Unoverlaid, Unrestored, Unsliced, Unspread, Unswapped, Unwindowed, Windowed
@@ -139,6 +141,10 @@ abbrev pub ToLogAbsDet : (steps : List Step) (values : List Tensor) (a : ℕ) (g
 ToLogAbsDet steps values a g found =
     (x : Tensor) × (get_elem? values a ≡ Some x) × Wanted steps a (LogScaled x g) found
 
+abbrev pub ToEigenvectors : (steps : List Step) (values : List Tensor) (a : ℕ) (g : Tensor) (found : Option Tensor) → Type 0
+ToEigenvectors steps values a g found =
+    (x : Tensor) × (get_elem? values a ≡ Some x) × Wanted steps a (EigenvectorGradient x g) found
+
 abbrev pub ToValues : (steps : List Step) (values : List Tensor) (a left right : ℕ) (g : Tensor) (found : Option Tensor) → Type 0
 ToValues steps values a left right g found =
     (one : Tensor) × (two : Tensor) × (get_elem? values left ≡ Some one) × (get_elem? values right ≡ Some two)
@@ -189,6 +195,8 @@ Passes cofactors steps (Determines a) values y g old new =
     (change : Option Tensor) × ToDeterminant cofactors steps values a y g change × Passed a change old new
 Passes cofactors steps (Logs a) values y g old new =
     (change : Option Tensor) × ToLogAbsDet steps values a g change × Passed a change old new
+Passes cofactors steps (Eigenvectors a) values y g old new =
+    (change : Option Tensor) × ToEigenvectors steps values a g change × Passed a change old new
 Passes cofactors steps (Values a left right) values y g old new =
     (change : Option Tensor) × ToValues steps values a left right g change × Passed a change old new
 
@@ -284,6 +292,10 @@ Weighs a values made =
 abbrev pub LogsMagnitude : (a : ℕ) (values : List Tensor) (made : Tensor) → Type 0
 LogsMagnitude a values made =
     (x : Tensor) × (value : Float) × (get_elem? values a ≡ Some x) × LogAbsDet x value × (made.shape ≡ []) × (made.values ≡ value ∷ [])
+
+abbrev pub EigenvectorsOf : (a : ℕ) (values : List Tensor) (made : Tensor) → Type 0
+EigenvectorsOf a values made =
+    (x spectrum : Tensor) × (get_elem? values a ≡ Some x) × Balanced x spectrum made × Rising spectrum.values
 
 -- One more step and the array that it made are at the end, and the rest is the same.
 abbrev pub Recorded : (step : Step) (Made : Tensor → Type 0) (steps : List Step) (values : List Tensor)
@@ -474,6 +486,11 @@ UntoLogAbsDet steps values a g =
     Unless ((a < length values) × (a < length steps)) Mismatch
       (Unwanted steps a (λ fault. (x : Tensor) × (get_elem? values a ≡ Some x) × UnlogScaled x g fault))
 
+abbrev pub UntoEigenvectors : (steps : List Step) (values : List Tensor) (a : ℕ) (g : Tensor) → Option Error → Type 0
+UntoEigenvectors steps values a g =
+    Unless ((a < length values) × (a < length steps)) Mismatch
+      (Unwanted steps a (λ fault. (x : Tensor) × (get_elem? values a ≡ Some x) × Undifferentiated x g fault))
+
 abbrev pub UntoValues : (steps : List Step) (values : List Tensor) (a left right : ℕ) (g : Tensor) → Option Error → Type 0
 UntoValues steps values a left right g = UntoPair steps values left right a (λ one two. Unrebuilt one two g)
 
@@ -527,6 +544,8 @@ Unpasses cofactors steps (Determines a) values y g old =
     With (UntoDeterminant cofactors steps values a y g) (ToDeterminant cofactors steps values a y g) (λ change. Unpassed a change old)
 Unpasses cofactors steps (Logs a) values y g old =
     With (UntoLogAbsDet steps values a g) (ToLogAbsDet steps values a g) (λ change. Unpassed a change old)
+Unpasses cofactors steps (Eigenvectors a) values y g old =
+    With (UntoEigenvectors steps values a g) (ToEigenvectors steps values a g) (λ change. Unpassed a change old)
 Unpasses cofactors steps (Values a left right) values y g old =
     With (UntoValues steps values a left right g) (ToValues steps values a left right g) (λ change. Unpassed a change old)
 

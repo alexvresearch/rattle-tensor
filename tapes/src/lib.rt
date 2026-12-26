@@ -11,7 +11,7 @@ ghost { use Rattle.tapes.specs as specs };
 ghost { use Rattle.tensors.specs as tensor_specs };
 ghost { use Rattle.tensors.types as tensor_types };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
-ghost { from Rattle.tapes.types use Along, Cells, Cuts, Determines, Fixed, Input, Inverts, Joins, Logs, Matrices, Pads, Pairs, Peaks, Product, Shaped, Solves, Turned, Values, Views };
+ghost { from Rattle.tapes.types use Along, Cells, Cuts, Determines, Eigenvectors, Fixed, Input, Inverts, Joins, Logs, Matrices, Pads, Pairs, Peaks, Product, Shaped, Solves, Turned, Values, Views };
 ghost { from Rattle.kernels.types use Largest, Smallest };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from native.List use get_elem?, length, replicate, set };
@@ -57,6 +57,8 @@ pub enum Step {
     Values(usize, usize, usize),
     /// The log absolute determinant of a matrix.
     Logs(usize),
+    /// The eigenvector columns of a symmetric matrix.
+    Eigenvectors(usize),
 }
 
 /// Arrays in the order that they were made, and how.
@@ -393,6 +395,23 @@ impl Tape {
         Ok(self.record(Step::Values(x, first, first), made))
     }
 
+    /// The eigenvectors of the symmetric matrix at `x`, in columns ordered
+    /// by increasing eigenvalue. Only the lower triangle is read. Passing a
+    /// gradient back to `x` assumes symmetric changes and gives `Singular`
+    /// for equal computed eigenvalues.
+    pub fn eigenvectors(&mut self, x: usize) -> Result<usize, Error>
+        ensures vectors {
+            (at : _) → result ≡ Ok at → specs.Recorded (Eigenvectors x)
+              (specs.EigenvectorsOf x self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
+        }
+        ensures told { tensor_specs.Told (specs.Unbalances x self.old.values) result }
+        ensures kept { (error : _) → result ≡ Err error → (self.new.steps ≡ self.old.steps) × (self.new.values ≡ self.old.values) }
+    {
+        let Some(x_value) = self.values.get(x) else { return Err(Error::Mismatch); };
+        let (_, vectors) = match solving::eigen(x_value) { Ok(it) => it, Err(error) => return Err(error) };
+        Ok(self.record(Step::Eigenvectors(x), vectors))
+    }
+
     /// The array at a place, or none.
     pub fn value(&self, at: usize) -> Option<&Tensor>
         ensures { elim result [ Some it ↦ get_elem? self.now.values at ≡ Some it.now | None ↦ length self.now.values ≤ at ] }
@@ -533,6 +552,10 @@ fn send(steps: &[Step], values: &[Tensor], k: usize, grads: Vec<Option<Tensor>>,
             let change = match to_logabsdet(steps, values, x, g) { Ok(it) => it, Err(error) => return Err(error) };
             return pass(grads, x, change);
         }
+        Step::Eigenvectors(x) => {
+            let change = match to_eigenvectors(steps, values, x, g) { Ok(it) => it, Err(error) => return Err(error) };
+            return pass(grads, x, change);
+        }
     }
 }
 
@@ -561,6 +584,7 @@ fn fixed(step: Step) -> bool
         Step::Determines(_) => return false,
         Step::Values(_, _, _) => return false,
         Step::Logs(_) => return false,
+        Step::Eigenvectors(_) => return false,
     }
 }
 
@@ -876,6 +900,19 @@ fn to_logabsdet(steps: &[Step], values: &[Tensor], x: usize, g: &Tensor) -> Resu
     if x >= values.len() || x >= steps.len() { return Err(Error::Mismatch); }
     if fixed(steps[x]) { return Ok(None); }
     match gradients::through_logabsdet(&values[x], g) {
+        Ok(it) => return Ok(Some(it)),
+        Err(error) => return Err(error),
+    }
+}
+
+/// The change of a symmetric matrix that gave its eigenvectors.
+fn to_eigenvectors(steps: &[Step], values: &[Tensor], x: usize, g: &Tensor) -> Result<Option<Tensor>, Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.ToEigenvectors steps.now values.now x g.now it }
+    ensures told { tensor_specs.Told (specs.UntoEigenvectors steps.now values.now x g.now) result }
+{
+    if x >= values.len() || x >= steps.len() { return Err(Error::Mismatch); }
+    if fixed(steps[x]) { return Ok(None); }
+    match solving::eigenvector_gradient(&values[x], g) {
         Ok(it) => return Ok(Some(it)),
         Err(error) => return Err(error),
     }

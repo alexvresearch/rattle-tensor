@@ -200,6 +200,87 @@ fn spectra(inputs: &[Tensor], _threads: usize) -> (Tape, usize) {
     (tape, total)
 }
 
+/// Perturb both halves together. Squaring each entry removes the arbitrary
+/// sign of each column. The matrix also contributes through its eigenvalues.
+fn directions(inputs: &[Tensor], _threads: usize) -> (Tape, usize) {
+    let mut tape = Tape::new();
+    let x = tape.input(inputs[0].clone());
+    let turned = tape.swap_axes(x, 0, 1).unwrap();
+    let symmetric = tape.combine(Binary::Add, x, turned).unwrap();
+    let q = tape.eigenvectors(symmetric).unwrap();
+    let squares = tape.combine(Binary::Mul, q, q).unwrap();
+    let weights = tape.constant(numbers(&[3, 3], 23));
+    let weighted = tape.combine(Binary::Mul, squares, weights).unwrap();
+    let columns = tape.sum(weighted, 0).unwrap();
+    let values = tape.eigenvalues(symmetric).unwrap();
+    let scaled = tape.combine(Binary::Mul, columns, values).unwrap();
+    let total = tape.sum(scaled, 1).unwrap();
+    (tape, total)
+}
+
+/// Recording accepts a repeated eigenvalue. Only an active path back to
+/// the matrix needs the eigenvalue gaps, even if its changes sum to zero.
+fn repeated_values() {
+    let mut tape = Tape::new();
+    let unit = Tensor::new(vec![2, 2], vec![1.0, 0.0, 0.0, 1.0]).unwrap();
+    let a = tape.input(unit.clone());
+    let q = tape.eigenvectors(a).unwrap();
+    let zero = tape.combine(Binary::Sub, q, q).unwrap();
+    let zero = tape.sum(zero, 0).unwrap();
+    let zero = tape.sum(zero, 1).unwrap();
+    assert_eq!(tape.backward(zero, 1), Err(Error::Singular));
+    assert_eq!(tape.backward_with_cofactors(zero, 4), Err(Error::Singular));
+
+    // The eigenvalues still keep their own constant copy of the vectors.
+    let values = tape.eigenvalues(a).unwrap();
+    assert_eq!(tape.value(values - 1), tape.value(q));
+    let total = tape.sum(values, 0).unwrap();
+    let grads = tape.backward(total, 1).unwrap();
+    assert_eq!(grads[a].as_ref().unwrap(), &unit);
+    assert!(grads[q].is_none() && grads[values - 1].is_none());
+
+    let fixed = tape.constant(unit);
+    let basis = tape.eigenvectors(fixed).unwrap();
+    let total = tape.sum(basis, 0).unwrap();
+    let total = tape.sum(total, 1).unwrap();
+    let grads = tape.backward(total, 1).unwrap();
+    assert!(grads[fixed].is_none() && grads[basis].is_some());
+}
+
+/// Only the lower triangle is read. A failed call leaves the tape unchanged.
+fn vector_steps() {
+    let mut tape = Tape::new();
+    let wide = tape.input(numbers(&[2, 3], 9));
+    let bad = tape.input(Tensor::new(vec![1, 1], vec![f64::INFINITY]).unwrap());
+    let a = tape.input(Tensor::new(vec![2, 2], vec![1.0, f64::NAN, 0.0, 5.0]).unwrap());
+    assert_eq!(tape.eigenvectors(3), Err(Error::Mismatch));
+    assert_eq!(tape.eigenvectors(wide), Err(Error::Mismatch));
+    assert_eq!(tape.eigenvectors(bad), Err(Error::NonFinite));
+    let q = tape.eigenvectors(a).unwrap();
+    assert_eq!(q, a + 1);
+    let last = tape.slice(q, 1, 1, 2, 1).unwrap();
+    let first = tape.slice(last, 0, 0, 1, 1).unwrap();
+    let grads = tape.backward(first, 1).unwrap();
+    assert_eq!(grads[a].as_ref().unwrap().data(), [0.0, 0.125, 0.125, 0.0]);
+    assert_eq!(tape.backward_with_cofactors(first, 4).unwrap(), grads);
+
+    let scale = tape.constant(Tensor::new(vec![], vec![f64::INFINITY]).unwrap());
+    let scaled = tape.combine(Binary::Mul, first, scale).unwrap();
+    assert_eq!(tape.backward(scaled, 1), Err(Error::NonFinite));
+
+    let one = tape.input(Tensor::new(vec![1, 1], vec![3.0]).unwrap());
+    let basis = tape.eigenvectors(one).unwrap();
+    let grads = tape.backward(basis, 1).unwrap();
+    assert_eq!(grads[one].as_ref().unwrap().data(), [0.0]);
+
+    let empty = tape.input(Tensor::new(vec![0, 0], vec![]).unwrap());
+    let basis = tape.eigenvectors(empty).unwrap();
+    let total = tape.sum(basis, 0).unwrap();
+    let total = tape.sum(total, 1).unwrap();
+    let grads = tape.backward(total, 1).unwrap();
+    assert_eq!(grads[empty].as_ref().unwrap().shape(), [0, 0]);
+}
+
 /// What these calls leave on the tape, and their errors.
 fn values() {
     let mut tape = Tape::new();
@@ -424,6 +505,8 @@ fn main() {
     ties();
     unsolved();
     values();
+    repeated_values();
+    vector_steps();
     singular_gradients();
     rejected_logs();
     log_magnitudes();
@@ -431,6 +514,7 @@ fn main() {
     check(&[Tensor::new(vec![2, 2], vec![1.0, 2.0, 4.0, 3.0]).unwrap()], volume);
     check(&[Tensor::new(vec![2, 2], vec![3.0, 1.0, -1.0, 2.0]).unwrap()], volume);
     check(&[numbers(&[3, 4], 17), numbers(&[3, 3], 58)], spectra);
+    check(&[numbers(&[3, 3], 58)], directions);
     // More on the diagonal keeps the matrix away from one without an inverse.
     let mut cells = numbers(&[4, 4], 13).data().to_vec();
     for i in 0..4 { cells[i * 5] += 1.5; }
