@@ -1,4 +1,4 @@
-use solving::{determinant, eigen, inverse, least_squares, pseudo_inverse, rank, solve, svd};
+use solving::{determinant, eigen, inverse, least_squares, pseudo_inverse, rank, slogdet, solve, svd};
 use tensors::{Binary, Error, Tensor};
 
 fn array(shape: &[usize], values: &[f64]) -> Tensor {
@@ -59,8 +59,57 @@ fn parts() {
     assert_eq!(eigen(&bad), Err(Error::NonFinite));
 }
 
+fn signed_logs() {
+    // A swap makes the determinant negative. Its magnitude overflows.
+    let large = array(&[2, 2], &[0.0, 1e200, 1e200, 0.0]);
+    assert_eq!(determinant(&large), Ok(f64::NEG_INFINITY));
+    let (sign, log_abs) = slogdet(&large).unwrap();
+    assert_eq!(sign, -1.0);
+    assert!((log_abs - 921.0340371976183).abs() < 1e-12);
+
+    let tiny = array(&[2, 2], &[-1e-200, 0.0, 0.0, 1e-200]);
+    assert_eq!(determinant(&tiny), Ok(0.0));
+    let (sign, log_abs) = slogdet(&tiny).unwrap();
+    assert_eq!(sign, -1.0);
+    assert!((log_abs + 921.0340371976183).abs() < 1e-12);
+
+    // Two row swaps and two negative pivots give a positive sign.
+    let cycle = array(&[3, 3], &[0.0, -1.0, 0.0, 0.0, 0.0, -2.0, 3.0, 0.0, 0.0]);
+    let (sign, log_abs) = slogdet(&cycle).unwrap();
+    assert_eq!(sign, 1.0);
+    assert!((log_abs - 1.791759469228055).abs() < 1e-14);
+    assert_eq!(slogdet(&array(&[1, 1], &[-1.0])), Ok((-1.0, 0.0)));
+    assert_eq!(slogdet(&array(&[1, 1], &[-0.0])), Ok((0.0, f64::NEG_INFINITY)));
+
+    // The product would overflow partway, even though the determinant is one.
+    let mixed = array(&[4, 4], &[
+        1e200, 0.0, 0.0, 0.0,
+        0.0, 1e200, 0.0, 0.0,
+        0.0, 0.0, 1e-200, 0.0,
+        0.0, 0.0, 0.0, 1e-200,
+    ]);
+    let (sign, log_abs) = slogdet(&mixed).unwrap();
+    assert_eq!(sign, 1.0);
+    assert!(log_abs.abs() < 1e-12);
+
+    // A nonzero pivot just one representable step above cancellation.
+    let close = array(&[2, 2], &[1.0, 1.0, 1.0, 1.0000000000000002]);
+    let (sign, log_abs) = slogdet(&close).unwrap();
+    assert_eq!(sign, 1.0);
+    assert!((log_abs + 36.04365338911715).abs() < 1e-13);
+    let overflow = array(&[2, 2], &[1.0, 1e308, -1.0, 1e308]);
+    assert_eq!(slogdet(&overflow), Err(Error::NonFinite));
+
+    // Later cells must be checked even if the first column has no pivot.
+    for cell in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(slogdet(&array(&[2, 2], &[0.0, cell, 0.0, 1.0])), Err(Error::NonFinite));
+        assert_eq!(slogdet(&array(&[1], &[cell])), Err(Error::Mismatch));
+    }
+}
+
 fn main() {
     parts();
+    signed_logs();
     let a = array(&[2, 2], &[1.0, 2.0, 3.0, 4.0]);
     assert!(apart(&solve(&a, &array(&[2], &[5.0, 11.0])).unwrap(), &array(&[2], &[1.0, 2.0])) < 1e-14);
     assert!((determinant(&a).unwrap() + 2.0).abs() < 1e-14);
@@ -69,6 +118,11 @@ fn main() {
 
     for n in [1, 2, 5, 30, 80] {
         let a = noise(&[n, n], n as u64);
+        // These moderate products fit, so the two calculations can be compared.
+        let product = determinant(&a).unwrap();
+        let (sign, log_abs) = slogdet(&a).unwrap();
+        assert_eq!(sign, if product < 0.0 { -1.0 } else { 1.0 });
+        assert!((log_abs - product.abs().ln()).abs() < 1e-12);
         for shape in [vec![n], vec![n, 1], vec![n, 3], vec![n, 0]] {
             let b = noise(&shape, 9);
             let x = solve(&a, &b).unwrap();
@@ -88,6 +142,7 @@ fn main() {
     assert_eq!(solve(&none, &array(&[0], &[])), Ok(array(&[0], &[])));
     assert_eq!(inverse(&none), Ok(none.clone()));
     assert_eq!((determinant(&none), rank(&none)), (Ok(1.0), Ok(0)));
+    assert_eq!(slogdet(&none), Ok((1.0, 0.0)));
 
     // Dependent columns. All ones, and more columns than rows.
     for (rows, cols) in [(40, 40), (60, 7), (7, 60)] {
@@ -99,6 +154,7 @@ fn main() {
             assert_eq!(solve(&ones, &ones), Err(Error::Singular));
             assert_eq!(inverse(&ones), Err(Error::Singular));
             assert_eq!(determinant(&ones), Ok(0.0));
+            assert_eq!(slogdet(&ones), Ok((0.0, f64::NEG_INFINITY)));
         }
     }
 
@@ -121,6 +177,7 @@ fn main() {
         assert_eq!(solve(bad, &line), Err(Error::Mismatch));
         assert_eq!(inverse(bad), Err(Error::Mismatch));
         assert_eq!(determinant(bad), Err(Error::Mismatch));
+        assert_eq!(slogdet(bad), Err(Error::Mismatch));
     }
     for bad in [&wide, &cube, &array(&[], &[1.0])] {
         assert_eq!(solve(&square, bad), Err(Error::Mismatch));
@@ -136,6 +193,7 @@ fn main() {
         assert_eq!(solve(&bad, &unit(2)), Err(Error::NonFinite));
         assert_eq!(inverse(&bad), Err(Error::NonFinite));
         assert_eq!(determinant(&bad), Err(Error::NonFinite));
+        assert_eq!(slogdet(&bad), Err(Error::NonFinite));
         assert_eq!(rank(&bad), Err(Error::NonFinite));
         assert_eq!(least_squares(&bad, &array(&[2], &[1.0, 1.0])), Err(Error::NonFinite));
     }

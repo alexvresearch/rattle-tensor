@@ -6,10 +6,11 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
-use matrices::Matrix;
+use matrices::{Matrix, plain};
 use pivots::Lu;
 use singular::Svd;
 use spectra::Eigen;
+use std::num::MaybeNan;
 use tensors::{Error, Tensor};
 
 ghost { use Rattle.matrices.specs as matrix_specs };
@@ -18,7 +19,7 @@ ghost { use Rattle.singular.specs as singular_specs };
 ghost { use Rattle.solving.specs as specs };
 ghost { use Rattle.spectra.specs as spectra_specs };
 ghost { use Rattle.tensors.specs as tensor_specs };
-ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
+ghost { from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌, ◌≤◌ };
 ghost { from RattleGenerated.Prelude use Err, Ok };
 
 ghost { from std.Bool use cond, false, true };
@@ -124,6 +125,73 @@ pub fn determinant(a: &Tensor) -> Result<f64, Error>
     if !square(a.shape()) { return Err(Error::Mismatch); }
     match pivots::determinant(&table(a)) {
         Ok(value) => Ok(value),
+        Err(error) => Err(failed(error)),
+    }
+}
+
+/// Check every cell before elimination can stop at a missing pivot.
+fn finite(values: &[f64]) -> bool
+    ensures yes { result ≡ true → specs.Finite values.now (length values.now) }
+    ensures no { result ≡ false → specs.Finite values.now (length values.now) → ⊥ }
+{
+    let mut k = 0usize;
+    while k < values.len() {
+        if !values[k].is_finite() { return false; }
+        k += 1;
+    }
+    true
+}
+
+fn flipped(negative: bool, change: bool) -> bool
+    ensures { result ≡ specs.flipped negative change }
+{
+    if change { !negative } else { negative }
+}
+
+/// Each earlier row that came after this one reverses the sign.
+fn crossings(order: &[usize], end: usize, row: usize, start: bool) -> bool
+    requires inside { end ≤ length order.now }
+    ensures { result ≡ specs.crossings order.now row start end }
+{
+    let mut negative = start;
+    let mut j = 0usize;
+    while j < end {
+        negative = flipped(negative, row < order[j]);
+        j += 1;
+    }
+    negative
+}
+
+/// Read the diagonal of the upper triangle without multiplying its entries.
+fn signed(size: usize, cells: &[f64], order: &[usize]) -> (f64, f64)
+    requires full { length cells.now ≡ size * size }
+    requires rows { length order.now ≡ size }
+    ensures { specs.Signed size cells.now order.now result.0 result.1 }
+{
+    let mut negative = false;
+    let mut sum = MaybeNan::new(0.0);
+    let mut i = 0usize;
+    while i < size {
+        let pivot = cells[i * size + i];
+        negative = crossings(order, i, order[i], flipped(negative, pivot < 0.0));
+        sum = sum + MaybeNan::new(pivot.abs().ln());
+        i += 1;
+    }
+    (if negative { -1.0 } else { 1.0 }, plain(sum))
+}
+
+/// The sign and natural log of the absolute determinant of a square matrix.
+/// A singular matrix gives (0, −∞). The empty square gives (1, 0).
+/// Any infinite or NaN input gives `NonFinite` after the shape check.
+pub fn slogdet(a: &Tensor) -> Result<(f64, f64), Error>
+    ensures value { (it : _) → result ≡ Ok it → specs.Logged a.now it.0 it.1 }
+    ensures told { tensor_specs.Told (specs.Unlogged a.now) result }
+{
+    if !square(a.shape()) { return Err(Error::Mismatch); }
+    if !finite(a.data()) { return Err(Error::NonFinite); }
+    match Lu::new(&table(a)) {
+        Ok(factor) => Ok(signed(factor.size(), factor.data(), factor.order())),
+        Err(matrices::Error::Singular) => Ok((0.0, f64::NEG_INFINITY)),
         Err(error) => Err(failed(error)),
     }
 }

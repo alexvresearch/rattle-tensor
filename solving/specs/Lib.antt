@@ -1,5 +1,8 @@
-from Prim.Native.Nat use ℕ, ◌<◌
-from Rattle.matrices.specs use cell, item, number, unit
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌<◌
+from Rattle.core.specs.Numbers.Elementary.Models.Log use ln64
+from Rattle.core.specs.Numbers.F64 use abs
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.matrices.specs use cell, cells, item, nought, number, one, unit
 from Rattle.matrices.types use Error as Fault, Matrix
 from Rattle.matrices.types.Error use InvalidPenalty, NoConvergence, NonFinite, NotPositive, Shape, Singular
 from Rattle.pivots.specs use Factored, Refused, Solves, numbers, place
@@ -14,9 +17,11 @@ from Rattle.tensors.types use Error, Tensor
 from Rattle.tensors.types.Error use Mismatch, NoConvergence as Unsettled, NonFinite as Endless, Singular as Dependent
 from RattleGenerated.Prelude use None, Option, Some
 from RattleIeee.Compare use lt
-from RattleIeee.Float use Float
+from RattleIeee.Arithmetic use add
+from RattleIeee.Float use Float, binary64, inf
+from native.Bool use ltb
 from native.List use get_or, length
-from std.Bool use Bool, false
+from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
@@ -80,6 +85,42 @@ Determined a value = (matrix : Matrix) × Table a matrix × pivot_specs.Determin
 
 abbrev pub Undetermined : Tensor → Option Error → Type 0
 Undetermined a = Unless (Square a.shape) Mismatch (Fails Unknown a)
+
+abbrev pub Finite : List Float → ℕ → Type 0
+Finite list count = (k : ℕ) → k < count → is_finite (item list k) ≡ true
+
+abbrev pub Unlogged : Tensor → Option Error → Type 0
+Unlogged a = Unless (Square a.shape) Mismatch (Unless (Finite a.values (length a.values)) Endless (Fails Unknown a))
+
+-- Inversions in the LU row order count row swaps modulo two.
+abbrev pub flipped : Bool → Bool → Bool
+flipped negative change = cond change (cond negative false true) negative
+
+abbrev pub crossings : List ℕ → ℕ → Bool → ℕ → Bool
+crossings order row start zero = start
+crossings order row start (suc j) = flipped (crossings order row start j) (ltb row (place order j))
+
+-- Toggle once for each negative diagonal entry and each inversion.
+abbrev pub negative : ℕ → List Float → List ℕ → ℕ → Bool
+negative size list order zero = false
+negative size list order (suc i) =
+    crossings order (place order i) (flipped (negative size list order i) (lt (cells size list i i) nought)) i
+
+-- Natural logarithms of the absolute pivots, summed from the first.
+abbrev pub logs : ℕ → List Float → ℕ → Float
+logs size list zero = nought
+logs size list (suc i) = add binary64 (logs size list i) (ln64 (abs (cells size list i i)))
+
+abbrev pub Signed : ℕ → List Float → List ℕ → Float → Float → Type 0
+Signed size list order sign magnitude =
+    (number sign ≡ cond (negative size list order size) pivot_specs.minus_one one) × (number magnitude ≡ logs size list size)
+
+abbrev pub Logged : Tensor → Float → Float → Type 0
+Logged a sign magnitude =
+    (matrix : Matrix) × Table a matrix ×
+      (((size : ℕ) × (list : List Float) × (order : List ℕ) × (odd : Bool)
+          × Factored matrix size list order odd × (length list ≡ size * size) × (length order ≡ size) × Signed size list order sign magnitude)
+        ⊎ (Refused matrix Singular × (number sign ≡ nought) × (number magnitude ≡ inf true)))
 
 -- The singular values and vectors of the array, with the usual cutoff.
 abbrev pub Split : Tensor → Svd → Type 0

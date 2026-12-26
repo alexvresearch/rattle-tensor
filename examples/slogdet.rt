@@ -1,0 +1,12 @@
+//! On main. Swapping two axes and scaling each by 10^200 reverses orientation.
+
+use tensor::{determinant, slogdet, Tensor};
+
+fn main() {
+    let transform = Tensor::new(vec![2, 2], vec![0.0, 1e200, 1e200, 0.0]).unwrap();
+    assert_eq!(determinant(&transform), Ok(f64::NEG_INFINITY));
+    let (sign, log_abs) = slogdet(&transform).unwrap();
+    assert_eq!(sign, -1.0);
+    assert!((log_abs - 921.0340371976183).abs() < 1e-12);
+    println!("sign = {:.0}, log magnitude = {:.6}", sign, log_abs);
+}
