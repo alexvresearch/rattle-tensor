@@ -2,7 +2,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌
 from Rattle.core.specs.Numbers.Elementary.Models.Log use ln64
 from Rattle.core.specs.Numbers.F64 use abs
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
-from Rattle.matrices.specs use cell, cells, item, nought, number, one, unit
+from Rattle.matrices.specs use Holds, cell, cells, item, minus, nought, number, one, product, unit
 from Rattle.matrices.types use Error as Fault, Matrix
 from Rattle.matrices.types.Error use InvalidPenalty, NoConvergence, NonFinite, NotPositive, Shape, Singular
 from Rattle.pivots.specs use Factored, Refused, Solves, numbers, place
@@ -16,8 +16,9 @@ from Rattle.tensors.specs use Passes, Unless
 from Rattle.tensors.types use Error, Tensor
 from Rattle.tensors.types.Error use Mismatch, NoConvergence as Unsettled, NonFinite as Endless, Singular as Dependent
 from RattleGenerated.Prelude use None, Option, Some
-from RattleIeee.Compare use lt
-from RattleIeee.Arithmetic use add
+from RattleIeee.Compare use eq, lt
+from RattleIeee.Arithmetic use add, div, mul
+from RattleIeee.Bits use of_bits
 from RattleIeee.Float use Float, binary64, inf, neg
 from native.Bool use eqb, ltb
 from native.List use get_or, length
@@ -233,3 +234,66 @@ Balanced a values vectors =
 
 abbrev pub Unbalanced : Tensor → Option Error → Type 0
 Unbalanced a = Unless (Square a.shape) Mismatch (Fails spectra_specs.Refused a)
+
+-- For B = Qᵀ G, the two columns' contributions to a symmetric change.
+abbrev pub Rotation : List Float → List Float → ℕ → Float → Type 0
+Rotation values b k x =
+    let n = length values in
+    let i = k / n in
+    let j = k % n in
+    let gap = minus (item values j) (item values i) in
+    let change = minus (item b k) (cells n b j i) in
+    ((i ≡ j) × (x ≡ nought))
+      ⊎ (((i ≡ j) → ⊥) × (eq (item values i) (item values j) ≡ false) × (is_finite gap ≡ true)
+          × (number x ≡ mul binary64 (div binary64 change gap) (of_bits binary64 0x3fe0000000000000)))
+
+abbrev pub Unrotated : List Float → ℕ → Error → Type 0
+Unrotated values k error =
+    let i = k / length values in
+    let j = k % length values in
+    let same = eq (item values i) (item values j) in
+    let gap = minus (item values j) (item values i) in
+    ((i ≡ j) → ⊥) × (((same ≡ true) × (error ≡ Dependent))
+      ⊎ ((same ≡ false) × (is_finite gap ≡ false) × (error ≡ Endless)))
+
+abbrev pub Rotations : List Float → List Float → Matrix → Type 0
+Rotations values b h =
+    (h.height ≡ length values) × (h.width ≡ length values)
+      × Entries (Rotation values b) (length b) h.values
+
+-- The first repeated or overflowing gap in row-major order.
+abbrev pub Stalled : List Float → List Float → Error → Type 0
+Stalled values b error =
+    (k : ℕ) × (done : List Float) × (k < length b)
+      × Entries (Rotation values b) k done × Unrotated values k error
+
+abbrev pub Multiplied : Matrix → Matrix → Matrix → Type 0
+Multiplied a b out = (a.width ≡ b.height) × Holds a.height b.width number (product (cell a) (cell b) a.width) out
+
+-- The same lower triangle and sorted columns as eigen, followed by Qᵀ G.
+abbrev pub Projected : Tensor → Tensor → List Float → Matrix → Matrix → Matrix → Type 0
+Projected a g values q qt b =
+    (input change : Matrix) × Table a input × Table g change
+      × spectra_specs.Found input values q × Rising values
+      × Holds q.width q.height (λ x. x) (λ i j. cell q j i) qt × Multiplied qt change b
+
+-- Return to the original basis as (Q H) Qᵀ, in that order.
+abbrev pub Returned : List Float → Matrix → Matrix → Matrix → Matrix → Type 0
+Returned values q qt b out =
+    (h left : Matrix) × Rotations values b.values h × Multiplied q h left × Multiplied left qt out
+
+abbrev pub EigenvectorGradient : Tensor → Tensor → Tensor → Type 0
+EigenvectorGradient a g out =
+    Square a.shape × (g.shape ≡ a.shape) × Finite g.values (length g.values) × (out.shape ≡ a.shape)
+      × (values : List Float) × (q qt b answer : Matrix) × Projected a g values q qt b
+      × Returned values q qt b answer × Finite answer.values (length answer.values) × Wide out answer
+
+abbrev pub Undifferentiated : Tensor → Tensor → Option Error → Type 0
+Undifferentiated a g =
+    Unless (Square a.shape × (g.shape ≡ a.shape)) Mismatch
+      (Unless (Finite g.values (length g.values)) Endless (λ fault.
+        Fails spectra_specs.Refused a fault
+          ⊎ ((values : List Float) × (q qt b : Matrix) × Projected a g values q qt b
+              × (((error : Error) × Stalled values b.values error × (fault ≡ Some error))
+                ⊎ ((answer : Matrix) × Returned values q qt b answer
+                    × (Finite answer.values (length answer.values) → ⊥) × (fault ≡ Some Endless))))))

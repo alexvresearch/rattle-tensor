@@ -29,7 +29,8 @@ pub enum Error {
     Shape,
     /// Two arrays don't fit together.
     Mismatch,
-    /// Some columns are combinations of others, or are to within rounding.
+    /// Some columns are dependent to within rounding, or an eigenvector
+    /// gradient encountered equal eigenvalues.
     Singular,
     /// A number on the way to the answer is infinite or NaN.
     NonFinite,

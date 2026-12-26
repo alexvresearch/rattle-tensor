@@ -377,3 +377,67 @@ pub fn eigen(a: &Tensor) -> Result<(Tensor, Tensor), Error>
         Err(error) => Err(failed(error)),
     }
 }
+
+/// The two columns turn in opposite directions. Share the change between
+/// the two off-diagonal entries of a symmetric perturbation.
+fn rotation(values: &[f64], cells: &[f64], at: usize) -> Result<f64, Error>
+    requires full { length cells.now ≡ length values.now * length values.now }
+    requires inside { at < length cells.now }
+    ensures value { (it : _) → result ≡ Ok it → specs.Rotation values.now cells.now at it }
+    ensures told { (error : _) → result ≡ Err error → specs.Unrotated values.now at error }
+{
+    let n = values.len();
+    let i = at / n;
+    let j = at % n;
+    if i == j { return Ok(0.0); }
+    if values[i] == values[j] { return Err(Error::Singular); }
+    let gap = MaybeNan::new(values[j]) - MaybeNan::new(values[i]);
+    if !plain(gap).is_finite() { return Err(Error::NonFinite); }
+    let change = MaybeNan::new(cells[at]) - MaybeNan::new(cells[j * n + i]);
+    Ok(plain(change / gap * MaybeNan::new(0.5)))
+}
+
+/// The gradient expressed in the eigenbasis.
+fn rotations(values: &[f64], cells: &[f64]) -> Result<Matrix, Error>
+    requires full { length cells.now ≡ length values.now * length values.now }
+    ensures value { (it : _) → result ≡ Ok it → specs.Rotations values.now cells.now it }
+    ensures told { (error : _) → result ≡ Err error → specs.Stalled values.now cells.now error }
+{
+    let mut out = Vec::with_capacity(cells.len());
+    let mut k = 0usize;
+    while k < cells.len() {
+        let x = match rotation(values, cells, k) { Ok(x) => x, Err(error) => return Err(error) };
+        out.push(x);
+        k += 1;
+    }
+    let Ok(it) = Matrix::new(values.len(), values.len(), out) else { unreachable!() };
+    Ok(it)
+}
+
+/// Pass `g` back through the columns of `eigen(a).1`, in the order and with
+/// the signs returned by `eigen`. Both inputs have shape [n, n]. As in `eigen`,
+/// only the lower triangle of `a` is read. The gradient assumes symmetric
+/// changes. Equal computed eigenvalues give `Singular`. Close ones can make
+/// the gradient very large or inaccurate.
+pub fn eigenvector_gradient(a: &Tensor, g: &Tensor) -> Result<Tensor, Error>
+    ensures value { (it : _) → result ≡ Ok it → specs.EigenvectorGradient a.now g.now it }
+    ensures told { tensor_specs.Told (specs.Undifferentiated a.now g.now) result }
+{
+    if !square(a.shape()) || !a.same_shape(g) { return Err(Error::Mismatch); }
+    if !finite(g.data()) { return Err(Error::NonFinite); }
+    let parts = match Eigen::new(&table(a)) {
+        Ok(it) => it,
+        Err(error) => return Err(failed(error)),
+    };
+    let q = parts.vectors();
+    let qt = q.transpose();
+    let Ok(b) = qt.multiply(&table(g)) else { unreachable!() };
+    let h = match rotations(parts.values(), b.data()) {
+        Ok(it) => it,
+        Err(error) => return Err(error),
+    };
+    let Ok(left) = q.multiply(&h) else { unreachable!() };
+    let Ok(out) = left.multiply(&qt) else { unreachable!() };
+    if !finite(out.data()) { return Err(Error::NonFinite); }
+    Ok(array(&out, false))
+}

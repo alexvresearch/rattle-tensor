@@ -46,3 +46,11 @@ determinant_gradient = record {
     done : specs.Entries (specs.Cofactor (get_or now.a.now.shape 0 0) now.a.now.values) now.k now.out;
   };
 }
+
+abbrev pub rotations : goal.rotations-given {0}
+rotations = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ length now.cells.now;
+    done : specs.Entries (specs.Rotation now.values.now now.cells.now) now.k now.out;
+  };
+}

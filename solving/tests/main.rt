@@ -1,5 +1,5 @@
 use solving::{determinant, eigen, inverse, least_squares, logabsdet, pseudo_inverse, rank, slogdet, solve, svd};
-use tensor::determinant_gradient;
+use tensor::{determinant_gradient, eigenvector_gradient};
 use tensors::{Binary, Error, Tensor};
 
 fn array(shape: &[usize], values: &[f64]) -> Tensor {
@@ -173,7 +173,92 @@ fn determinant_gradients() {
     assert_eq!(determinant_gradient(&noise(&[2, 3], 7)), Err(Error::Mismatch));
 }
 
+// A linear objective on all the columns. A solver may negate a column even
+// for a tiny perturbation. Keep each one pointing toward the base column.
+fn aligned_loss(a: &Tensor, base: &Tensor, g: &Tensor) -> f64 {
+    let (_, q) = eigen(a).unwrap();
+    let n = a.shape()[0];
+    let mut loss = 0.0;
+    for j in 0..n {
+        let mut alignment = 0.0;
+        let mut score = 0.0;
+        for i in 0..n {
+            let k = i * n + j;
+            alignment += q.data()[k] * base.data()[k];
+            score += q.data()[k] * g.data()[k];
+        }
+        loss += if alignment < 0.0 { -score } else { score };
+    }
+    loss
+}
+
+fn eigenvector_gradients() {
+    // Rotating the larger eigenvector changes its first entry by 1 / (5 - 1)
+    // per unit of the off-diagonal pair. The two cells share that change.
+    let a = array(&[2, 2], &[1.0, 0.0, 0.0, 5.0]);
+    let g = array(&[2, 2], &[0.0, 1.0, 0.0, 0.0]);
+    assert_eq!(eigenvector_gradient(&a, &g), Ok(array(&[2, 2], &[0.0, 0.125, 0.125, 0.0])));
+
+    // Check every independent direction of a symmetric matrix against a
+    // central difference, with an unrelated change for each column.
+    let a = array(&[3, 3], &[4.0, 0.3, -0.5, 0.3, 2.0, 0.6, -0.5, 0.6, 7.0]);
+    let g = noise(&[3, 3], 7);
+    let (_, base) = eigen(&a).unwrap();
+    let gradient = eigenvector_gradient(&a, &g).unwrap();
+    assert_eq!(gradient.shape(), a.shape());
+    let h = 1e-5;
+    for i in 0..3 {
+        for j in 0..=i {
+            let mut plus = a.clone();
+            let mut minus = a.clone();
+            let k = i * 3 + j;
+            let mirror = j * 3 + i;
+            plus.data_mut()[k] += h;
+            minus.data_mut()[k] -= h;
+            let mut actual = gradient.data()[k];
+            if i != j {
+                plus.data_mut()[mirror] += h;
+                minus.data_mut()[mirror] -= h;
+                assert!((actual - gradient.data()[mirror]).abs() < 1e-14);
+                actual += gradient.data()[mirror];
+            }
+            let expected = (aligned_loss(&plus, &base, &g) - aligned_loss(&minus, &base, &g)) / (2.0 * h);
+            assert!((actual - expected).abs() < 1e-8);
+        }
+    }
+    // The upper triangle of A is ignored, even if a value is not finite.
+    let mut lower = a.clone();
+    lower.data_mut()[2] = f64::NAN;
+    assert_eq!(eigenvector_gradient(&lower, &g), Ok(gradient));
+    lower.data_mut()[6] = f64::INFINITY;
+    assert_eq!(eigenvector_gradient(&lower, &g), Err(Error::NonFinite));
+
+    // A repeated eigenvalue leaves the basis within its eigenspace arbitrary.
+    let repeated = array(&[3, 3], &[4.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 4.0]);
+    assert_eq!(eigenvector_gradient(&repeated, &g), Err(Error::Singular));
+    assert_eq!(eigenvector_gradient(&unit(2), &unit(2)), Err(Error::Singular));
+    assert_eq!(eigenvector_gradient(&unit(0), &unit(0)), Ok(unit(0)));
+    assert_eq!(eigenvector_gradient(&unit(1), &unit(1)), Ok(array(&[1, 1], &[0.0])));
+
+    let line = array(&[1], &[0.0]);
+    assert_eq!(eigenvector_gradient(&line, &line), Err(Error::Mismatch));
+    assert_eq!(eigenvector_gradient(&a, &line), Err(Error::Mismatch));
+    let bad = array(&[1, 1], &[f64::NAN]);
+    assert_eq!(eigenvector_gradient(&unit(1), &bad), Err(Error::NonFinite));
+    assert_eq!(eigenvector_gradient(&unit(2), &bad), Err(Error::Mismatch));
+
+    // Close but distinct values are not clipped or treated as equal.
+    let close = array(&[2, 2], &[1.0, 0.0, 0.0, 1.0 + f64::EPSILON]);
+    let g = array(&[2, 2], &[0.0, 1.0, 0.0, 0.0]);
+    assert_eq!(eigenvector_gradient(&close, &g).unwrap().data()[1], 0.5 / f64::EPSILON);
+    let huge = array(&[2, 2], &[0.0, 1e308, 0.0, 0.0]);
+    assert_eq!(eigenvector_gradient(&close, &huge), Err(Error::NonFinite));
+    let far = array(&[2, 2], &[-1e308, 0.0, 0.0, 1e308]);
+    assert_eq!(eigenvector_gradient(&far, &g), Err(Error::NonFinite));
+}
+
 fn main() {
+    eigenvector_gradients();
     determinant_gradients();
     parts();
     signed_logs();

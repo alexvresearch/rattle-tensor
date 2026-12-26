@@ -35,7 +35,7 @@ case "${1-example}" in
         ;;
     test)
         for name in $names; do compile "$name/tests/main.rt"; done
-        for name in gradients network solve slogdet determinant_gradient spectrum; do compile "examples/$name.rt"; done
+        for name in gradients network solve slogdet determinant_gradient spectrum eigenvector_gradient; do compile "examples/$name.rt"; done
         ;;
     prove)
         fetch_packages

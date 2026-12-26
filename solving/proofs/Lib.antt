@@ -3,6 +3,7 @@ mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.solving.crate.needs {𝓁} as goal
 use Rattle.solving.specs as specs
 use Rattle.singular.specs as singular_specs
+use Rattle.spectra.specs as spectra_specs
 from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
@@ -10,21 +11,22 @@ from Rattle.core.specs.Numbers.Elementary.Models.Log use ln64
 from Rattle.core.specs.Numbers.F64 use abs
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
-from Rattle.matrices.specs use item, nought
+from Rattle.matrices.specs use Holds, cell, item, minus, nought, number, product
 from Rattle.matrices.types use Error as Fault, Matrix
 from Rattle.singular.types use Svd
 from Rattle.tensors.specs use Told
 from Rattle.tensors.types use Error, Tensor
 from Rattle.tensors.types.Error use Mismatch
 from RattleGenerated.Prelude use Err, None, Ok, Result, Some
-from RattleIeee.Arithmetic use add
-from RattleIeee.Compare use lt
-from RattleIeee.Float use Float, binary64
+from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Compare use eq, lt
+from RattleIeee.Float use Float, binary64, fin, inf, nan
 from native.Bool use ltb
 from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, length, length-append, length-set
+from std.Bool use false
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, subst, sym
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
 
 pub ruleset default_tactic = (auto, length-append, length-set)
 
@@ -183,3 +185,136 @@ determinant_gradient-loop-k-preserved known =
         (subst (specs.Entries each (k + 1)) (sym known.push.ensures.value)
           (appended each k known.loop-k.out x known.loop-k.invariant.done cell));
     }
+
+pub rotations-loop-k-preserved : goal.rotations-loop-k-preserved-goal
+rotations-loop-k-preserved known =
+    let k = known.loop-k.k in
+    let next = known.k.is in
+    let test = known.loop-k-test.is in
+    let each = specs.Rotation known.args.values.now known.args.cells.now in
+    let x = known.in-Ok.field-0 in
+    let cell = known.rotation.ensures.value x known.in-Ok.is in
+    record {
+      inside = omega only (test, known.len-2.ensures.value, next);
+      done = subst (λ n. specs.Entries each n known.borrow-push.new) (sym next)
+        (subst (specs.Entries each (k + 1)) (sym known.push.ensures.value)
+          (appended each k known.loop-k.out x known.loop-k.invariant.done cell));
+    }
+
+-- Reading the two eigenvalues for an off-diagonal entry fixes both the
+-- equality test and the signed gap, including when subtraction overflows.
+off-diagonal : (v : List Float) (k n i j : ℕ) (x y : Float)
+    → n ≡ length v → i ≡ k / n → j ≡ k % n → ((i ≡ j) → ⊥)
+    → get_elem? v i ≡ Some x → get_elem? v j ≡ Some y
+    → (((k / length v) ≡ (k % length v)) → ⊥)
+      × (eq (item v (k / length v)) (item v (k % length v)) ≡ eq x y)
+      × (minus y x ≡ minus (item v (k % length v)) (item v (k / length v)))
+off-diagonal v k n i j x y size row column apart first second =
+    let one = row ∙ ap (λ d. k / d) size in
+    let two = column ∙ ap (λ d. k % d) size in
+    let a = read v i x nought first ∙ ap (item v) one in
+    let b = read v j y nought second ∙ ap (item v) two in
+    ((λ same. apart (one ∙ same ∙ sym two)), sym (ap₂ eq a b), ap₂ minus b a)
+
+finite-number : (x : Float) → is_finite (number x) ≡ is_finite x
+finite-number (fin _ _ _) = refl
+finite-number (inf _) = refl
+finite-number (nan _ _ _) = refl
+
+pub rotation-returns-then-values-values-clause-told : goal.rotation-returns-then-values-values-clause-told-goal
+rotation-returns-then-values-values-clause-told known error is =
+    let pair = off-diagonal known.args.values.now known.args.at _ _ _ _ _
+      known.len-n.ensures.value known.i.is known.j.is known.if-i-j.is known.element-values.is known.element-values-2.is in
+    (pair.0, inl (pair.1 ∙ known.if-values-values.is, grind only is))
+
+pub rotation-returns-then-not-is_finite-clause-told : goal.rotation-returns-then-not-is_finite-clause-told-goal
+rotation-returns-then-not-is_finite-clause-told known error is =
+    let pair = off-diagonal known.args.values.now known.args.at _ _ _ _ _
+      known.len-n.ensures.value known.i.is known.j.is known.if-i-j.is known.element-values.is known.element-values-2.is in
+    let gap = known.gap.is ∙ ap₂ (sub binary64) known.new.ensures.value known.new-2.ensures.value ∙ pair.2 in
+    let bad = sym (ap is_finite (known.plain.ensures.value ∙ gap)) ∙ finite-number known.plain.result
+      ∙ sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is in
+    (pair.0, inr (pair.1 ∙ known.if-values-values.is, bad, grind only is))
+
+pub rotation-returns : goal.rotation-returns-goal
+rotation-returns known it is =
+    let args = known.args in
+    let n = known.len-n.ensures.value in
+    let pair = off-diagonal args.values.now args.at _ _ _ _ _
+      n known.i.is known.j.is known.if-i-j.is known.element-values.is known.element-values-2.is in
+    let gap = known.gap.is ∙ ap₂ (sub binary64) known.new.ensures.value known.new-2.ensures.value ∙ pair.2 in
+    let good = sym (ap is_finite (known.plain.ensures.value ∙ gap)) ∙ finite-number known.plain.result
+      ∙ sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is in
+    let direct = read args.cells.now args.at _ nought known.element-cells.is in
+    let place : known.j.result * known.len-n.result + known.i.result
+        ≡ args.at % length args.values.now * length args.values.now + args.at / length args.values.now =
+      grind only (n, known.i.is, known.j.is) in
+    let mirror = read args.cells.now _ _ nought known.element-cells-2.is ∙ ap (item args.cells.now) place in
+    let change = known.change.is ∙ ap₂ (sub binary64) known.new-3.ensures.value known.new-4.ensures.value ∙ ap₂ minus direct mirror in
+    let same : it ≡ known.plain-2.result = grind only is in
+    inr (pair.0, pair.1 ∙ known.if-values-values.is, good, ap number same ∙ known.plain-2.ensures.value
+      ∙ ap₂ (mul binary64) (ap₂ (div binary64) change gap) known.new-5.ensures.value)
+
+-- Both later failures have the same eigensystem and incoming gradient in
+-- its basis. The solver orders as many columns as the input has rows.
+project : (a g : Tensor) (input change : Matrix) (values : List Float) (basis q qt b : Matrix)
+    → g.shape ≡ a.shape → specs.Table a input → specs.Table g change
+    → spectra_specs.Found input values basis
+    → ((j k : ℕ) → j < k → k < input.height → lt (item values k) (item values j) ≡ false)
+    → q ≡ basis → Holds q.width q.height (λ x. x) (λ i j. cell q j i) qt
+    → Holds qt.height change.width number (product (cell qt) (cell change) qt.width) b
+    → specs.Projected a g values q qt b
+project a g input change values basis q qt b same first second found sorted vectors turned times =
+    let fits = turned.1 ∙ ap (λ (x : Matrix). x.height) vectors ∙ found.5.3 ∙ first.0
+      ∙ sym (ap (λ x. get_or x 0 0) same) ∙ sym second.0 in
+    (input, change, first, second, subst (spectra_specs.Found input values) (sym vectors) found,
+      (λ j k less inside. sorted j k less (subst (λ n. k < n) found.5.2 inside)), turned, (fits, times))
+
+pub eigenvector_gradient-returns-in-Err-2-clause-told : goal.eigenvector_gradient-returns-in-Err-2-clause-told-goal
+eigenvector_gradient-returns-in-Err-2-clause-told known =
+    let a = known.args.a.now in
+    let g = known.args.g.now in
+    let values = known.in-Ok.field-0.values in
+    let q = known.vectors-q.result.now in
+    let qt = known.transpose-qt.result in
+    let b = known.in-Ok-multiply.field-0 in
+    let error = known.in-Err-rotations.field-0 in
+    let shapes : specs.Square a.shape × (g.shape ≡ a.shape) = grind_qf in
+    let finite : specs.Finite g.values (length g.values) = grind_qf in
+    let projected = project a g known.table.result known.table-2.result values known.in-Ok.field-0.vectors q qt b
+      shapes.1 known.table.ensures.value known.table-2.ensures.value
+      (known.new.ensures.found known.in-Ok.field-0 known.in-Ok.is) (known.new.ensures.sorted known.in-Ok.field-0 known.in-Ok.is)
+      known.vectors-q.ensures.value known.transpose-qt.ensures.value (known.multiply-b.ensures.cells b known.in-Ok-multiply.is) in
+    let stalled = known.rotations.ensures.told error known.in-Err-rotations.is in
+    let why = subst (λ v. specs.Stalled v b.values error) known.values.ensures.value
+      (subst (λ x. specs.Stalled known.values.result.now x error) known.data-2.ensures.value stalled) in
+    inr (shapes, inr (finite, inr (values, q, qt, b, projected, inl (error, why, refl))))
+
+pub eigenvector_gradient-returns-then-not-finite-2-clause-told : goal.eigenvector_gradient-returns-then-not-finite-2-clause-told-goal
+eigenvector_gradient-returns-then-not-finite-2-clause-told known =
+    let a = known.args.a.now in
+    let g = known.args.g.now in
+    let values = known.in-Ok.field-0.values in
+    let q = known.vectors-q.result.now in
+    let qt = known.transpose-qt.result in
+    let b = known.in-Ok-multiply.field-0 in
+    let out = known.in-Ok-multiply-3.field-0 in
+    let shapes : specs.Square a.shape × (g.shape ≡ a.shape) = grind_qf in
+    let finite : specs.Finite g.values (length g.values) = grind_qf in
+    let projected = project a g known.table.result known.table-2.result values known.in-Ok.field-0.vectors q qt b
+      shapes.1 known.table.ensures.value known.table-2.ensures.value
+      (known.new.ensures.found known.in-Ok.field-0 known.in-Ok.is) (known.new.ensures.sorted known.in-Ok.field-0 known.in-Ok.is)
+      known.vectors-q.ensures.value known.transpose-qt.ensures.value (known.multiply-b.ensures.cells b known.in-Ok-multiply.is) in
+    let h = known.in-Ok-rotations.field-0 in
+    let left = known.in-Ok-multiply-2.field-0 in
+    let done = known.rotations.ensures.value h known.in-Ok-rotations.is in
+    let rotated = subst (λ v. specs.Rotations v b.values h) known.values.ensures.value
+      (subst (λ x. specs.Rotations known.values.result.now x h) known.data-2.ensures.value done) in
+    let first = known.multiply-left.ensures.cells left known.in-Ok-multiply-2.is in
+    let second = known.multiply-out.ensures.cells out known.in-Ok-multiply-3.is in
+    let width : q.width ≡ length values = grind_qf only (known.ranges-it.it-invariant, known.vectors-q.ensures.value) in
+    let fits = first.1 ∙ rotated.1 ∙ sym width ∙ sym known.transpose-qt.ensures.value.0 in
+    let returned : specs.Returned values q qt b out = (h, left, rotated, (width ∙ sym rotated.0, first), (fits, second)) in
+    let bad = subst (λ x. specs.Finite x (length x) → ⊥) known.data-3.ensures.value
+      (known.finite-2.ensures.no known.if-not-finite-2.is) in
+    inr (shapes, inr (finite, inr (values, q, qt, b, projected, inr (out, returned, bad, refl))))
