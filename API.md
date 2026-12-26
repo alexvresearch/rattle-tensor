@@ -106,7 +106,9 @@ gradient through `largest` or `smallest` is NaN too.
 [Solving equations](#solving-equations). `backward` through `solve` solves once more, with
 the axes of the matrix exchanged. Rounding can make that system `Singular` when the first
 one just wasn't. The gradient of `determinant` needs the inverse, so `backward` gives
-`Singular` for a matrix that has none, even though its determinant is zero.
+`Singular` for a matrix that has none, even though its determinant is zero. It is also scaled by
+the determinant, so if that is too large or too small for a float, the gradient is lost
+with it.
 
 ## Layers and losses
 
