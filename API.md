@@ -117,7 +117,8 @@ with it.
 Gradients pass through singular values and eigenvalues, but not through their vectors.
 For `eigenvalues`, the gradient is symmetric too: a cell and its mirror image each get
 half of what changing both gives. Where two values are equal, they have no single slope,
-and the gradient is the one for the vectors that were found.
+and the gradient is the one for the vectors that were found. A singular value
+of zero passes nothing back.
 
 ## Layers and losses
 
