@@ -49,6 +49,7 @@ operation is proved as it is added.
 | Find the shape that two shapes broadcast to | `broadcast` |
 | Record operations and find the gradient of each input | `Tape` |
 | Record solving equations, an inverse or a determinant | `solve`, `inverse` and `determinant` of `Tape` |
+| Differentiate the log of an absolute determinant | [`Tape::logabsdet`](examples/slogdet.rt) (main) |
 | Record singular values or eigenvalues | `singular_values` and `eigenvalues` of `Tape` |
 | Record a dense layer, layer normalization or a loss | `dense`, `layer_norm`, `mean_squares`, `cross_entropy` |
 | Record a convolution or pooling over images | `conv2d`, `max_pool2d`, `mean_pool2d`, `pad`, `flatten` |
@@ -142,9 +143,12 @@ at a fixed commit. A tape can record `solve`, `inverse` and `determinant`.
 
 On main, run [`./run examples/slogdet.rt`](examples/slogdet.rt) for a matrix
 whose determinant is −10⁴⁰⁰. Its sign and log magnitude still fit in two floats.
+`Tape::logabsdet` finds how the log magnitude changes as both axes grow.
+Increasing both scales by 1% raises the log magnitude by about 0.02.
 
 ```text
 sign = -1, log magnitude = 921.034037
+change per unit of relative scale = 2.000000
 ```
 
 ## Singular values and eigenvalues

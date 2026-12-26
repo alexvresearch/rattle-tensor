@@ -1,6 +1,6 @@
 //! On main. Swapping two axes and scaling each by 10^200 reverses orientation.
 
-use tensor::{determinant, slogdet, Tensor};
+use tensor::{determinant, slogdet, Tape, Tensor};
 
 fn main() {
     let transform = Tensor::new(vec![2, 2], vec![0.0, 1e200, 1e200, 0.0]).unwrap();
@@ -8,5 +8,15 @@ fn main() {
     let (sign, log_abs) = slogdet(&transform).unwrap();
     assert_eq!(sign, -1.0);
     assert!((log_abs - 921.0340371976183).abs() < 1e-12);
+    let mut tape = Tape::new();
+    let x = tape.input(transform);
+    let volume = tape.logabsdet(x).unwrap();
+    assert_eq!(tape.value(volume).unwrap().data(), [log_abs]);
+    let grads = tape.backward(volume, 1).unwrap();
+    // Change both scale factors by the same fraction. Each contributes one.
+    let cells = grads[x].as_ref().unwrap().data();
+    let rate = 1e200 * (cells[1] + cells[2]);
+    assert!((rate - 2.0).abs() < 1e-14);
     println!("sign = {:.0}, log magnitude = {:.6}", sign, log_abs);
+    println!("change per unit of relative scale = {:.6}", rate);
 }

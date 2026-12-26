@@ -101,6 +101,7 @@ operations take and return places.
 | `solve(a, b)` | The place of the array whose product with the square matrix at `a` is the one at `b` |
 | `inverse(x)` | The place of the inverse of a matrix |
 | `determinant(x)` | The place of the determinant, as an array without axes |
+| [`logabsdet(x)`](examples/slogdet.rt) (main) | The place of the natural log of the absolute determinant, as an array without axes |
 | `singular_values(x)` | The place of the singular values of a matrix, largest first. The left and right vectors are at the two places before it, as constants |
 | `eigenvalues(x)` | The place of the eigenvalues of a symmetric matrix, smallest first. The vectors are at the place before it, as a constant |
 | `value(place)` | The array at a place, or `None` |
@@ -119,6 +120,16 @@ one just wasn't. The gradient of `determinant` needs the inverse, so `backward` 
 `Singular` for a matrix that has none, even though its determinant is zero. It is also scaled by
 the determinant, so if that is too large or too small for a float, the gradient is lost
 with it.
+
+On main, `logabsdet` records the second result of `slogdet` for either sign.
+A missing pivot gives `Error::Singular` before anything is recorded.
+The same shape and finiteness checks as in `slogdet` apply first.
+The empty square gives zero and its gradient has shape `[0, 0]`.
+
+For a matrix `A` and incoming scalar `g`, `backward` multiplies each cell of
+the transpose of `inverse(A)` by `g`. Neither pass forms the determinant.
+Near singularity the inverse can still lose accuracy, and the inverse or
+the scaled entries can overflow.
 
 The tape differentiates the values and holds the vectors constant. At a
 repeated value, the result depends on the vectors the algorithm chose.
