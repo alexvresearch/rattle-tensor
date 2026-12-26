@@ -136,8 +136,24 @@ an apple costs 1.00, bread costs 2.00
 y = 1.96x + 1.06
 ```
 
-The work is done by [Rattle Linear Algebra](https://github.com/alexvresearch/rattle-linear-algebra),
-which `./run` fetches at a fixed commit. A tape can't record these calls yet.
+The runner fetches [Rattle Linear Algebra 0.2.1](https://github.com/alexvresearch/rattle-linear-algebra/releases/tag/v0.2.1)
+at a fixed commit. A tape can record `solve`, `inverse` and `determinant`.
+
+## Singular values and eigenvalues
+
+The [spectrum example](examples/spectrum.rt) compares the singular values of
+a rectangular matrix `A` with the eigenvalues of its Gram matrix `AᵀA`.
+Run `./run examples/spectrum.rt`.
+
+```text
+singular values: [5.0, 3.0]
+squared values in ascending order: [9.0, 25.0]
+change in the sum per unit of A[1, 1]: 0.80
+```
+
+The last line comes from differentiating the sum of the singular values.
+A small increase of 0.01 in that cell raises the sum by about 0.008.
+The tape treats the vectors as constants. See the [gradient limits](API.md#tape).
 
 ## What the proofs say
 

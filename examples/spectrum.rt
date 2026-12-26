@@ -1,0 +1,22 @@
+//! Compare the stretch of a matrix along its two principal directions.
+use tensor::{eigen, svd, Error, Tape, Tensor};
+
+fn main() -> Result<(), Error> {
+    let a = Tensor::new(vec![3, 2], vec![3.0, 0.0, 0.0, 4.0, 0.0, 3.0])?;
+    let (_, values, _) = svd(&a)?;
+    println!("singular values: {:?}", values.data());
+
+    // The eigenvalues of A transposed times A are the squared singular values.
+    let gram = a.swap_axes(0, 1)?.matmul(&a)?;
+    let (squares, _) = eigen(&gram)?;
+    println!("squared values in ascending order: {:?}", squares.data());
+
+    let mut tape = Tape::new();
+    let x = tape.input(a);
+    let s = tape.singular_values(x)?;
+    let total = tape.sum(s, 0)?;
+    let grads = tape.backward(total, 1)?;
+    let change = grads[x].as_ref().unwrap();
+    println!("change in the sum per unit of A[1, 1]: {:.2}", change.data()[3]);
+    Ok(())
+}

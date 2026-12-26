@@ -33,7 +33,10 @@ case "${1-example}" in
         compile "benches/${2-matmul}.rt" release |
             with_rattle sh -c 'cat >"$PWD/app"; chmod +x "$PWD/app"; exec "$PWD/app"'
         ;;
-    test) for name in $names; do compile "$name/tests/main.rt"; done; compile examples/gradients.rt; compile examples/network.rt; compile examples/solve.rt ;;
+    test)
+        for name in $names; do compile "$name/tests/main.rt"; done
+        for name in gradients network solve spectrum; do compile "examples/$name.rt"; done
+        ;;
     prove)
         fetch_packages
         if [ -n "${RATTLE_SOURCE-}" ]; then
