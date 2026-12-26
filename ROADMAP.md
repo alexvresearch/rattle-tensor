@@ -3,7 +3,7 @@
 The aim is a complete tensor library in plain Rattle. Each step comes with its
 proofs.
 
-1. Gradients through singular vectors and recording eigenvectors on tape. The standalone [eigenvector gradient](API.md#gradients-through-eigenvectors) is on main for distinct eigenvalues.
+1. Gradients through singular vectors. Eigenvector gradients for distinct eigenvalues are on main, both [standalone](API.md#gradients-through-eigenvectors) and [on the tape](API.md#tape).
 2. Faster gradients of convolution and pooling.
 3. Proofs that the slopes of the functions are their true derivatives.
 

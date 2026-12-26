@@ -1,5 +1,5 @@
 //! How does a covariance change the direction of the largest variance?
-use tensor::{eigen, eigenvector_gradient, Error, Tensor};
+use tensor::{eigen, eigenvector_gradient, Binary, Error, Tape, Tensor};
 
 fn main() -> Result<(), Error> {
     let covariance = Tensor::new(vec![2, 2], vec![3.0, 1.0, 1.0, 2.0])?;
@@ -11,9 +11,20 @@ fn main() -> Result<(), Error> {
     let g = Tensor::new(vec![2, 2], vec![0.0, 2.0 * x, 0.0, 0.0])?;
     let gradient = eigenvector_gradient(&covariance, &g)?;
 
+    // On the tape, select the same entry and let backward compute g.
+    let mut tape = Tape::new();
+    let a = tape.input(covariance);
+    let vectors = tape.eigenvectors(a)?;
+    let last = tape.slice(vectors, 1, 1, 2, 1)?;
+    let first = tape.slice(last, 0, 0, 1, 1)?;
+    let projection = tape.combine(Binary::Mul, first, first)?;
+    let grads = tape.backward(projection, 1)?;
+    assert_eq!(grads[vectors].as_ref().unwrap(), &g);
+    assert_eq!(grads[a].as_ref().unwrap(), &gradient);
+
     // The covariance occurs twice in a symmetric matrix.
     let slope = gradient.data()[1] + gradient.data()[2];
-    println!("squared projection = {:.6}", x * x);
+    println!("squared projection = {:.6}", tape.value(projection).unwrap().data()[0]);
     println!("change per unit of covariance = {:.6}", slope);
     Ok(())
 }

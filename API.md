@@ -113,7 +113,8 @@ computed eigenvalues give `Error::Singular`, even for a zero change.
 An infinite gap or a nonfinite result gives `Error::NonFinite`. Small
 nonzero gaps are used as they stand and can amplify rounding errors.
 Even a repeated eigenvalue can split into nearby values when rounded.
-The tape still holds eigenvectors constant.
+Use [`Tape::eigenvectors`](#tape) to compute the incoming gradient `g`
+from later operations on the tape.
 
 ## `Tape`
 
@@ -143,6 +144,7 @@ operations take and return places.
 | [`logabsdet(x)`](examples/slogdet.rt) (main) | The place of the natural log of the absolute determinant, as an array without axes |
 | `singular_values(x)` | The place of the singular values of a matrix, largest first. The left and right vectors are at the two places before it, as constants |
 | `eigenvalues(x)` | The place of the eigenvalues of a symmetric matrix, smallest first. The vectors are at the place before it, as a constant |
+| [`eigenvectors(x)`](examples/eigenvector_gradient.rt) (main) | One new place for the eigenvector columns of a symmetric matrix, in the same order and with the same signs as `eigen` |
 | `value(place)` | The array at a place, or `None` |
 | `backward(place, threads)` | How the array at `place` changes with each array on the tape. It must have one cell, or the result is `Error::Shape`. The starting place gets a gradient of one, even if it holds a constant. Other constants and unused arrays get `None` |
 | [`backward_with_cofactors(place, threads)`](examples/determinant_gradient.rt) (main) | As `backward`, with a cofactor calculation when a determinant's matrix has no inverse |
@@ -181,10 +183,25 @@ the transpose of `inverse(A)` by `g`. Neither pass forms the determinant.
 Near singularity the inverse can still lose accuracy, and the inverse or
 the scaled entries can overflow.
 
-The tape differentiates the values and holds the vectors constant. At a
-repeated value, the result depends on the vectors the algorithm chose.
+`singular_values` and `eigenvalues` differentiate the values and hold the
+vectors constant. At a repeated value, the result depends on the vectors
+the algorithm chose.
 For `eigenvalues`, the gradient assumes symmetric changes. Each off-diagonal
 cell and its mirror receive half the change for the pair, up to rounding.
+
+`eigenvectors` reads the lower triangle and accepts repeated eigenvalues
+on the forward pass. Both backward methods pass the accumulated change
+of the columns to [`eigenvector_gradient`](#gradients-through-eigenvectors).
+It recomputes the decomposition and assumes symmetric changes. Equal
+computed eigenvalues give `Error::Singular` even for a zero change.
+The tape skips this calculation when `x` is constant or the loss does
+not use the result of `eigenvectors`. For a loss using both the values
+and the vectors, call `eigenvalues(x)` and `eigenvectors(x)` separately
+on the same input.
+
+On main, code matching the public `tapes::Step` enum exhaustively must
+also handle `Step::Eigenvectors(x)`. The `tensor` crate exports `Tape` alone
+from `tapes`.
 
 A zero singular value contributes zero when its incoming gradient is finite.
 For example, taking the square root of that value gives an infinite slope.

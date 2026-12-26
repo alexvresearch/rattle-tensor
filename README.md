@@ -54,6 +54,7 @@ operation is proved as it is added.
 | Differentiate a determinant on tape at a singular matrix | [`Tape::backward_with_cofactors`](examples/determinant_gradient.rt) (main) |
 | Differentiate the log of an absolute determinant | [`Tape::logabsdet`](examples/slogdet.rt) (main) |
 | Record singular values or eigenvalues | `singular_values` and `eigenvalues` of `Tape` |
+| Record eigenvectors and differentiate through them | [`Tape::eigenvectors`](examples/eigenvector_gradient.rt) (main) |
 | Record a dense layer, layer normalization or a loss | `dense`, `layer_norm`, `mean_squares`, `cross_entropy` |
 | Record a convolution or pooling over images | `conv2d`, `max_pool2d`, `mean_pool2d`, `pad`, `flatten` |
 | Turn scores into shares, or make random weights | `softmax`, `random` |
@@ -175,14 +176,15 @@ change in the sum per unit of A[1, 1]: 0.80
 
 The last line comes from differentiating the sum of the singular values.
 A small increase of 0.01 in that cell raises the sum by about 0.008.
-The tape treats the vectors as constants. See the [gradient limits](API.md#tape).
+`singular_values` and `eigenvalues` treat the vectors as constants.
 
 On main, [`./run examples/eigenvector_gradient.rt`](examples/eigenvector_gradient.rt)
 shows how changing a covariance turns the direction of largest variance.
 It measures the squared projection onto the first axis, so flipping the
-vector leaves the result unchanged. The standalone
-[`eigenvector_gradient`](API.md#gradients-through-eigenvectors) needs
-distinct eigenvalues.
+vector leaves the result unchanged. The example computes the same gradient
+with [`eigenvector_gradient`](API.md#gradients-through-eigenvectors) and
+[`Tape::eigenvectors`](API.md#tape). Both need distinct eigenvalues to pass
+the change back to the covariance matrix.
 
 ```text
 squared projection = 0.723607
