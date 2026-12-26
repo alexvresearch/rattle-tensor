@@ -1,4 +1,5 @@
 use solving::{determinant, eigen, inverse, least_squares, logabsdet, pseudo_inverse, rank, slogdet, solve, svd};
+use tensor::determinant_gradient;
 use tensors::{Binary, Error, Tensor};
 
 fn array(shape: &[usize], values: &[f64]) -> Tensor {
@@ -113,7 +114,67 @@ fn signed_logs() {
     }
 }
 
+fn determinant_gradients() {
+    // Deleting the only row and column leaves the empty determinant, one.
+    let zero = array(&[1, 1], &[0.0]);
+    assert_eq!(determinant_gradient(&zero), Ok(unit(1)));
+    let empty = array(&[0, 0], &[]);
+    assert_eq!(determinant_gradient(&empty), Ok(empty.clone()));
+
+    // The last row is the first plus twice the second. Both the full matrix
+    // and several of its minors require pivoting. Its cofactor matrix is asymmetric.
+    let a = array(&[3, 3], &[
+        0.0, 2.0, 4.0,
+        1.0, 0.0, 3.0,
+        2.0, 2.0, 10.0,
+    ]);
+    assert_eq!(determinant(&a), Ok(0.0));
+    let g = determinant_gradient(&a).unwrap();
+    assert!(apart(&g, &array(&[3, 3], &[
+        -6.0, -4.0, 2.0,
+        -12.0, -8.0, 4.0,
+        6.0, 4.0, -2.0,
+    ])) < 1e-13);
+
+    // The first column has no pivot, yet changing it can restore full rank.
+    let early = array(&[2, 2], &[0.0, 3.0, 0.0, 5.0]);
+    assert_eq!(determinant_gradient(&early), Ok(array(&[2, 2], &[5.0, 0.0, -3.0, 0.0])));
+
+    let rank_one = array(&[3, 3], &[1.0, 2.0, 4.0, 2.0, 4.0, 8.0, 4.0, 8.0, 16.0]);
+    assert_eq!(determinant_gradient(&rank_one).unwrap().data(), [0.0; 9]);
+
+    for input in [&a, &early, &rank_one, &noise(&[4, 4], 2)] {
+        let gradient = determinant_gradient(input).unwrap();
+        let h = 1.0 / 1024.0;
+        for i in 0..input.data().len() {
+            let mut high = input.clone();
+            let mut low = input.clone();
+            high.data_mut()[i] += h;
+            low.data_mut()[i] -= h;
+            let slope = (determinant(&high).unwrap() - determinant(&low).unwrap()) / (2.0 * h);
+            assert!((slope - gradient.data()[i]).abs() < 1e-9);
+        }
+    }
+
+    // The whole determinant can underflow while the minors remain representable.
+    let tiny = array(&[2, 2], &[1e-200, 0.0, 0.0, 1e-200]);
+    assert_eq!(determinant(&tiny), Ok(0.0));
+    assert_eq!(determinant_gradient(&tiny), Ok(tiny.clone()));
+
+    // A non-finite cell would disappear from some or even all of the minors.
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(determinant_gradient(&array(&[1, 1], &[bad])), Err(Error::NonFinite));
+        assert_eq!(determinant_gradient(&array(&[2, 2], &[0.0, 0.0, 0.0, bad])), Err(Error::NonFinite));
+        assert_eq!(determinant_gradient(&array(&[1], &[bad])), Err(Error::Mismatch));
+    }
+    // Elimination in a minor can overflow even with finite input.
+    let overflow = array(&[3, 3], &[1.0, 1e308, 0.0, -1.0, 1e308, 0.0, 0.0, 0.0, 0.0]);
+    assert_eq!(determinant_gradient(&overflow), Err(Error::NonFinite));
+    assert_eq!(determinant_gradient(&noise(&[2, 3], 7)), Err(Error::Mismatch));
+}
+
 fn main() {
+    determinant_gradients();
     parts();
     signed_logs();
     let a = array(&[2, 2], &[1.0, 2.0, 3.0, 4.0]);

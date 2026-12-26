@@ -3,7 +3,7 @@ mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.solving.crate.needs {𝓁} as goal
 use Rattle.solving.specs as specs
 use Rattle.singular.specs as singular_specs
-from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.core.specs.Numbers.Elementary.Models.Log use ln64
@@ -19,10 +19,10 @@ from Rattle.tensors.types.Error use Mismatch
 from RattleGenerated.Prelude use Err, None, Ok, Result, Some
 from RattleIeee.Arithmetic use add
 from RattleIeee.Compare use lt
-from RattleIeee.Float use binary64
+from RattleIeee.Float use Float, binary64
 from native.Bool use ltb
-from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, length-append, length-set
-from std.List use List
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, length, length-append, length-set
+from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, subst, sym
 
@@ -123,3 +123,63 @@ finite-returns-then-not-is_finite-clause-no known _ every =
     let good = every k (at_bound values k known.element-values.is) in
     let bad = sym (ap is_finite cell) ∙ sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is in
     let impossible = sym good ∙ bad in grind only impossible
+
+-- Appending one more cell preserves all earlier entries. Used for both the
+-- cells copied into a minor and the signed determinants of those minors.
+appended : (P : ℕ → Float → Type 0) (i : ℕ) (out : List Float) (x : Float)
+    → specs.Entries P i out → P i x → specs.Entries P (i + 1) (out ++ [ x ])
+appended P i out x before now =
+    let long = before.0 in
+    ( length-append out [ x ] ∙ ap (λ it. it + 1) long
+    , λ k less.
+        let cases : (k < i) ⊎ (k ≡ i) = omega only less in
+        elim cases [
+          | inl old ↦ subst (P k) (sym (get_or-append out [ x ] nought k (omega only (old, long)))) (before.1 k old)
+          | inr new ↦
+              let cell : item (out ++ [ x ]) k ≡ x =
+                get_or-append_right out [ x ] nought k (omega only (new, long))
+                  ∙ ap (λ it. get_or [ x ] it nought) (let at : k - length out ≡ 0 = omega only (new, long) in at) in
+              subst (P k) (sym cell) (subst (λ j. P j x) (sym new) now)
+          ] )
+
+pub minor-loop-k-preserved : goal.minor-loop-k-preserved-goal
+minor-loop-k-preserved known =
+    let args = known.args in
+    let k = known.loop-k.k in
+    let test = known.loop-k-test.is in
+    let next = known.k.is in
+    let count = known.count.is ∙ ap (λ n. n * n) known.side.is in
+    let row = known.skip-i.ensures.place ∙ ap (λ n. specs.skip (k / n) args.row) known.side.is in
+    let col = known.skip-j.ensures.place ∙ ap (λ n. specs.skip (k % n) args.col) known.side.is in
+    let keep = specs.Retained args.size args.values.now args.row args.col in
+    let x = known.element-values.value in
+    let kept : keep k x =
+      read args.values.now (known.skip-i.result * args.size + known.skip-j.result) x nought known.element-values.is
+        ∙ ap₂ (λ i j. item args.values.now (i * args.size + j)) row col in
+    record {
+      inside = omega only (test, count, next);
+      done = subst (λ n. specs.Entries keep n known.borrow-push.new) (sym next)
+        (subst (specs.Entries keep (k + 1)) (sym known.push.ensures.value)
+          (appended keep k known.loop-k.cells x known.loop-k.invariant.done kept));
+    }
+
+pub determinant_gradient-loop-k-preserved : goal.determinant_gradient-loop-k-preserved-goal
+determinant_gradient-loop-k-preserved known =
+    let a = known.args.a.now in
+    let k = known.loop-k.k in
+    let next = known.k.is in
+    let test = known.loop-k-test.is in
+    let size = read known.shape-size.result.now 0 known.element-value.value 0 known.element-value.is
+      ∙ ap (λ s. get_or s 0 0) known.shape-size.ensures.value in
+    let values = known.data-values.ensures.value in
+    let long = known.len-2.ensures.value ∙ ap length values in
+    let each = specs.Cofactor (get_or a.shape 0 0) a.values in
+    let x = known.in-Ok.field-0 in
+    let cell : each k x = subst (λ n. specs.Cofactor n a.values k x) size
+      (subst (λ v. specs.Cofactor known.element-value.value v k x) values (known.cofactor.ensures.value x known.in-Ok.is)) in
+    record {
+      inside = omega only (test, long, next);
+      done = subst (λ n. specs.Entries each n known.borrow-push.new) (sym next)
+        (subst (specs.Entries each (k + 1)) (sym known.push.ensures.value)
+          (appended each k known.loop-k.out x known.loop-k.invariant.done cell));
+    }

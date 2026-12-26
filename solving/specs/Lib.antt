@@ -1,4 +1,4 @@
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌
 from Rattle.core.specs.Numbers.Elementary.Models.Log use ln64
 from Rattle.core.specs.Numbers.F64 use abs
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
@@ -18,8 +18,8 @@ from Rattle.tensors.types.Error use Mismatch, NoConvergence as Unsettled, NonFin
 from RattleGenerated.Prelude use None, Option, Some
 from RattleIeee.Compare use lt
 from RattleIeee.Arithmetic use add
-from RattleIeee.Float use Float, binary64, inf
-from native.Bool use ltb
+from RattleIeee.Float use Float, binary64, inf, neg
+from native.Bool use eqb, ltb
 from native.List use get_or, length
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌
@@ -88,6 +88,51 @@ Undetermined a = Unless (Square a.shape) Mismatch (Fails Unknown a)
 
 abbrev pub Finite : List Float → ℕ → Type 0
 Finite list count = (k : ℕ) → k < count → is_finite (item list k) ≡ true
+
+-- The first count entries, in row-major order.
+abbrev pub Entries : (ℕ → Float → Type 0) → ℕ → List Float → Type 0
+Entries P count out = (length out ≡ count) × ((k : ℕ) → k < count → P k (item out k))
+
+abbrev pub skip : ℕ → ℕ → ℕ
+skip index omitted = cond (ltb index omitted) index (index + 1)
+
+-- Entry k of the smaller square skips exactly row and col in the original.
+abbrev pub Retained : ℕ → List Float → ℕ → ℕ → ℕ → Float → Type 0
+Retained n values row col k x =
+    x ≡ cells n values (skip (k / (n - 1)) row) (skip (k % (n - 1)) col)
+
+abbrev pub Minor : ℕ → List Float → ℕ → ℕ → Matrix → Type 0
+Minor n values row col part =
+    (part.height ≡ n - 1) × (part.width ≡ n - 1)
+      × Entries (Retained n values row col) ((n - 1) * (n - 1)) part.values
+
+abbrev pub checkerboard : ℕ → ℕ → Float → Float
+checkerboard row col x = cond (eqb (row % 2) (col % 2)) (number x) (number (neg x))
+
+abbrev pub Cofactor : ℕ → List Float → ℕ → Float → Type 0
+Cofactor n values k x =
+    (part : Matrix) × (d : Float) × Minor n values (k / n) (k % n) part
+      × pivot_specs.Determined part d × (number x ≡ checkerboard (k / n) (k % n) d)
+
+abbrev pub Uncofactored : ℕ → List Float → ℕ → Error → Type 0
+Uncofactored n values k error =
+    (part : Matrix) × (e : Fault) × Minor n values (k / n) (k % n) part
+      × Unknown part e × (error ≡ failed e)
+
+abbrev pub Gradient : Tensor → Tensor → Type 0
+Gradient a out =
+    Square a.shape × Finite a.values (length a.values) × (out.shape ≡ a.shape)
+      × Entries (Cofactor (get_or a.shape 0 0) a.values) (length a.values) out.values
+
+-- On failure all preceding minors were evaluated successfully.
+abbrev pub Stopped : Tensor → Option Error → Type 0
+Stopped a fault =
+    (fault ≡ None) ⊎ ((k : ℕ) × (done : List Float) × (error : Error) × (k < length a.values)
+      × Entries (Cofactor (get_or a.shape 0 0) a.values) k done
+      × Uncofactored (get_or a.shape 0 0) a.values k error × (fault ≡ Some error))
+
+abbrev pub Ungraded : Tensor → Option Error → Type 0
+Ungraded a = Unless (Square a.shape) Mismatch (Unless (Finite a.values (length a.values)) Endless (Stopped a))
 
 abbrev pub Unlogged : Tensor → Option Error → Type 0
 Unlogged a = Unless (Square a.shape) Mismatch (Unless (Finite a.values (length a.values)) Endless (Fails Unknown a))

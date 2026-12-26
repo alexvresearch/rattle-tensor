@@ -2,8 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.solving.crate.given {𝓁} as goal
 use Rattle.solving.specs as specs
-from Prim.Native.Nat use ◌≤◌
-from native.List use length
+from Prim.Native.Nat use ◌-◌, ◌*◌, ◌≤◌
+from native.List use get_or, length
 from std.Path use ◌≡◌
 
 abbrev pub finite : goal.finite-given {0}
@@ -28,5 +28,21 @@ signed = record {
     inside : now.i ≤ now.size;
     sign : now.negative ≡ specs.negative now.size now.cells.now now.order.now now.i;
     total : now.sum ≡ specs.logs now.size now.cells.now now.i;
+  };
+}
+
+abbrev pub minor : goal.minor-given {0}
+minor = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ (now.size - 1) * (now.size - 1);
+    done : specs.Entries (specs.Retained now.size now.values.now now.row now.col) now.k now.cells;
+  };
+}
+
+abbrev pub determinant_gradient : goal.determinant_gradient-given {0}
+determinant_gradient = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ length now.a.now.values;
+    done : specs.Entries (specs.Cofactor (get_or now.a.now.shape 0 0) now.a.now.values) now.k now.out;
   };
 }

@@ -19,7 +19,7 @@ ghost { use Rattle.singular.specs as singular_specs };
 ghost { use Rattle.solving.specs as specs };
 ghost { use Rattle.spectra.specs as spectra_specs };
 ghost { use Rattle.tensors.specs as tensor_specs };
-ghost { from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌, ◌≤◌ };
+ghost { from Prim.Native.Nat use ℕ, ◌*◌, ◌-◌, ◌<◌, ◌≤◌ };
 ghost { from RattleGenerated.Prelude use Err, Ok };
 
 ghost { from std.Bool use cond, false, true };
@@ -127,6 +127,82 @@ pub fn determinant(a: &Tensor) -> Result<f64, Error>
         Ok(value) => Ok(value),
         Err(error) => Err(failed(error)),
     }
+}
+
+/// The original index after leaving one row or column out.
+fn skip(index: usize, omitted: usize, size: usize) -> usize
+    requires inside { index < size - 1 }
+    ensures included { result < size }
+    ensures place { result ≡ specs.skip index omitted }
+{
+    if index < omitted { index } else { index + 1 }
+}
+
+/// The square left by deleting one row and one column. It can be empty.
+fn minor(size: usize, values: &[f64], row: usize, col: usize) -> Matrix
+    requires full { length values.now ≡ size * size }
+    requires some { 0 < size }
+    ensures { specs.Minor size values.now row col result }
+{
+    let side = size - 1;
+    let count = side * side;
+    let mut cells = Vec::with_capacity(count);
+    let mut k = 0usize;
+    while k < count {
+        let i = skip(k / side, row, size);
+        let j = skip(k % side, col, size);
+        cells.push(values[i * size + j]);
+        k += 1;
+    }
+    let Ok(part) = Matrix::new(side, side, cells) else { unreachable!() };
+    part
+}
+
+/// Sign the minor's determinant without adding the two indices.
+fn checkerboard(row: usize, col: usize, value: f64) -> f64
+    ensures { matrix_specs.number result ≡ specs.checkerboard row col value }
+{
+    if row % 2 == col % 2 { value } else { -value }
+}
+
+fn cofactor(size: usize, values: &[f64], at: usize) -> Result<f64, Error>
+    requires full { length values.now ≡ size * size }
+    requires inside { at < length values.now }
+    ensures value { (it : _) → result ≡ Ok it → specs.Cofactor size values.now at it }
+    ensures told { (error : _) → result ≡ Err error → specs.Uncofactored size values.now at error }
+{
+    let row = at / size;
+    let col = at % size;
+    let part = minor(size, values, row, col);
+    match pivots::determinant(&part) {
+        Ok(value) => Ok(checkerboard(row, col, value)),
+        Err(error) => Err(failed(error)),
+    }
+}
+
+/// The gradient of the determinant, even at a singular matrix. Each cell is
+/// the signed determinant after deleting its row and column. For small square
+/// matrices with finite cells. This takes O(n^5) work and O(n^2) space.
+pub fn determinant_gradient(a: &Tensor) -> Result<Tensor, Error>
+    ensures value { (it : _) → result ≡ Ok it → specs.Gradient a.now it }
+    ensures told { tensor_specs.Told (specs.Ungraded a.now) result }
+{
+    if !square(a.shape()) { return Err(Error::Mismatch); }
+    if !finite(a.data()) { return Err(Error::NonFinite); }
+    let size = a.shape()[0];
+    let values = a.data();
+    let mut out = Vec::with_capacity(values.len());
+    let mut k = 0usize;
+    while k < values.len() {
+        let cell = match cofactor(size, values, k) { Ok(it) => it, Err(error) => return Err(error) };
+        out.push(cell);
+        k += 1;
+    }
+    let mut shape = Vec::new();
+    shape.push(size);
+    shape.push(size);
+    let Ok(gradient) = Tensor::new(shape, out) else { unreachable!() };
+    Ok(gradient)
 }
 
 /// Check every cell before elimination can stop at a missing pivot.
