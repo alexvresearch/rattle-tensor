@@ -295,17 +295,17 @@ Pro under translation too, with NumPy 2.3.5:
 
 | Call | Size | Time | NumPy |
 | --- | --- | ---: | ---: |
-| `solve` | 10 x 10 | 0.8 µs | 3.9 µs |
-| `solve` | 50 x 50 | 27.1 µs | 14.7 µs |
-| `solve` | 200 x 200 | 0.88 ms | 0.27 ms |
-| `solve` | 500 x 500 | 12.0 ms | 3.49 ms |
-| `inverse` | 10 x 10 | 1.3 µs | 3.8 µs |
-| `inverse` | 50 x 50 | 49.6 µs | 27.1 µs |
-| `inverse` | 200 x 200 | 2.26 ms | 0.90 ms |
-| `inverse` | 500 x 500 | 36.1 ms | 13.5 ms |
-| `least_squares` | 200 x 10 | 33.2 µs | 0.13 ms |
-| `least_squares` | 800 x 40 | 1.32 ms | 2.25 ms |
-| `least_squares` | 2000 x 100 | 19.3 ms | 17.3 ms |
+| `solve` | 10 x 10 | 0.7 µs | 3.9 µs |
+| `solve` | 50 x 50 | 19.9 µs | 14.7 µs |
+| `solve` | 200 x 200 | 0.61 ms | 0.27 ms |
+| `solve` | 500 x 500 | 7.52 ms | 3.49 ms |
+| `inverse` | 10 x 10 | 1.1 µs | 3.8 µs |
+| `inverse` | 50 x 50 | 37.0 µs | 27.1 µs |
+| `inverse` | 200 x 200 | 1.71 ms | 0.90 ms |
+| `inverse` | 500 x 500 | 25.0 ms | 13.5 ms |
+| `least_squares` | 200 x 10 | 27.5 µs | 0.13 ms |
+| `least_squares` | 800 x 40 | 1.20 ms | 2.25 ms |
+| `least_squares` | 2000 x 100 | 17.8 ms | 17.3 ms |
 
 ### Several threads
 

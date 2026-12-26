@@ -56,7 +56,7 @@ which it uses, beside your project.
 
 ```sh
 git clone --branch v0.4.0 https://github.com/alexvresearch/rattle-tensor.git
-git clone --branch v0.2.0 https://github.com/alexvresearch/rattle-linear-algebra.git
+git clone --branch v0.2.1 https://github.com/alexvresearch/rattle-linear-algebra.git
 ```
 
 In your `MODULE.bazel`, declare both.
