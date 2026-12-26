@@ -35,6 +35,7 @@ operation is proved as it is added.
 | Differentiate a determinant even at a singular matrix | [`determinant_gradient`](examples/determinant_gradient.rt) (main) |
 | Find the sign and log magnitude of a determinant | [`slogdet`](examples/slogdet.rt) (main) |
 | Split a matrix into singular values or eigenvalues and their vectors | `svd`, `eigen` |
+| Differentiate the eigenvectors of a symmetric matrix | [`eigenvector_gradient`](examples/eigenvector_gradient.rt) (main) |
 | Fit more equations than unknowns, even if columns depend on each other | `least_squares`, `pseudo_inverse`, `rank` |
 | Exchange two axes, or transpose a matrix | `swap_axes` |
 | Take a range of an axis, with a step, or put it back | `slice`, `unslice` |
@@ -175,6 +176,18 @@ change in the sum per unit of A[1, 1]: 0.80
 The last line comes from differentiating the sum of the singular values.
 A small increase of 0.01 in that cell raises the sum by about 0.008.
 The tape treats the vectors as constants. See the [gradient limits](API.md#tape).
+
+On main, [`./run examples/eigenvector_gradient.rt`](examples/eigenvector_gradient.rt)
+shows how changing a covariance turns the direction of largest variance.
+It measures the squared projection onto the first axis, so flipping the
+vector leaves the result unchanged. The standalone
+[`eigenvector_gradient`](API.md#gradients-through-eigenvectors) needs
+distinct eigenvalues.
+
+```text
+squared projection = 0.723607
+change per unit of covariance = -0.178885
+```
 
 ## What the proofs say
 

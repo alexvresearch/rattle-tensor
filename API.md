@@ -59,12 +59,13 @@ These take arrays with two axes. `b` can also be a vector, an array with one axi
 | `pseudo_inverse(&a)` | The Moore-Penrose inverse. Its product with a matrix solves least squares for each column |
 | `svd(&a)` | For shape `[m, n]`, returns `(left, values, right)` with shapes `[m, k]`, `[k]` and `[n, k]`, where `k = min(m, n)`. Values are largest first. Column `j` of each matrix belongs to value `j` |
 | `eigen(&a)` | For a symmetric matrix of shape `[n, n]`, returns `(values, vectors)` with shapes `[n]` and `[n, n]`. Values are smallest first. Column `j` belongs to value `j`. Only the lower triangle is read |
+| [`eigenvector_gradient(&a, &g)`](examples/eigenvector_gradient.rt) (main) | For a symmetric matrix with distinct eigenvalues, pass a gradient on its eigenvector columns back to the matrix. Both inputs and the result have shape `[n, n]` |
 | `rank(&a)` | How many columns are not combinations of others, to within rounding |
 
 | Error | When |
 | --- | --- |
 | `Error::Mismatch` | The shapes don't fit, or `a` isn't square where it has to be |
-| `Error::Singular` | Some columns are combinations of others, or are to within rounding. Only from `solve` and `inverse` |
+| `Error::Singular` | In `solve` and `inverse`, some columns are combinations of others, or are to within rounding. In `eigenvector_gradient`, two computed eigenvalues are equal |
 | `Error::NonFinite` | A number on the way to the answer is infinite or NaN |
 | `Error::NoConvergence` | The singular value or eigenvalue algorithm reached its iteration limit |
 
@@ -87,6 +88,32 @@ their product. Elimination can still overflow or lose accuracy near singularity.
 `solve` can give a far-off answer for a matrix that is close to singular, without an
 error. `least_squares`, `pseudo_inverse` and `rank` count a singular value as zero up to
 2^-52 times the largest one times the longer side.
+
+### Gradients through eigenvectors
+
+On main, call `eigenvector_gradient(&a, &g)` with the derivative of a
+scalar loss with respect to the columns of `Q` from `eigen(&a)`. Keep the
+same signs and ascending eigenvalue order. Each column can flip sign
+between calls on nearby matrices. A loss such as a squared projection is
+independent of that choice. For a signed loss, follow a locally consistent
+choice of signs.
+
+The function recomputes `eigen` using only the lower triangle of `a`.
+For eigenvalues `λ`, it forms `B = Qᵀ g` and a matrix `H` with zero diagonal.
+Off the diagonal,
+`H[i,j] = ((B[i,j] - B[j,i]) / (λ[j] - λ[i])) * 0.5`.
+It returns `(Q H) Qᵀ`. The gradient is for symmetric changes. Mirrored
+entries can differ by rounding. Add them to get the derivative for their
+shared parameter.
+A single cell gives zero, and shape `[0, 0]` gives an empty gradient.
+
+The shapes are checked first, then `g` must be finite. Errors from `eigen`
+pass through. Off-diagonal pairs are checked in row-major order. Equal
+computed eigenvalues give `Error::Singular`, even for a zero change.
+An infinite gap or a nonfinite result gives `Error::NonFinite`. Small
+nonzero gaps are used as they stand and can amplify rounding errors.
+Even a repeated eigenvalue can split into nearby values when rounded.
+The tape still holds eigenvectors constant.
 
 ## `Tape`
 

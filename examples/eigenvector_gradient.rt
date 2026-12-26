@@ -1,0 +1,19 @@
+//! How does a covariance change the direction of the largest variance?
+use tensor::{eigen, eigenvector_gradient, Error, Tensor};
+
+fn main() -> Result<(), Error> {
+    let covariance = Tensor::new(vec![2, 2], vec![3.0, 1.0, 1.0, 2.0])?;
+    let (_, q) = eigen(&covariance)?;
+
+    // The last column gives the principal direction. Its squared projection
+    // onto the first axis is unchanged if the column flips sign.
+    let x = q.data()[1];
+    let g = Tensor::new(vec![2, 2], vec![0.0, 2.0 * x, 0.0, 0.0])?;
+    let gradient = eigenvector_gradient(&covariance, &g)?;
+
+    // The covariance occurs twice in a symmetric matrix.
+    let slope = gradient.data()[1] + gradient.data()[2];
+    println!("squared projection = {:.6}", x * x);
+    println!("change per unit of covariance = {:.6}", slope);
+    Ok(())
+}
