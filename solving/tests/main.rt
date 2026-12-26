@@ -1,4 +1,4 @@
-use solving::{determinant, eigen, inverse, least_squares, pseudo_inverse, rank, slogdet, solve, svd};
+use solving::{determinant, eigen, inverse, least_squares, logabsdet, pseudo_inverse, rank, slogdet, solve, svd};
 use tensors::{Binary, Error, Tensor};
 
 fn array(shape: &[usize], values: &[f64]) -> Tensor {
@@ -73,6 +73,10 @@ fn signed_logs() {
     assert_eq!(sign, -1.0);
     assert!((log_abs + 921.0340371976183).abs() < 1e-12);
 
+    assert_eq!(logabsdet(&tiny), Ok(log_abs));
+    assert_eq!(logabsdet(&array(&[0, 0], &[])), Ok(0.0));
+    assert_eq!(logabsdet(&array(&[1, 1], &[-0.0])), Err(Error::Singular));
+
     // Two row swaps and two negative pivots give a positive sign.
     let cycle = array(&[3, 3], &[0.0, -1.0, 0.0, 0.0, 0.0, -2.0, 3.0, 0.0, 0.0]);
     let (sign, log_abs) = slogdet(&cycle).unwrap();
@@ -104,6 +108,8 @@ fn signed_logs() {
     for cell in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert_eq!(slogdet(&array(&[2, 2], &[0.0, cell, 0.0, 1.0])), Err(Error::NonFinite));
         assert_eq!(slogdet(&array(&[1], &[cell])), Err(Error::Mismatch));
+        assert_eq!(logabsdet(&array(&[2, 2], &[0.0, cell, 0.0, 1.0])), Err(Error::NonFinite));
+        assert_eq!(logabsdet(&array(&[1], &[cell])), Err(Error::Mismatch));
     }
 }
 

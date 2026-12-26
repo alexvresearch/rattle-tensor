@@ -115,3 +115,24 @@ through_determinant-returns-clause-told known =
         (inr (told-ok (tensor_specs.Uncombined g.shape y.shape) known.combine.result scale known.combine.ensures.told known.in-Ok-combine.is
           , scale, known.combine.ensures.combined scale known.in-Ok-combine.is, bad)))
       known.combine-2.ensures.told
+
+-- Scaling changes the cells in place. The shape of the transpose stays put.
+pub through_logabsdet-returns-clause-passed : goal.through_logabsdet-returns-clause-passed-goal
+through_logabsdet-returns-clause-passed known it is =
+    let g = known.args.g.now in
+    let back = known.in-Ok.field-0 in
+    let turned = known.in-Ok-swap_axes.field-0 in
+    let one : length g.values ≡ 1 = grind (known.if-len-ne1.is, known.len.ensures.value, known.data.ensures.value) in
+    let inside : 0 < length g.values = omega only one in
+    let here : get_elem? g.values 0 ≡ Some (kernel_specs.item g.values 0) = get_elem?-eq-get_or g.values kernel_specs.none inside in
+    let by = known.element-value.value in
+    let there : get_elem? g.values 0 ≡ Some by =
+      subst (λ x. get_elem? x 0 ≡ Some by) known.data-2.ensures.value known.element-value.is in
+    let scalar : by ≡ kernel_specs.item g.values 0 = grind only (here, there) in
+    let shape : turned.shape ≡ it.shape = grind (is, known.scale_in_place.ensures.shape) in
+    let cells : known.borrow-scale_in_place.new.values ≡ it.values = grind only is in
+    (one, back, turned.values, known.inverse.ensures.inverted back known.in-Ok.is
+      , subst (λ shape. tensor_specs.Swapped 0 1 back.shape back.values shape turned.values) shape
+          (known.swap_axes.ensures.swapped turned known.in-Ok-swap_axes.is)
+      , subst (λ n. kernel_specs.Each (kernel_specs.scaled Mul turned.values n) (length turned.values) it.values) scalar
+          (subst (kernel_specs.Each (kernel_specs.scaled Mul turned.values by) (length turned.values)) cells known.scale_in_place.ensures.cells))

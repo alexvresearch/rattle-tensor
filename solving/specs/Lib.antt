@@ -122,6 +122,17 @@ Logged a sign magnitude =
           × Factored matrix size list order odd × (length list ≡ size * size) × (length order ≡ size) × Signed size list order sign magnitude)
         ⊎ (Refused matrix Singular × (number sign ≡ nought) × (number magnitude ≡ inf true)))
 
+-- The same pivot log sum as Logged, restricted to successful factorizations.
+abbrev pub LogAbsDet : Tensor → Float → Type 0
+LogAbsDet a magnitude =
+    Square a.shape × Finite a.values (length a.values)
+      × (matrix : Matrix) × Table a matrix × (size : ℕ) × (list : List Float) × (order : List ℕ) × (odd : Bool)
+      × Factored matrix size list order odd × (length list ≡ size * size) × (length order ≡ size)
+      × (number magnitude ≡ logs size list size)
+
+abbrev pub UnlogAbsDet : Tensor → Option Error → Type 0
+UnlogAbsDet a = Unless (Square a.shape) Mismatch (Unless (Finite a.values (length a.values)) Endless (Fails Refused a))
+
 -- The singular values and vectors of the array, with the usual cutoff.
 abbrev pub Split : Tensor → Svd → Type 0
 Split a svd =

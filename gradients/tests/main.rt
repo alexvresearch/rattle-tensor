@@ -1,4 +1,4 @@
-use gradients::{through_columns, through_left, through_map, through_right, through_rows, through_sum};
+use gradients::{through_columns, through_left, through_logabsdet, through_map, through_right, through_rows, through_sum};
 use tensors::{Binary, Error, Fold, Tensor, Unary};
 
 /// Numbers from 0.5 to 2.5 without a pattern, so every operation has a slope.
@@ -56,6 +56,15 @@ fn main() {
         let g = numbers(x.fold(Fold::Sum, axis).unwrap().shape(), 70);
         check(&x, &through_sum(&x, &g).unwrap(), "sum", |x| weighed(&x.fold(Fold::Sum, axis).unwrap(), &g));
     }
+    let a = Tensor::new(vec![2, 2], vec![0.0, 2.0, 4.0, 1.0]).unwrap();
+    let g = Tensor::new(vec![], vec![2.0]).unwrap();
+    let change = through_logabsdet(&a, &g).unwrap();
+    assert_eq!(change.shape(), [2, 2]);
+    assert_eq!(change.data(), [-0.25, 1.0, 0.5, 0.0]);
+    assert_eq!(through_logabsdet(&a, &numbers(&[2], 3)), Err(Error::Mismatch));
+    let singular = Tensor::new(vec![1, 1], vec![0.0]).unwrap();
+    assert_eq!(through_logabsdet(&singular, &g), Err(Error::Singular));
+
     // Arrays that don't belong together.
     let (a, b) = (numbers(&[2, 3], 1), numbers(&[3, 2], 1));
     let small = numbers(&[2], 1);

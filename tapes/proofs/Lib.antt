@@ -9,7 +9,7 @@ from Rattle.tensors.specs.Faults use told-err, told-map, told-ok
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
-from Rattle.tapes.types use Along, Cuts, Fixed, Input, Inverts, Joins, Matrices, Pads, Pairs, Peaks, Product, Shaped, Solves, Step, Turned, Values, Views
+from Rattle.tapes.types use Along, Cuts, Fixed, Input, Inverts, Joins, Logs, Matrices, Pads, Pairs, Peaks, Product, Shaped, Solves, Step, Turned, Values, Views
 from Rattle.tensors.types use Tensor
 from RattleGenerated.Prelude use None, Option, Some
 from std.Bool use Bool, false
@@ -1590,6 +1590,87 @@ to_determinant-returns-in-Ok-clause-found known it is =
     (x, known.element-values.is, inr
       ( (λ same. known.fixed.ensures.no known.if-fixed.is (let it : Some step ≡ Some Fixed = sym known.element-steps.is ∙ same in grind only it))
       , out, grind only is, known.through_determinant.ensures.passed out known.in-Ok.is))
+
+-- ---- Log absolute determinant
+
+pub send-returns-in-Logs-clause-sent : goal.send-returns-in-Logs-clause-sent-goal
+send-returns-in-Logs-clause-sent known it is =
+    let old = known.args.grads in
+    let k = known.args.k in
+    let values = known.args.values.now in
+    let g = known.in-Some.field-0 in
+    let changed : get_elem? old k ≡ Some (Some g) =
+      ap (λ x. get_elem? x k) (sym known.deref-g.ensures.value) ∙ known.element-value.is ∙ ap Some known.in-Some.is in
+    let y-is = there values g k (let a = known.if-k-len-else-k-len.is in let b = known.len-else-k-len.ensures.value in
+        let it : k < length values = omega only (a, b) in it) in
+    let made = known.in-Logs in
+    let change = known.in-Ok-to_logabsdet.field-0 in
+    inr (Logs made.field-0, get_or values k g, g, known.element-steps.is ∙ ap Some made.is, y-is, changed
+      , (change, known.to_logabsdet.ensures.found change known.in-Ok-to_logabsdet.is, known.pass-in-Logs.ensures.passed it is))
+
+pub send-returns-in-Err-26-clause-told : goal.send-returns-in-Err-26-clause-told-goal
+send-returns-in-Err-26-clause-told known =
+    let steps = known.args.steps.now in
+    let old = known.args.grads in
+    let k = known.args.k in
+    let values = known.args.values.now in
+    let g = known.in-Some.field-0 in
+    let changed : get_elem? old k ≡ Some (Some g) =
+      ap (λ x. get_elem? x k) (sym known.deref-g.ensures.value) ∙ known.element-value.is ∙ ap Some known.in-Some.is in
+    let bounds : (k < length steps) × (k < length values) × (k < length old) =
+      ( (let a = known.if-k-len.is in let b = known.len.ensures.value in omega only (a, b))
+      , (let a = known.if-k-len-else-k-len.is in let b = known.len-else-k-len.ensures.value in omega only (a, b))
+      , (let a = known.if-k-len-else-k-len-2.is in let b = known.len-else-k-len-2.ensures.value in omega only (a, b)) ) in
+    let y = get_or values k g in
+    let y-is = there values g k bounds.1 in
+    let made = known.in-Logs in
+    let a = made.field-0 in
+    let call = known.to_logabsdet in
+    let error = known.in-Err-to_logabsdet.field-0 in
+    inr (bounds, inr (Logs made.field-0, y, g, known.element-steps.is ∙ ap Some made.is, y-is, changed,
+        inl (error, told-err (specs.UntoLogAbsDet steps values a g) call.result error call.ensures.told known.in-Err-to_logabsdet.is, refl)))
+
+pub send-returns-in-Logs-clause-told : goal.send-returns-in-Logs-clause-told-goal
+send-returns-in-Logs-clause-told known =
+    let steps = known.args.steps.now in
+    let old = known.args.grads in
+    let k = known.args.k in
+    let values = known.args.values.now in
+    let g = known.in-Some.field-0 in
+    let changed : get_elem? old k ≡ Some (Some g) =
+      ap (λ x. get_elem? x k) (sym known.deref-g.ensures.value) ∙ known.element-value.is ∙ ap Some known.in-Some.is in
+    let bounds : (k < length steps) × (k < length values) × (k < length old) =
+      ( (let a = known.if-k-len.is in let b = known.len.ensures.value in omega only (a, b))
+      , (let a = known.if-k-len-else-k-len.is in let b = known.len-else-k-len.ensures.value in omega only (a, b))
+      , (let a = known.if-k-len-else-k-len-2.is in let b = known.len-else-k-len-2.ensures.value in omega only (a, b)) ) in
+    let y = get_or values k g in
+    let y-is = there values g k bounds.1 in
+    let made = known.in-Logs in
+    let a = made.field-0 in
+    let call = known.to_logabsdet in
+    let change = known.in-Ok-to_logabsdet.field-0 in
+    told-map (specs.Unpassed a change old) (specs.Unsent steps values k old) known.pass-in-Logs.result
+      (λ fault bad. inr (bounds, inr (Logs made.field-0, y, g, known.element-steps.is ∙ ap Some made.is, y-is, changed,
+        inr (told-ok (specs.UntoLogAbsDet steps values a g) call.result change call.ensures.told known.in-Ok-to_logabsdet.is, change, call.ensures.found change known.in-Ok-to_logabsdet.is, bad))))
+      known.pass-in-Logs.ensures.told
+
+pub to_logabsdet-returns-then-fixed-clause-found : goal.to_logabsdet-returns-then-fixed-clause-found-goal
+to_logabsdet-returns-then-fixed-clause-found known it is =
+    let values = known.args.values.now in
+    let x = known.args.x in
+    let g = known.args.g.now in
+    let inside : x < length values = let a = known.if-x-len.is in let b = known.len.ensures.value in omega only (a, b) in
+    (get_or values x g, there values g x inside, inl (known.element-steps.is ∙ ap Some (known.fixed.ensures.yes known.if-fixed.is), grind only is))
+
+pub to_logabsdet-returns-in-Ok-clause-found : goal.to_logabsdet-returns-in-Ok-clause-found-goal
+to_logabsdet-returns-in-Ok-clause-found known it is =
+    let steps = known.args.steps.now in
+    let x = known.element-values.value in
+    let out = known.in-Ok.field-0 in
+    let step = known.element-steps.value in
+    (x, known.element-values.is, inr
+      ( (λ same. known.fixed.ensures.no known.if-fixed.is (let it : Some step ≡ Some Fixed = sym known.element-steps.is ∙ same in grind only it))
+      , out, grind only is, known.through_logabsdet.ensures.passed out known.in-Ok.is))
 
 -- ---- Singular values and eigenvalues
 

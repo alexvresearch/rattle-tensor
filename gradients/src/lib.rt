@@ -262,6 +262,19 @@ pub fn through_determinant(a: &Tensor, y: &Tensor, g: &Tensor) -> Result<Tensor,
     scale.combine(Binary::Mul, &turned)
 }
 
+/// Pass the scalar change of the log absolute determinant back to `a`.
+/// This needs the inverse but never forms the determinant.
+pub fn through_logabsdet(a: &Tensor, g: &Tensor) -> Result<Tensor, Error>
+    ensures passed { (it : _) → result ≡ Ok it → specs.LogScaled a.now g.now it }
+    ensures told { tensor_specs.Told (specs.UnlogScaled a.now g.now) result }
+{
+    if g.data().len() != 1 { return Err(Error::Mismatch); }
+    let back = match solving::inverse(a) { Ok(it) => it, Err(error) => return Err(error) };
+    let mut turned = match back.swap_axes(0, 1) { Ok(it) => it, Err(error) => return Err(error) };
+    turned.scale_in_place(Binary::Mul, g.data()[0], 1);
+    Ok(turned)
+}
+
 /// Pass `g` back through the singular values of a matrix with these vectors,
 /// or through the eigenvalues of a symmetric one, where both are the same.
 pub fn through_values(left: &Tensor, right: &Tensor, g: &Tensor, threads: usize) -> Result<Tensor, Error>

@@ -1,5 +1,5 @@
 from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.kernels.specs use Each, Mapped, Product, zipped
+from Rattle.kernels.specs use Each, Mapped, Product, item, scaled, zipped
 from Rattle.kernels.types use Binary, Div, Equal, Mul, Negate, fold-Fold as Fold, Sum
 from Rattle.slopes.specs use backs_left, backs_right
 from Rattle.shapes.specs use cells, swap
@@ -106,6 +106,13 @@ Scaled a y g out =
       × Combined Mul g.shape g.values y.shape y.values scale.shape scale.values
       × Combined Mul scale.shape scale.values turned.shape turned.values out.shape out.values
 
+-- The inverse transpose scaled directly by the incoming change.
+abbrev pub LogScaled : (a g out : Tensor) → Type 0
+LogScaled a g out =
+    (length g.values ≡ 1) × (back : Tensor) × (cells : List Float) × Inverted a back
+      × Swapped 0 1 back.shape back.values out.shape cells
+      × Each (scaled Mul cells (item g.values 0)) (length cells) out.values
+
 -- The left vectors, each times the change of its value, times the right ones with
 -- their axes exchanged.
 abbrev pub Rebuilt : (left right g out : Tensor) → Type 0
@@ -178,6 +185,11 @@ Unscaled a y g =
       With (Unswapped 0 1 back.shape) (λ (turned : Tensor). Swapped 0 1 back.shape back.values turned.shape turned.values) (λ turned.
         With (Uncombined g.shape y.shape) (λ (scale : Tensor). Combined Mul g.shape g.values y.shape y.values scale.shape scale.values)
           (λ (scale : Tensor). Uncombined scale.shape turned.shape)))
+
+abbrev pub UnlogScaled : (a g : Tensor) → Option Error → Type 0
+UnlogScaled a g =
+    Unless (length g.values ≡ 1) Mismatch
+      (With (Uninverted a) (Inverted a) (λ (back : Tensor). Unswapped 0 1 back.shape))
 
 abbrev pub Unrebuilt : (left right g : Tensor) → Option Error → Type 0
 Unrebuilt left right g =

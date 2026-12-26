@@ -10,7 +10,7 @@ ghost { use Rattle.gradients.specs as grad_specs };
 ghost { use Rattle.tapes.specs as specs };
 ghost { use Rattle.tensors.specs as tensor_specs };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
-ghost { from Rattle.tapes.types use Along, Cells, Cuts, Determines, Fixed, Input, Inverts, Joins, Matrices, Pads, Pairs, Peaks, Product, Shaped, Solves, Turned, Values, Views };
+ghost { from Rattle.tapes.types use Along, Cells, Cuts, Determines, Fixed, Input, Inverts, Joins, Logs, Matrices, Pads, Pairs, Peaks, Product, Shaped, Solves, Turned, Values, Views };
 ghost { from Rattle.kernels.types use Largest, Smallest };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from native.List use get_elem?, length, replicate, set };
@@ -53,6 +53,8 @@ pub enum Step {
     /// The singular values or eigenvalues of an array, and then the arrays of the
     /// left and right vectors that belong to them.
     Values(usize, usize, usize),
+    /// The log absolute determinant of a matrix.
+    Logs(usize),
 }
 
 /// Arrays in the order that they were made, and how.
@@ -339,6 +341,22 @@ impl Tape {
         Ok(self.record(Step::Determines(x), made))
     }
 
+    /// The natural log of the absolute determinant, as an array without axes.
+    /// Like the second result of `slogdet`, with `Singular` for a missing pivot.
+    pub fn logabsdet(&mut self, x: usize) -> Result<usize, Error>
+        ensures logged {
+            (at : _) → result ≡ Ok at → specs.Recorded (Logs x)
+              (specs.LogsMagnitude x self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
+        }
+        ensures told { tensor_specs.Told (specs.Unlogs x self.old.values) result }
+        ensures kept { (error : _) → result ≡ Err error → (self.new.steps ≡ self.old.steps) × (self.new.values ≡ self.old.values) }
+    {
+        let Some(x_value) = self.values.get(x) else { return Err(Error::Mismatch); };
+        let value = match solving::logabsdet(x_value) { Ok(it) => it, Err(error) => return Err(error) };
+        let made = single(value);
+        Ok(self.record(Step::Logs(x), made))
+    }
+
     /// The singular values of the matrix at `x`, largest first. The left and right
     /// vectors are recorded before them, as constants.
     pub fn singular_values(&mut self, x: usize) -> Result<usize, Error>
@@ -492,6 +510,10 @@ fn send(steps: &[Step], values: &[Tensor], k: usize, grads: Vec<Option<Tensor>>,
             let change = match to_values(steps, values, x, left, right, g, threads) { Ok(it) => it, Err(error) => return Err(error) };
             return pass(grads, x, change);
         }
+        Step::Logs(x) => {
+            let change = match to_logabsdet(steps, values, x, g) { Ok(it) => it, Err(error) => return Err(error) };
+            return pass(grads, x, change);
+        }
     }
 }
 
@@ -519,6 +541,7 @@ fn fixed(step: Step) -> bool
         Step::Inverts(_) => return false,
         Step::Determines(_) => return false,
         Step::Values(_, _, _) => return false,
+        Step::Logs(_) => return false,
     }
 }
 
@@ -795,6 +818,19 @@ fn to_determinant(steps: &[Step], values: &[Tensor], x: usize, y: &Tensor, g: &T
     if x >= values.len() || x >= steps.len() { return Err(Error::Mismatch); }
     if fixed(steps[x]) { return Ok(None); }
     match gradients::through_determinant(&values[x], y, g) {
+        Ok(it) => return Ok(Some(it)),
+        Err(error) => return Err(error),
+    }
+}
+
+/// The change of a matrix that gave its log absolute determinant.
+fn to_logabsdet(steps: &[Step], values: &[Tensor], x: usize, g: &Tensor) -> Result<Option<Tensor>, Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.ToLogAbsDet steps.now values.now x g.now it }
+    ensures told { tensor_specs.Told (specs.UntoLogAbsDet steps.now values.now x g.now) result }
+{
+    if x >= values.len() || x >= steps.len() { return Err(Error::Mismatch); }
+    if fixed(steps[x]) { return Ok(None); }
+    match gradients::through_logabsdet(&values[x], g) {
         Ok(it) => return Ok(Some(it)),
         Err(error) => return Err(error),
     }

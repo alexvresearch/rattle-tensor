@@ -196,6 +196,19 @@ pub fn slogdet(a: &Tensor) -> Result<(f64, f64), Error>
     }
 }
 
+/// The log magnitude used by the tape. A missing pivot is an error here.
+pub fn logabsdet(a: &Tensor) -> Result<f64, Error>
+    ensures value { (it : _) → result ≡ Ok it → specs.LogAbsDet a.now it }
+    ensures told { tensor_specs.Told (specs.UnlogAbsDet a.now) result }
+{
+    if !square(a.shape()) { return Err(Error::Mismatch); }
+    if !finite(a.data()) { return Err(Error::NonFinite); }
+    match Lu::new(&table(a)) {
+        Ok(factor) => Ok(signed(factor.size(), factor.data(), factor.order()).1),
+        Err(error) => Err(failed(error)),
+    }
+}
+
 /// The singular values and vectors of a matrix.
 fn split(a: &Tensor) -> Result<Svd, Error>
     ensures split { (it : _) → result ≡ Ok it → specs.Split a.now it }
