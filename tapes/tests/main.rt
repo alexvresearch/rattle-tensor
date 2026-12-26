@@ -228,10 +228,44 @@ fn check(inputs: &[Tensor], build: fn(&[Tensor], usize) -> (Tape, usize)) {
     }
 }
 
+/// Singular values of zero contribute nothing for finite changes. The
+/// derivative of sqrt at zero supplies an infinity instead.
+fn singular_gradients() {
+    let mut tape = Tape::new();
+    let x = tape.input(Tensor::new(vec![2, 2], vec![1.0, 0.0, 0.0, 0.0]).unwrap());
+    let s = tape.singular_values(x).unwrap();
+    let sum = tape.sum(s, 0).unwrap();
+    let grads = tape.backward(sum, 1).unwrap();
+    assert_eq!(grads[x].as_ref().unwrap().data(), [1.0, 0.0, 0.0, 0.0]);
+    assert!(grads[s - 1].is_none() && grads[s - 2].is_none());
+
+    let roots = tape.map(Unary::Sqrt, s).unwrap();
+    let total = tape.sum(roots, 0).unwrap();
+    let grads = tape.backward(total, 1).unwrap();
+    assert_eq!(grads[s].as_ref().unwrap().data(), [0.5, f64::INFINITY]);
+    assert!(grads[x].as_ref().unwrap().data().iter().all(|v| v.is_nan()));
+
+    // Starting at a constant puts a one there but propagates no further.
+    let scalar = tape.input(Tensor::new(vec![1, 1], vec![3.0]).unwrap());
+    let fixed = tape.singular_values(scalar).unwrap() - 2;
+    let grads = tape.backward(fixed, 1).unwrap();
+    assert_eq!(grads[fixed].as_ref().unwrap().data(), [1.0]);
+    assert!(grads[scalar].is_none());
+
+    for (rows, cols) in [(0, 0), (0, 3), (3, 0)] {
+        let empty = tape.input(Tensor::new(vec![rows, cols], vec![]).unwrap());
+        let values = tape.singular_values(empty).unwrap();
+        let sum = tape.sum(values, 0).unwrap();
+        let grads = tape.backward(sum, 1).unwrap();
+        assert_eq!(grads[empty].as_ref().unwrap().shape(), [rows, cols]);
+    }
+}
+
 fn main() {
     ties();
     unsolved();
     values();
+    singular_gradients();
     check(&[numbers(&[3, 4], 17), numbers(&[3, 3], 58)], spectra);
     // More on the diagonal keeps the matrix away from one without an inverse.
     let mut cells = numbers(&[4, 4], 13).data().to_vec();
