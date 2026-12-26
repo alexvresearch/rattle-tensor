@@ -46,6 +46,7 @@ operation is proved as it is added.
 | Add up all cells | `sum` |
 | Find the shape that two shapes broadcast to | `broadcast` |
 | Record operations and find the gradient of each input | `Tape` |
+| Record solving equations, an inverse or a determinant | `solve`, `inverse` and `determinant` of `Tape` |
 | Record a dense layer, layer normalization or a loss | `dense`, `layer_norm`, `mean_squares`, `cross_entropy` |
 | Record a convolution or pooling over images | `conv2d`, `max_pool2d`, `mean_pool2d`, `pad`, `flatten` |
 | Turn scores into shares, or make random weights | `softmax`, `random` |
@@ -299,6 +300,10 @@ Pro under translation too, with NumPy 2.3.5:
 | `solve` | 50 x 50 | 19.9 µs | 14.7 µs |
 | `solve` | 200 x 200 | 0.61 ms | 0.27 ms |
 | `solve` | 500 x 500 | 7.52 ms | 3.49 ms |
+| `solve` and its gradients | 10 x 10 | 2.2 µs | 12.7 µs |
+| `solve` and its gradients | 50 x 50 | 43.4 µs | 37.2 µs |
+| `solve` and its gradients | 200 x 200 | 1.19 ms | 0.57 ms |
+| `solve` and its gradients | 500 x 500 | 15.5 ms | 7.51 ms |
 | `inverse` | 10 x 10 | 1.1 µs | 3.8 µs |
 | `inverse` | 50 x 50 | 37.0 µs | 27.1 µs |
 | `inverse` | 200 x 200 | 1.71 ms | 0.90 ms |

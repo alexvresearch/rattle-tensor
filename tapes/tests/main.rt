@@ -93,6 +93,72 @@ fn ties() {
     assert_eq!(tape.smallest(9, 0), Err(Error::Mismatch));
 }
 
+/// Solved systems, an inverse and a determinant. `a` is used by each of them.
+fn systems(inputs: &[Tensor], threads: usize) -> (Tape, usize) {
+    let mut tape = Tape::new();
+    let (a, b, c) = (tape.input(inputs[0].clone()), tape.input(inputs[1].clone()), tape.input(inputs[2].clone()));
+    let one = tape.solve(a, b).unwrap();
+    let many = tape.solve(a, c).unwrap();
+    let back = tape.inverse(a).unwrap();
+    let size = tape.determinant(a).unwrap();
+    assert_eq!(tape.value(one).unwrap().shape(), [4]);
+    assert_eq!(tape.value(many).unwrap().shape(), [4, 2]);
+    assert!(tape.value(size).unwrap().shape().is_empty());
+    let near = tape.map(Unary::Tanh, back).unwrap();
+    let near = tape.combine(Binary::Mul, near, one).unwrap();
+    let near = tape.matmul(near, many, threads).unwrap();
+    let near = tape.combine(Binary::Mul, near, c).unwrap();
+    let mut total = tape.combine(Binary::Mul, near, size).unwrap();
+    total = tape.combine(Binary::Mul, total, total).unwrap();
+    for axis in 0..2 {
+        total = tape.sum(total, axis).unwrap();
+    }
+    (tape, total)
+}
+
+/// Constants in a system, a matrix without an inverse, and arrays that don't fit.
+fn unsolved() {
+    let a = Tensor::new(vec![2, 2], vec![3.0, 1.0, 1.0, 2.0]).unwrap();
+    let b = Tensor::new(vec![2], vec![5.0, 5.0]).unwrap();
+    // The answer is [1, 2], and its sum changes with `b` as the columns of the
+    // inverse add up.
+    for (fixed_a, fixed_b) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut tape = Tape::new();
+        let x = if fixed_a { tape.constant(a.clone()) } else { tape.input(a.clone()) };
+        let y = if fixed_b { tape.constant(b.clone()) } else { tape.input(b.clone()) };
+        let out = tape.solve(x, y).unwrap();
+        let total = tape.sum(out, 0).unwrap();
+        let grads = tape.backward(total, 1).unwrap();
+        let near = |made: &Option<Tensor>, fixed: bool, want: &[f64]| match made {
+            None => assert!(fixed),
+            Some(it) => {
+                assert!(!fixed && it.data().len() == want.len());
+                for i in 0..want.len() { assert!((it.data()[i] - want[i]).abs() < 1e-14); }
+            }
+        };
+        near(&grads[x], fixed_a, &[-0.2, -0.4, -0.4, -0.8]);
+        near(&grads[y], fixed_b, &[0.2, 0.4]);
+    }
+
+    let mut tape = Tape::new();
+    let flat = tape.input(Tensor::new(vec![2, 2], vec![3.0, 1.0, 6.0, 2.0]).unwrap());
+    let side = tape.input(b.clone());
+    let size = tape.determinant(flat).unwrap();
+    assert_eq!(tape.value(size).unwrap().data(), [0.0]);
+    assert_eq!(tape.backward(size, 1), Err(Error::Singular));
+    assert_eq!(tape.solve(flat, side), Err(Error::Singular));
+    assert_eq!(tape.inverse(flat), Err(Error::Singular));
+    assert_eq!(tape.solve(side, side), Err(Error::Mismatch));
+    assert_eq!(tape.inverse(side), Err(Error::Mismatch));
+    assert_eq!(tape.determinant(side), Err(Error::Mismatch));
+    assert_eq!(tape.solve(flat, 9), Err(Error::Mismatch));
+    assert_eq!(tape.solve(9, side), Err(Error::Mismatch));
+    assert_eq!(tape.inverse(9), Err(Error::Mismatch));
+    assert_eq!(tape.determinant(9), Err(Error::Mismatch));
+    let endless = tape.input(Tensor::new(vec![1, 1], vec![f64::NAN]).unwrap());
+    assert_eq!(tape.inverse(endless), Err(Error::NonFinite));
+}
+
 /// Each gradient is near the slope that small steps give.
 fn check(inputs: &[Tensor], build: fn(&[Tensor], usize) -> (Tape, usize)) {
     let (tape, total) = build(inputs, 1);
@@ -119,6 +185,12 @@ fn check(inputs: &[Tensor], build: fn(&[Tensor], usize) -> (Tape, usize)) {
 
 fn main() {
     ties();
+    unsolved();
+    // More on the diagonal keeps the matrix away from one without an inverse.
+    let mut cells = numbers(&[4, 4], 13).data().to_vec();
+    for i in 0..4 { cells[i * 5] += 1.5; }
+    let square = Tensor::new(vec![4, 4], cells).unwrap();
+    check(&[square, numbers(&[4], 22), numbers(&[4, 2], 71)], systems);
     check(&[numbers(&[2, 6, 3], 11), numbers(&[2, 3, 3], 40)], parts);
     check(&[numbers(&[2, 1, 3], 7), numbers(&[2, 3, 3], 31), numbers(&[2, 3, 2], 64)], stacks);
     let inputs = [numbers(&[6, 3], 1), numbers(&[3, 4], 20), numbers(&[4], 50), numbers(&[4, 2], 70), numbers(&[6, 2], 90)];

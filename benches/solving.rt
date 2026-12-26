@@ -1,9 +1,9 @@
-//! Times solving, inverses and least squares. Prints the call, the size and the
+//! Times solving, inverses and least squares, and solving with its gradients. Prints the call, the size and the
 //! best time in nanoseconds.
 
 use std::hint::black_box;
 use std::time::Instant;
-use tensor::{inverse, least_squares, solve, Error, Tensor};
+use tensor::{inverse, least_squares, solve, Error, Tape, Tensor};
 
 fn noise(shape: Vec<usize>) -> Tensor {
     let count: usize = shape.iter().product();
@@ -29,11 +29,22 @@ fn best(work: &dyn Fn() -> Result<Tensor, Error>) -> u128 {
     best
 }
 
+/// Solve, add up the answer, and find the gradients of both arrays.
+fn slopes(a: &Tensor, b: &Tensor) -> Result<Tensor, Error> {
+    let mut tape = Tape::new();
+    let (left, right) = (tape.input(a.clone()), tape.input(b.clone()));
+    let out = tape.solve(left, right)?;
+    let total = tape.sum(out, 0)?;
+    let mut grads = tape.backward(total, 1)?;
+    Ok(grads.swap_remove(left).unwrap())
+}
+
 fn main() {
     for n in [10usize, 50, 200, 500] {
         let (a, b) = (noise(vec![n, n]), noise(vec![n]));
         println!("solve {n} {}", best(&|| solve(black_box(&a), &b)));
         println!("inverse {n} {}", best(&|| inverse(black_box(&a))));
+        println!("slopes {n} {}", best(&|| slopes(black_box(&a), &b)));
     }
     for (rows, cols) in [(200usize, 10usize), (800, 40), (2000, 100)] {
         let (a, b) = (noise(vec![rows, cols]), noise(vec![rows]));

@@ -90,6 +90,9 @@ operations take and return places.
 | `unslice(x, axis, start, end, step, shape)` | The place of an array of zeros with the cells of `x` where `slice` would take them from |
 | `windows(x, axis, size, step)` | The place of each `size` neighbors along an axis |
 | `matmul_each(a, b, threads)` | The place of the products of each two matrices at the same place |
+| `solve(a, b)` | The place of the array whose product with the square matrix at `a` is the one at `b` |
+| `inverse(x)` | The place of the inverse of a matrix |
+| `determinant(x)` | The place of the determinant, as an array without axes |
 | `value(place)` | The array at a place, or `None` |
 | `backward(place, threads)` | How the array at `place` changes with each array on the tape. It must have one cell, or the result is `Error::Shape`. A constant has `None`, and so does an array that it doesn't depend on |
 
@@ -98,6 +101,12 @@ place that doesn't exist. After an error, the tape is as it was. `Relu` and `Abs
 comparisons have slope zero everywhere. When both cells are equal, `Max` and
 `Min` pass the whole change to the right one. If a line holds only NaNs, its
 gradient through `largest` or `smallest` is NaN too.
+
+`solve`, `inverse` and `determinant` give the errors under
+[Solving equations](#solving-equations). `backward` through `solve` solves once more, with
+the axes of the matrix exchanged. Rounding can make that system `Singular` when the first
+one just wasn't. The gradient of `determinant` needs the inverse, so `backward` gives
+`Singular` for a matrix that has none, even though its determinant is zero.
 
 ## Layers and losses
 
