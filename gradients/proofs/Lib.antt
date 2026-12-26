@@ -4,15 +4,18 @@ use Rattle.gradients.crate.needs {𝓁} as goal
 use Rattle.gradients.specs as specs
 use Rattle.kernels.specs as kernel_specs
 use Rattle.slopes.specs as slope_specs
+use Rattle.solving.specs as solving_specs
 use Rattle.tensors.specs as tensor_specs
 from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.tensors.specs.Faults use told-map
-from RattleGenerated.Prelude use Some
+from Rattle.tensors.specs.Faults use told-err, told-map, told-ok
+from Rattle.kernels.types use Mul
+from Rattle.tensors.types use Error, Tensor
+from RattleGenerated.Prelude use None, Option, Some
 from native.List use get_elem?, get_elem?-eq-get_or, get_or, length
 from std.List use List
-from std.Logic use inr
-from std.Path use subst, ◌≡◌
+from std.Logic use inl, inr
+from std.Path use refl, subst, ◌≡◌
 
 pub ruleset default_tactic = (auto)
 
@@ -69,3 +72,46 @@ through_back-returns-clause-told known =
     told-map (tensor_specs.Unsliced axis known.element-value.value known.element-value-2.value 1 g) (specs.UnpassedBack axis a g) known.slice.result
       (λ fault bad. inr ((inside, within), subst (λ x. tensor_specs.Unsliced axis x (get_or g axis 0) 1 g fault) start
         (subst (λ x. tensor_specs.Unsliced axis known.element-value.value x 1 g fault) end bad))) known.slice.ensures.told
+
+-- ---- Through the determinant
+
+-- What has gone well before the scale is found.
+before-scale : (a y g back turned : Tensor) (fault : Option Error)
+    → solving_specs.Uninverted a None → solving_specs.Inverted a back → tensor_specs.Unswapped 0 1 back.shape None
+    → tensor_specs.Swapped 0 1 back.shape back.values turned.shape turned.values
+    → specs.With (tensor_specs.Uncombined g.shape y.shape)
+        (λ (scale : Tensor). tensor_specs.Combined Mul g.shape g.values y.shape y.values scale.shape scale.values)
+        (λ (scale : Tensor). tensor_specs.Uncombined scale.shape turned.shape) fault
+    → specs.Unscaled a y g fault
+before-scale a y g back turned fault fine is fine-2 is-2 rest = inr (fine, back, is, inr (fine-2, turned, is-2, rest))
+
+pub through_determinant-returns-in-Err-3-clause-told : goal.through_determinant-returns-in-Err-3-clause-told-goal
+through_determinant-returns-in-Err-3-clause-told known =
+    let a = known.args.a.now in
+    let y = known.args.y.now in
+    let g = known.args.g.now in
+    let back = known.in-Ok.field-0 in
+    let turned = known.in-Ok-swap_axes.field-0 in
+    let error = known.in-Err-combine.field-0 in
+    before-scale a y g back turned (Some error)
+      (told-ok (solving_specs.Uninverted a) known.inverse.result back known.inverse.ensures.told known.in-Ok.is) (known.inverse.ensures.inverted back known.in-Ok.is)
+      (told-ok (tensor_specs.Unswapped 0 1 back.shape) known.swap_axes.result turned known.swap_axes.ensures.told known.in-Ok-swap_axes.is)
+      (known.swap_axes.ensures.swapped turned known.in-Ok-swap_axes.is)
+      (inl (error, told-err (tensor_specs.Uncombined g.shape y.shape) known.combine.result error known.combine.ensures.told known.in-Err-combine.is, refl))
+
+pub through_determinant-returns-clause-told : goal.through_determinant-returns-clause-told-goal
+through_determinant-returns-clause-told known =
+    let a = known.args.a.now in
+    let y = known.args.y.now in
+    let g = known.args.g.now in
+    let back = known.in-Ok.field-0 in
+    let turned = known.in-Ok-swap_axes.field-0 in
+    let scale = known.in-Ok-combine.field-0 in
+    told-map (tensor_specs.Uncombined scale.shape turned.shape) (specs.Unscaled a y g) known.combine-2.result
+      (λ fault bad. before-scale a y g back turned fault
+        (told-ok (solving_specs.Uninverted a) known.inverse.result back known.inverse.ensures.told known.in-Ok.is) (known.inverse.ensures.inverted back known.in-Ok.is)
+        (told-ok (tensor_specs.Unswapped 0 1 back.shape) known.swap_axes.result turned known.swap_axes.ensures.told known.in-Ok-swap_axes.is)
+        (known.swap_axes.ensures.swapped turned known.in-Ok-swap_axes.is)
+        (inr (told-ok (tensor_specs.Uncombined g.shape y.shape) known.combine.result scale known.combine.ensures.told known.in-Ok-combine.is
+          , scale, known.combine.ensures.combined scale known.in-Ok-combine.is, bad)))
+      known.combine-2.ensures.told

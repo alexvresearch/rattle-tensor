@@ -200,3 +200,64 @@ pub fn through_columns_each(a: &Tensor, g: &Tensor, threads: usize) -> Result<Te
         Err(error) => Err(error),
     }
 }
+
+/// Pass `g` back to the right side of `solve`: the solution for `g` and the
+/// matrix `a` with its axes exchanged.
+pub fn through_answer(a: &Tensor, g: &Tensor) -> Result<Tensor, Error>
+    ensures passed { (it : _) → result ≡ Ok it → specs.Resolved a.now g.now it }
+    ensures told { tensor_specs.Told (specs.Unresolved a.now g.now) result }
+{
+    match a.swap_axes(0, 1) {
+        Ok(turned) => solving::solve(&turned, g),
+        Err(error) => Err(error),
+    }
+}
+
+/// A vector as a single column. Any other array is only copied.
+fn column(x: &Tensor) -> Tensor
+    ensures shape { result.shape ≡ specs.tall x.now.shape }
+    ensures values { result.values ≡ x.now.values }
+{
+    if x.shape().len() != 1 { return x.clone(); }
+    let mut shape = Vec::new();
+    shape.push(x.shape()[0]);
+    shape.push(1);
+    let Ok(out) = Tensor::new(shape, x.data().to_vec()) else { unreachable!() };
+    out
+}
+
+/// Pass a change back to the matrix of `solve`, which gave `x`. `back` is the
+/// change of the right side, from `through_answer`.
+pub fn through_system(back: &Tensor, x: &Tensor, threads: usize) -> Result<Tensor, Error>
+    ensures passed { (it : _) → result ≡ Ok it → specs.Outer back.now x.now it }
+    ensures told { tensor_specs.Told (specs.Unouter back.now x.now) result }
+{
+    match through_rows(&column(x), &column(back), threads) {
+        Ok(it) => Ok(it.map(Unary::Negate)),
+        Err(error) => Err(error),
+    }
+}
+
+/// Pass `g` back through `inverse`, which gave `y`.
+pub fn through_inverse(y: &Tensor, g: &Tensor, threads: usize) -> Result<Tensor, Error>
+    ensures passed { (it : _) → result ≡ Ok it → specs.Between y.now g.now it }
+    ensures told { tensor_specs.Told (specs.Unbetween y.now g.now) result }
+{
+    let mid = match through_columns(y, g, threads) { Ok(it) => it, Err(error) => return Err(error) };
+    match through_rows(y, &mid, threads) {
+        Ok(it) => Ok(it.map(Unary::Negate)),
+        Err(error) => Err(error),
+    }
+}
+
+/// Pass `g` back through `determinant` of `a`, which gave `y`. Both have one
+/// cell. `Singular` if `a` has no inverse.
+pub fn through_determinant(a: &Tensor, y: &Tensor, g: &Tensor) -> Result<Tensor, Error>
+    ensures passed { (it : _) → result ≡ Ok it → specs.Scaled a.now y.now g.now it }
+    ensures told { tensor_specs.Told (specs.Unscaled a.now y.now g.now) result }
+{
+    let back = match solving::inverse(a) { Ok(it) => it, Err(error) => return Err(error) };
+    let turned = match back.swap_axes(0, 1) { Ok(it) => it, Err(error) => return Err(error) };
+    let scale = match g.combine(Binary::Mul, y) { Ok(it) => it, Err(error) => return Err(error) };
+    scale.combine(Binary::Mul, &turned)
+}

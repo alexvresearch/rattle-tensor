@@ -1,16 +1,20 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
 from Rattle.gradients.specs use
-    Back, Columns, ColumnsEach, Front, Left, Multiplied, Peaked, Right, Rows, RowsEach, UnpassedBack, UnpassedColumns, UnpassedColumnsEach,
-    UnpassedFront, UnpassedMap, UnpassedPair, UnpassedPeak, UnpassedRows, UnpassedRowsEach
+    Back, Between, Columns, ColumnsEach, Front, Left, Multiplied, Outer, Peaked, Resolved, Right, Rows, RowsEach, Scaled, Unbetween, Unouter,
+    UnpassedBack, UnpassedColumns, UnpassedColumnsEach, UnpassedFront, UnpassedMap, UnpassedPair, UnpassedPeak, UnpassedRows, UnpassedRowsEach,
+    Unresolved, Unscaled, With
 from Rattle.kernels.specs use Each, Mapped, item, number, one
 from Rattle.kernels.types use Add, Binary, fold-Fold as Fold, Sum, Unary
 from Rattle.slopes.specs use backs
-from Rattle.tapes.types use Along, Cells, Cuts, Fixed, Input, Joins, Matrices, Pads, Pairs, Peaks, Product, Shaped, Step, Turned, Views
+from Rattle.solving.specs use Determined, Inverted, Solved, Undetermined, Uninverted, Unsolved
+from Rattle.tapes.types use
+    Along, Cells, Cuts, Determines, Fixed, Input, Inverts, Joins, Matrices, Pads, Pairs, Peaks, Product, Shaped, Solves, Step, Turned, Views
 from Rattle.tensors.specs use
     After, Combined, Folded, Joined, Overlaid, Passes as Succeeds, Products, Restored, Sliced, Spread, Swapped, Uncombined, Unfolded, Unjoined,
     Unless, Unmade, Unmultiplied, UnmultipliedEach, Unoverlaid, Unrestored, Unsliced, Unspread, Unswapped, Unwindowed, Windowed
 from Rattle.tensors.types use Error, Mismatch, Tensor
 from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Float use Float
 from native.List use get_elem?, length, replicate, set
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use ◌≢◌, ◌⊎◌
@@ -109,6 +113,22 @@ ToPeak steps values axis a y g found =
     (x : Tensor) × (get_elem? values a ≡ Some x)
       × Wanted steps a (λ it. (it.shape ≡ x.shape) × Peaked axis x.shape x.values y.shape y.values g.shape g.values it.values) found
 
+-- Both changes of a solved system come from one solution, unless neither array
+-- needs one.
+abbrev pub ToSolve : (steps : List Step) (values : List Tensor) (a b : ℕ) (y g : Tensor) (system answer : Option Tensor) → Type 0
+ToSolve steps values a b y g system answer =
+    ((get_elem? steps a ≡ Some Fixed) × (get_elem? steps b ≡ Some Fixed) × (system ≡ None) × (answer ≡ None))
+      ⊎ (((get_elem? steps a ≢ Some Fixed) ⊎ (get_elem? steps b ≢ Some Fixed))
+          × (x : Tensor) × (back : Tensor) × (get_elem? values a ≡ Some x) × Resolved x g back
+          × Wanted steps a (Outer back y) system × Wanted steps b (λ it. it ≡ back) answer)
+
+abbrev pub ToInverse : (steps : List Step) (a : ℕ) (y g : Tensor) (found : Option Tensor) → Type 0
+ToInverse steps a y g found = Wanted steps a (Between y g) found
+
+abbrev pub ToDeterminant : (steps : List Step) (values : List Tensor) (a : ℕ) (y g : Tensor) (found : Option Tensor) → Type 0
+ToDeterminant steps values a y g found =
+    (x : Tensor) × (get_elem? values a ≡ Some x) × Wanted steps a (Scaled x y g) found
+
 -- What an array with the change `g`, made by a step, adds to the arrays before it.
 abbrev pub Passes : (steps : List Step) (step : Step) (values : List Tensor) (y g : Tensor) (old new : Changes) → Type 0
 Passes steps Input values y g old new = new ≡ old
@@ -145,6 +165,13 @@ Passes steps (Views axis step a) values y g old new =
     (change : Option Tensor) × ToWindows steps values axis step a g change × Passed a change old new
 Passes steps (Pads axis start end step a) values y g old new =
     (change : Option Tensor) × ToPad steps axis start end step a g change × Passed a change old new
+Passes steps (Solves a b) values y g old new =
+    (left : Option Tensor) × (right : Option Tensor) × (mid : Changes)
+      × ToSolve steps values a b y g left right × Passed a left old mid × Passed b right mid new
+Passes steps (Inverts a) values y g old new =
+    (change : Option Tensor) × ToInverse steps a y g change × Passed a change old new
+Passes steps (Determines a) values y g old new =
+    (change : Option Tensor) × ToDeterminant steps values a y g change × Passed a change old new
 
 -- The array at `k` passes its change on, if one has reached it.
 abbrev pub Sent : (steps : List Step) (values : List Tensor) (k : ℕ) (old new : Changes) → Type 0
@@ -220,6 +247,18 @@ Unslices axis start end step shape a values made =
     (x : Tensor) × (get_elem? values a ≡ Some x) × (made.shape ≡ shape)
       × Restored axis start end step x.shape x.values made.shape made.values
 
+abbrev pub Answers : (a b : ℕ) (values : List Tensor) (made : Tensor) → Type 0
+Answers a b values made =
+    (x : Tensor) × (z : Tensor) × (get_elem? values a ≡ Some x) × (get_elem? values b ≡ Some z) × Solved x z made
+
+abbrev pub Reverses : (a : ℕ) (values : List Tensor) (made : Tensor) → Type 0
+Reverses a values made = (x : Tensor) × (get_elem? values a ≡ Some x) × Inverted x made
+
+-- An array without axes has one cell.
+abbrev pub Weighs : (a : ℕ) (values : List Tensor) (made : Tensor) → Type 0
+Weighs a values made =
+    (x : Tensor) × (value : Float) × (get_elem? values a ≡ Some x) × Determined x value × (made.shape ≡ []) × (made.values ≡ value ∷ [])
+
 -- One more step and the array that it made are at the end, and the rest is the same.
 abbrev pub Recorded : (step : Step) (Made : Tensor → Type 0) (steps : List Step) (values : List Tensor)
     (steps-new : List Step) (values-new : List Tensor) (at : ℕ) → Type 0
@@ -228,11 +267,6 @@ Recorded step Made steps values steps-new values-new at =
       × (steps-new ≡ steps ++ step ∷ []) × (values-new ≡ values ++ made ∷ [])
 
 -- ---- Which errors a step on the tape can meet
-
--- The first call's error, and else what comes next with what it found.
-abbrev pub With : {A : Type 0} (first : Option Error → Type 0) (Found : A → Type 0) (next : A → Option Error → Type 0) → Option Error → Type 0
-With {A = A} first Found next fault =
-    ((error : Error) × first (Some error) × (fault ≡ Some error)) ⊎ (first None × (found : A) × Found found × next found fault)
 
 -- There is an array at `a`, and then what comes next with it.
 abbrev pub Reads : (a : ℕ) (values : List Tensor) (next : Tensor → Option Error → Type 0) → Option Error → Type 0
@@ -270,6 +304,15 @@ Unwindows axis size step a values = Reads a values (λ x. Unwindowed axis size s
 
 abbrev pub Ununslices : (axis start end step : ℕ) (shape : List ℕ) (a : ℕ) (values : List Tensor) → Option Error → Type 0
 Ununslices axis start end step shape a values = Reads a values (λ x. Unrestored axis start end step x.shape shape)
+
+abbrev pub Unanswers : (a b : ℕ) (values : List Tensor) → Option Error → Type 0
+Unanswers a b values = Reads a values (λ x. Reads b values (λ z. Unsolved x z))
+
+abbrev pub Unreverses : (a : ℕ) (values : List Tensor) → Option Error → Type 0
+Unreverses a values = Reads a values Uninverted
+
+abbrev pub Unweighs : (a : ℕ) (values : List Tensor) → Option Error → Type 0
+Unweighs a values = Reads a values Undetermined
 
 -- ---- Which errors `backward` can meet
 
@@ -356,6 +399,25 @@ UntoPeak steps values axis a y g =
     Unless ((a < length values) × (a < length steps)) Mismatch
       (Unwanted steps a (λ fault. (x : Tensor) × (get_elem? values a ≡ Some x) × UnpassedPeak axis x.shape y.shape g.shape fault))
 
+abbrev pub UntoSolve : (steps : List Step) (values : List Tensor) (a b : ℕ) (y g : Tensor) → Option Error → Type 0
+UntoSolve steps values a b y g =
+    Unless ((a < length values) × (a < length steps) × (b < length steps)) Mismatch
+      (λ fault. ((get_elem? steps a ≡ Some Fixed) × (get_elem? steps b ≡ Some Fixed) × (fault ≡ None))
+        ⊎ (((get_elem? steps a ≢ Some Fixed) ⊎ (get_elem? steps b ≢ Some Fixed)) × (x : Tensor) × (get_elem? values a ≡ Some x)
+            × With (Unresolved x g) (Resolved x g) (λ back. Unwanted steps a (Unouter back y)) fault))
+
+abbrev pub UntoInverse : (steps : List Step) (a : ℕ) (y g : Tensor) → Option Error → Type 0
+UntoInverse steps a y g = Unless (a < length steps) Mismatch (Unwanted steps a (Unbetween y g))
+
+abbrev pub UntoDeterminant : (steps : List Step) (values : List Tensor) (a : ℕ) (y g : Tensor) → Option Error → Type 0
+UntoDeterminant steps values a y g =
+    Unless ((a < length values) × (a < length steps)) Mismatch
+      (Unwanted steps a (λ fault. (x : Tensor) × (get_elem? values a ≡ Some x) × Unscaled x y g fault))
+
+-- The changes of a solved system, as one thing to look for.
+abbrev pub Two : Type 0
+Two = Option Tensor × Option Tensor
+
 -- Both changes are found before either is added.
 abbrev pub Untwo : (a b : ℕ) (one two : Option Error → Type 0) (Left-one Right-one : Option Tensor → Type 0) (old : Changes) → Option Error → Type 0
 Untwo a b one two Left-one Right-one old =
@@ -393,6 +455,13 @@ Unpasses steps (Views axis step a) values y g old =
     With (UntoWindows steps values axis step a g) (ToWindows steps values axis step a g) (λ change. Unpassed a change old)
 Unpasses steps (Pads axis start end step a) values y g old =
     With (UntoPad steps axis start end step a g) (ToPad steps axis start end step a g) (λ change. Unpassed a change old)
+Unpasses steps (Solves a b) values y g old =
+    With {A = Two} (UntoSolve steps values a b y g) (λ both. ToSolve steps values a b y g both.0 both.1)
+      (λ both. With (Unpassed a both.0 old) (Passed a both.0 old) (λ mid. Unpassed b both.1 mid))
+Unpasses steps (Inverts a) values y g old =
+    With (UntoInverse steps a y g) (ToInverse steps a y g) (λ change. Unpassed a change old)
+Unpasses steps (Determines a) values y g old =
+    With (UntoDeterminant steps values a y g) (ToDeterminant steps values a y g) (λ change. Unpassed a change old)
 
 abbrev pub Unsent : (steps : List Step) (values : List Tensor) (k : ℕ) (old : Changes) → Option Error → Type 0
 Unsent steps values k old =

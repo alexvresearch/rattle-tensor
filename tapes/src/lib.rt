@@ -6,10 +6,11 @@
 use kernels::{Binary, Fold, Unary};
 use tensors::{Error, Tensor};
 
+ghost { use Rattle.gradients.specs as grad_specs };
 ghost { use Rattle.tapes.specs as specs };
 ghost { use Rattle.tensors.specs as tensor_specs };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
-ghost { from Rattle.tapes.types use Along, Cells, Cuts, Fixed, Input, Joins, Matrices, Pads, Pairs, Peaks, Product, Shaped, Turned, Views };
+ghost { from Rattle.tapes.types use Along, Cells, Cuts, Determines, Fixed, Input, Inverts, Joins, Matrices, Pads, Pairs, Peaks, Product, Shaped, Solves, Turned, Views };
 ghost { from Rattle.kernels.types use Largest, Smallest };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from native.List use get_elem?, length, replicate, set };
@@ -45,6 +46,10 @@ pub enum Step {
     Views(usize, usize, usize),
     /// Like `Cuts`, for an array that was put where a slice would take it from.
     Pads(usize, usize, usize, usize, usize),
+    /// The matrix and the right side of a system that was solved.
+    Solves(usize, usize),
+    Inverts(usize),
+    Determines(usize),
 }
 
 /// Arrays in the order that they were made, and how.
@@ -284,6 +289,53 @@ impl Tape {
         Ok(self.record(Step::Pads(axis, start, end, step, x), made))
     }
 
+    /// The array whose product with the square matrix at `a` is the array at `b`,
+    /// which is a vector or a matrix whose columns are solved one by one.
+    pub fn solve(&mut self, a: usize, b: usize) -> Result<usize, Error>
+        ensures solved {
+            (at : _) → result ≡ Ok at → specs.Recorded (Solves a b)
+              (specs.Answers a b self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
+        }
+        ensures told { tensor_specs.Told (specs.Unanswers a b self.old.values) result }
+        ensures kept { (error : _) → result ≡ Err error → (self.new.steps ≡ self.old.steps) × (self.new.values ≡ self.old.values) }
+    {
+        let Some(a_value) = self.values.get(a) else { return Err(Error::Mismatch); };
+        let Some(b_value) = self.values.get(b) else { return Err(Error::Mismatch); };
+        let made = match solving::solve(a_value, b_value) { Ok(it) => it, Err(error) => return Err(error) };
+        Ok(self.record(Step::Solves(a, b), made))
+    }
+
+    /// The matrix whose product with the one at `x` is the identity.
+    pub fn inverse(&mut self, x: usize) -> Result<usize, Error>
+        ensures inverted {
+            (at : _) → result ≡ Ok at → specs.Recorded (Inverts x)
+              (specs.Reverses x self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
+        }
+        ensures told { tensor_specs.Told (specs.Unreverses x self.old.values) result }
+        ensures kept { (error : _) → result ≡ Err error → (self.new.steps ≡ self.old.steps) × (self.new.values ≡ self.old.values) }
+    {
+        let Some(x_value) = self.values.get(x) else { return Err(Error::Mismatch); };
+        let made = match solving::inverse(x_value) { Ok(it) => it, Err(error) => return Err(error) };
+        Ok(self.record(Step::Inverts(x), made))
+    }
+
+    /// The determinant of the matrix at `x`, as an array without axes. It can be
+    /// found for a matrix without an inverse, but then `backward` can't pass
+    /// through it and gives `Singular`.
+    pub fn determinant(&mut self, x: usize) -> Result<usize, Error>
+        ensures weighed {
+            (at : _) → result ≡ Ok at → specs.Recorded (Determines x)
+              (specs.Weighs x self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
+        }
+        ensures told { tensor_specs.Told (specs.Unweighs x self.old.values) result }
+        ensures kept { (error : _) → result ≡ Err error → (self.new.steps ≡ self.old.steps) × (self.new.values ≡ self.old.values) }
+    {
+        let Some(x_value) = self.values.get(x) else { return Err(Error::Mismatch); };
+        let value = match solving::determinant(x_value) { Ok(it) => it, Err(error) => return Err(error) };
+        let made = single(value);
+        Ok(self.record(Step::Determines(x), made))
+    }
+
     /// The array at a place, or none.
     pub fn value(&self, at: usize) -> Option<&Tensor>
         ensures { elim result [ Some it ↦ get_elem? self.now.values at ≡ Some it.now | None ↦ length self.now.values ≤ at ] }
@@ -386,6 +438,19 @@ fn send(steps: &[Step], values: &[Tensor], k: usize, grads: Vec<Option<Tensor>>,
             let change = match to_pad(steps, axis, start, end, step, x, g) { Ok(it) => it, Err(error) => return Err(error) };
             return pass(grads, x, change);
         }
+        Step::Solves(a, b) => {
+            let both = match to_solve(steps, values, a, b, &values[k], g, threads) { Ok(it) => it, Err(error) => return Err(error) };
+            let next = match pass(grads, a, both.system) { Ok(it) => it, Err(error) => return Err(error) };
+            return pass(next, b, both.answer);
+        }
+        Step::Inverts(x) => {
+            let change = match to_inverse(steps, x, &values[k], g, threads) { Ok(it) => it, Err(error) => return Err(error) };
+            return pass(grads, x, change);
+        }
+        Step::Determines(x) => {
+            let change = match to_determinant(steps, values, x, &values[k], g) { Ok(it) => it, Err(error) => return Err(error) };
+            return pass(grads, x, change);
+        }
     }
 }
 
@@ -409,6 +474,9 @@ fn fixed(step: Step) -> bool
         Step::Peaks(_, _) => return false,
         Step::Views(_, _, _) => return false,
         Step::Pads(_, _, _, _, _) => return false,
+        Step::Solves(_, _) => return false,
+        Step::Inverts(_) => return false,
+        Step::Determines(_) => return false,
     }
 }
 
@@ -615,6 +683,76 @@ fn to_peak(steps: &[Step], values: &[Tensor], axis: usize, x: usize, y: &Tensor,
     if x >= values.len() || x >= steps.len() { return Err(Error::Mismatch); }
     if fixed(steps[x]) { return Ok(None); }
     match gradients::through_peak(axis, &values[x], y, g, threads) {
+        Ok(it) => return Ok(Some(it)),
+        Err(error) => return Err(error),
+    }
+}
+
+/// An array without axes, which has one cell.
+fn single(value: f64) -> Tensor
+    ensures shape { result.shape ≡ [] }
+    ensures values { result.values ≡ «value» ∷ [] }
+{
+    let mut cells = Vec::new();
+    cells.push(value);
+    let Ok(out) = Tensor::new(Vec::new(), cells) else { unreachable!() };
+    out
+}
+
+/// The changes of the matrix and of the right side of a solved system.
+#[derive(Drop)]
+struct Both {
+    system: Option<Tensor>,
+    answer: Option<Tensor>,
+}
+
+/// The changes of both arrays of `solve`. They share one solution.
+fn to_solve(steps: &[Step], values: &[Tensor], a: usize, b: usize, y: &Tensor, g: &Tensor, threads: usize) -> Result<Both, Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.ToSolve steps.now values.now a b y.now g.now it.system it.answer }
+    ensures told { tensor_specs.Told (specs.UntoSolve steps.now values.now a b y.now g.now) result }
+{
+    if a >= values.len() || a >= steps.len() || b >= steps.len() { return Err(Error::Mismatch); }
+    if fixed(steps[a]) && fixed(steps[b]) { return Ok(Both { system: None, answer: None }); }
+    let back = match gradients::through_answer(&values[a], g) { Ok(it) => it, Err(error) => return Err(error) };
+    let system = match to_system(steps, a, &back, y, threads) { Ok(it) => it, Err(error) => return Err(error) };
+    if fixed(steps[b]) { return Ok(Both { system, answer: None }); }
+    Ok(Both { system, answer: Some(back) })
+}
+
+/// The change of the matrix of a solved system, from the one of its right side.
+fn to_system(steps: &[Step], a: usize, back: &Tensor, y: &Tensor, threads: usize) -> Result<Option<Tensor>, Error>
+    requires inside { a < length steps.now }
+    ensures found { (it : _) → result ≡ Ok it → specs.Wanted steps.now a (grad_specs.Outer back.now y.now) it }
+    ensures told { tensor_specs.Told (specs.Unwanted steps.now a (grad_specs.Unouter back.now y.now)) result }
+{
+    if fixed(steps[a]) { return Ok(None); }
+    match gradients::through_system(back, y, threads) {
+        Ok(it) => return Ok(Some(it)),
+        Err(error) => return Err(error),
+    }
+}
+
+/// The change of a matrix that was inverted.
+fn to_inverse(steps: &[Step], x: usize, y: &Tensor, g: &Tensor, threads: usize) -> Result<Option<Tensor>, Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.ToInverse steps.now x y.now g.now it }
+    ensures told { tensor_specs.Told (specs.UntoInverse steps.now x y.now g.now) result }
+{
+    if x >= steps.len() { return Err(Error::Mismatch); }
+    if fixed(steps[x]) { return Ok(None); }
+    match gradients::through_inverse(y, g, threads) {
+        Ok(it) => return Ok(Some(it)),
+        Err(error) => return Err(error),
+    }
+}
+
+/// The change of a matrix that gave its determinant.
+fn to_determinant(steps: &[Step], values: &[Tensor], x: usize, y: &Tensor, g: &Tensor) -> Result<Option<Tensor>, Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.ToDeterminant steps.now values.now x y.now g.now it }
+    ensures told { tensor_specs.Told (specs.UntoDeterminant steps.now values.now x y.now g.now) result }
+{
+    if x >= values.len() || x >= steps.len() { return Err(Error::Mismatch); }
+    if fixed(steps[x]) { return Ok(None); }
+    match gradients::through_determinant(&values[x], y, g) {
         Ok(it) => return Ok(Some(it)),
         Err(error) => return Err(error),
     }
