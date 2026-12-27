@@ -1,0 +1,14 @@
+//! How sensitive is the leading left direction to the top-right entry?
+use tensor::{left_singular_vector_gradient, svd, Error, Tensor};
+
+fn main() -> Result<(), Error> {
+    let a = Tensor::new(vec![2, 2], vec![3.0, 1.0, 0.0, 2.0])?;
+    let (u, _, _) = svd(&a)?;
+    // Squaring the projection onto the first axis removes the sign ambiguity.
+    let x = u.data()[0];
+    let g = Tensor::new(vec![2, 2], vec![2.0 * x, 0.0, 0.0, 0.0])?;
+    let gradient = left_singular_vector_gradient(&a, &g)?;
+    println!("squared projection = {:.6}", x * x);
+    println!("change per unit of a[0,1] = {:.6}", gradient.data()[1]);
+    Ok(())
+}

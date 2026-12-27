@@ -441,3 +441,76 @@ pub fn eigenvector_gradient(a: &Tensor, g: &Tensor) -> Result<Tensor, Error>
     if !finite(out.data()) { return Err(Error::NonFinite); }
     Ok(array(&out, false))
 }
+
+/// In the left basis B = Uᵀ G. Factor the difference of squares to avoid
+/// squaring either singular value. The column factor differs across a pair.
+fn tilt(values: &[f64], cells: &[f64], at: usize) -> Result<f64, Error>
+    requires full { length cells.now ≡ length values.now * length values.now }
+    requires inside { at < length cells.now }
+    ensures value { (it : _) → result ≡ Ok it → specs.Tilt values.now cells.now at it }
+    ensures told { (error : _) → result ≡ Err error → specs.Untilted values.now at error }
+{
+    let n = values.len();
+    let i = at / n;
+    let j = at % n;
+    if i == j {
+        if values[i] == 0.0 { return Err(Error::Singular); }
+        return Ok(0.0);
+    }
+    if values[i] == values[j] { return Err(Error::Singular); }
+    let sum = MaybeNan::new(values[j]) + MaybeNan::new(values[i]);
+    if !plain(sum).is_finite() { return Err(Error::NonFinite); }
+    let change = MaybeNan::new(cells[at]) - MaybeNan::new(cells[j * n + i]);
+    let gap = MaybeNan::new(values[j]) - MaybeNan::new(values[i]);
+    Ok(plain(change / gap * (MaybeNan::new(values[j]) / sum)))
+}
+
+/// The gradient expressed in the singular vector bases.
+fn tilts(values: &[f64], cells: &[f64]) -> Result<Matrix, Error>
+    requires full { length cells.now ≡ length values.now * length values.now }
+    ensures value { (it : _) → result ≡ Ok it → specs.Tilts values.now cells.now it }
+    ensures told { (error : _) → result ≡ Err error → specs.Blocked values.now cells.now error }
+{
+    let mut out = Vec::with_capacity(cells.len());
+    let mut k = 0usize;
+    while k < cells.len() {
+        let x = match tilt(values, cells, k) { Ok(x) => x, Err(error) => return Err(error) };
+        out.push(x);
+        k += 1;
+    }
+    let Ok(it) = Matrix::new(values.len(), values.len(), out) else { unreachable!() };
+    Ok(it)
+}
+
+/// Split a square matrix into two square bases and their shared values.
+fn square_split(a: &Tensor) -> Result<Svd, Error>
+    requires square { specs.Square a.now.shape }
+    ensures split { (it : _) → result ≡ Ok it → specs.Split a.now it }
+    ensures sorted { (it : _) → result ≡ Ok it → specs.Falling it.values }
+    ensures size { (it : _) → result ≡ Ok it → specs.Sized a.now it }
+    ensures told { tensor_specs.Told (specs.Unsplit a.now) result }
+{ split(a) }
+
+/// Pass `g` back through the left columns of `svd(a)`, keeping their local
+/// signs. Both inputs must be square and of the same shape. Zero or repeated
+/// computed singular values give `Singular`. Small gaps can amplify rounding.
+pub fn left_singular_vector_gradient(a: &Tensor, g: &Tensor) -> Result<Tensor, Error>
+    ensures value { (it : _) → result ≡ Ok it → specs.LeftGradient a.now g.now it }
+    ensures told { tensor_specs.Told (specs.NoLeftGradient a.now g.now) result }
+{
+    if !square(a.shape()) || !a.same_shape(g) { return Err(Error::Mismatch); }
+    if !finite(g.data()) { return Err(Error::NonFinite); }
+    let parts = match square_split(a) { Ok(it) => it, Err(error) => return Err(error) };
+    let u = parts.left();
+    let ut = u.transpose();
+    let Ok(b) = ut.multiply(&table(g)) else { unreachable!() };
+    let h = match tilts(parts.values(), b.data()) {
+        Ok(it) => it,
+        Err(error) => return Err(error),
+    };
+    let vt = parts.right().transpose();
+    let Ok(left) = u.multiply(&h) else { unreachable!() };
+    let Ok(out) = left.multiply(&vt) else { unreachable!() };
+    if !finite(out.data()) { return Err(Error::NonFinite); }
+    Ok(array(&out, false))
+}

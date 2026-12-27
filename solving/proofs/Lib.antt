@@ -21,9 +21,9 @@ from RattleGenerated.Prelude use Err, None, Ok, Result, Some
 from RattleIeee.Arithmetic use add, div, mul, sub
 from RattleIeee.Compare use eq, lt
 from RattleIeee.Float use Float, binary64, fin, inf, nan
-from native.Bool use ltb
+from native.Bool use leb-eq-true_iff, ltb
 from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, length, length-append, length-set
-from std.Bool use false
+from std.Bool use cond, false, true
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
@@ -318,3 +318,213 @@ eigenvector_gradient-returns-then-not-finite-2-clause-told known =
     let bad = subst (λ x. specs.Finite x (length x) → ⊥) known.data-3.ensures.value
       (known.finite-2.ensures.no known.if-not-finite-2.is) in
     inr (shapes, inr (finite, inr (values, q, qt, b, projected, inr (out, returned, bad, refl))))
+
+pub tilts-loop-k-preserved : goal.tilts-loop-k-preserved-goal
+tilts-loop-k-preserved known =
+    let k = known.loop-k.k in
+    let next = known.k.is in
+    let test = known.loop-k-test.is in
+    let each = specs.Tilt known.args.values.now known.args.cells.now in
+    let x = known.in-Ok.field-0 in
+    let cell = known.tilt.ensures.value x known.in-Ok.is in
+    record {
+      inside = omega only (test, known.len-2.ensures.value, next);
+      done = subst (λ n. specs.Entries each n known.borrow-push.new) (sym next)
+        (subst (specs.Entries each (k + 1)) (sym known.push.ensures.value)
+          (appended each k known.loop-k.out x known.loop-k.invariant.done cell));
+    }
+
+pub tilt-returns-then-values-eq0-clause-told : goal.tilt-returns-then-values-eq0-clause-told-goal
+tilt-returns-then-values-eq0-clause-told known error is =
+    let n = known.len-n.ensures.value in
+    let row = known.i.is ∙ ap (λ d. known.args.at / d) n in
+    let col = known.j.is ∙ ap (λ d. known.args.at % d) n in
+    let v = known.args.values.now in
+    let x = read v _ _ nought known.element-values.is ∙ ap (item v) row in
+    inl (sym row ∙ known.if-i-j.is ∙ col, sym (ap (λ it. eq it nought) x) ∙ known.if-values-eq0.is, grind only is)
+
+pub tilt-returns-then-i-j : goal.tilt-returns-then-i-j-goal
+tilt-returns-then-i-j known it is =
+    let n = known.len-n.ensures.value in
+    let row = known.i.is ∙ ap (λ d. known.args.at / d) n in
+    let col = known.j.is ∙ ap (λ d. known.args.at % d) n in
+    let v = known.args.values.now in
+    let x = read v _ _ nought known.element-values.is ∙ ap (item v) row in
+    inl (sym row ∙ known.if-i-j.is ∙ col, sym (ap (λ it. eq it nought) x) ∙ known.if-values-eq0.is, grind only is)
+
+pub tilt-returns-then-values-values-clause-told : goal.tilt-returns-then-values-values-clause-told-goal
+tilt-returns-then-values-values-clause-told known error is =
+    let pair = off-diagonal known.args.values.now known.args.at _ _ _ _ _
+      known.len-n.ensures.value known.i.is known.j.is known.if-i-j.is known.element-values.is known.element-values-2.is in
+    inr (pair.0, inl (pair.1 ∙ known.if-values-values.is, grind only is))
+
+pub tilt-returns-then-not-is_finite-clause-told : goal.tilt-returns-then-not-is_finite-clause-told-goal
+tilt-returns-then-not-is_finite-clause-told known error is =
+    let args = known.args in
+    let n = known.len-n.ensures.value in
+    let pair = off-diagonal args.values.now args.at _ _ _ _ _
+      n known.i.is known.j.is known.if-i-j.is known.element-values.is known.element-values-2.is in
+    let x = read args.values.now _ _ nought known.element-values.is
+      ∙ ap (item args.values.now) (known.i.is ∙ ap (λ d. args.at / d) n) in
+    let y = read args.values.now _ _ nought known.element-values-2.is
+      ∙ ap (item args.values.now) (known.j.is ∙ ap (λ d. args.at % d) n) in
+    let sum = known.sum.is ∙ ap₂ (add binary64) (known.new.ensures.value ∙ ap number y) (known.new-2.ensures.value ∙ ap number x) in
+    let bad = sym (ap is_finite (known.plain.ensures.value ∙ sum)) ∙ finite-number known.plain.result
+      ∙ sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is in
+    inr (pair.0, inr (pair.1 ∙ known.if-values-values.is, bad, grind only is))
+
+pub tilt-returns : goal.tilt-returns-goal
+tilt-returns known it is =
+    let args = known.args in
+    let n = known.len-n.ensures.value in
+    let pair = off-diagonal args.values.now args.at _ _ _ _ _
+      n known.i.is known.j.is known.if-i-j.is known.element-values.is known.element-values-2.is in
+    let x = read args.values.now _ _ nought known.element-values.is
+      ∙ ap (item args.values.now) (known.i.is ∙ ap (λ d. args.at / d) n) in
+    let y = read args.values.now _ _ nought known.element-values-2.is
+      ∙ ap (item args.values.now) (known.j.is ∙ ap (λ d. args.at % d) n) in
+    let sum = known.sum.is ∙ ap₂ (add binary64) (known.new.ensures.value ∙ ap number y) (known.new-2.ensures.value ∙ ap number x) in
+    let good = sym (ap is_finite (known.plain.ensures.value ∙ sum)) ∙ finite-number known.plain.result
+      ∙ sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is in
+    let direct = read args.cells.now args.at _ nought known.element-cells.is in
+    let place : known.j.result * known.len-n.result + known.i.result
+        ≡ args.at % length args.values.now * length args.values.now + args.at / length args.values.now =
+      grind only (n, known.i.is, known.j.is) in
+    let mirror = read args.cells.now _ _ nought known.element-cells-2.is ∙ ap (item args.cells.now) place in
+    let change = known.change.is ∙ ap₂ (sub binary64) known.new-3.ensures.value known.new-4.ensures.value ∙ ap₂ minus direct mirror in
+    let gap = known.gap.is ∙ ap₂ (sub binary64) known.new-5.ensures.value known.new-6.ensures.value ∙ pair.2 in
+    let same : it ≡ known.plain-2.result = grind only is in
+    inr (pair.0, pair.1 ∙ known.if-values-values.is, good, ap number same ∙ known.plain-2.ensures.value
+      ∙ ap₂ (mul binary64) (ap₂ (div binary64) change gap) (ap₂ (div binary64) (known.new-7.ensures.value ∙ ap number y) sum))
+
+-- The solver transposes a square input before reducing it. Its shorter
+-- dimension is the number of columns, and neither basis loses any rows.
+second-axis : (shape : List ℕ) → length shape ≡ 2 → get_or shape 1 0 ≡ get_or shape 1 1
+second-axis [] two = absurd (omega only two)
+second-axis (_ ∷ []) two = absurd (omega only two)
+second-axis (_ ∷ _ ∷ _) _ = refl
+
+square-bases : (a : Tensor) (svd : Svd) → specs.Square a.shape → specs.Split a svd → specs.Sized a svd
+square-bases a svd square split =
+    let matrix = split.0 in
+    let found = split.2 in
+    let flat = found.0 in
+    let finished = found.6 in
+    let equal = split.1.0 ∙ square.1 ∙ second-axis a.shape square.0 ∙ sym split.1.1 in
+    let tall : singular_specs.tall matrix ≡ true = (leb-eq-true_iff _ _).1 (omega only equal) in
+    let shrunk = subst (λ it. cond it
+        (Holds matrix.width matrix.height number (λ i j. mul binary64 (number (cell matrix j i)) (singular_specs.shrink (singular_specs.top matrix))) flat)
+        (Holds matrix.height matrix.width number (λ i j. mul binary64 (number (cell matrix i j)) (singular_specs.shrink (singular_specs.top matrix))) flat))
+      tall found.4.0 in
+    let left = ap (λ it. (cond it svd.left svd.right).height) tall in
+    let right = ap (λ it. (cond it svd.right svd.left).height) tall in
+    (sym left ∙ finished.4.0 ∙ shrunk.1 ∙ split.1.0,
+     sym right ∙ finished.5.0 ∙ shrunk.0 ∙ split.1.1,
+     finished.2 ∙ shrunk.0 ∙ split.1.1)
+
+pub square_split-returns-clause-size : goal.square_split-returns-clause-size-goal
+square_split-returns-clause-size known it is =
+    square-bases known.args.a.now it (grind_qf) (known.split.ensures.split it is)
+
+-- An error after projection still records the exact SVD and Uᵀ G.
+pub left_singular_vector_gradient-returns-in-Err-2-clause-told : goal.left_singular_vector_gradient-returns-in-Err-2-clause-told-goal
+left_singular_vector_gradient-returns-in-Err-2-clause-told known =
+    let a = known.args.a.now in
+    let g = known.args.g.now in
+    let svd = known.in-Ok.field-0 in
+    let b = known.in-Ok-multiply.field-0 in
+    let error = known.in-Err-tilts.field-0 in
+    let shapes : specs.Square a.shape × (g.shape ≡ a.shape) = grind_qf in
+    let finite : specs.Finite g.values (length g.values) = grind_qf in
+    let projected : specs.LeftBasis a g svd b =
+      (known.square_split.ensures.split svd known.in-Ok.is, known.square_split.ensures.sorted svd known.in-Ok.is,
+       known.table.result, known.transpose-ut.result, known.table.ensures.value,
+       subst (λ it. specs.Transposed it known.transpose-ut.result) known.left-u.ensures.value known.transpose-ut.ensures.value,
+       (known.transpose-ut.ensures.value.1 ∙ ap (λ (m : Matrix). m.height) known.left-u.ensures.value
+          ∙ (known.square_split.ensures.size svd known.in-Ok.is).0 ∙ sym (ap (λ it. get_or it 0 0) shapes.1) ∙ sym known.table.ensures.value.0,
+        known.multiply-b.ensures.cells b known.in-Ok-multiply.is)) in
+    let blocked = known.tilts.ensures.told error known.in-Err-tilts.is in
+    let why = subst (λ v. specs.Blocked v b.values error) known.values.ensures.value
+      (subst (λ x. specs.Blocked known.values.result.now x error) known.data-2.ensures.value blocked) in
+    inr (shapes, inr (finite, inr (svd, b, projected, inl (error, why, refl))))
+
+pub left_singular_vector_gradient-returns-then-not-finite-2-clause-told : goal.left_singular_vector_gradient-returns-then-not-finite-2-clause-told-goal
+left_singular_vector_gradient-returns-then-not-finite-2-clause-told known =
+    let a = known.args.a.now in
+    let g = known.args.g.now in
+    let svd = known.in-Ok.field-0 in
+    let b = known.in-Ok-multiply.field-0 in
+    let out = known.in-Ok-multiply-3.field-0 in
+    let shapes : specs.Square a.shape × (g.shape ≡ a.shape) = grind_qf in
+    let finite : specs.Finite g.values (length g.values) = grind_qf in
+    let projected : specs.LeftBasis a g svd b =
+      (known.square_split.ensures.split svd known.in-Ok.is, known.square_split.ensures.sorted svd known.in-Ok.is,
+       known.table.result, known.transpose-ut.result, known.table.ensures.value,
+       subst (λ it. specs.Transposed it known.transpose-ut.result) known.left-u.ensures.value known.transpose-ut.ensures.value,
+       (known.transpose-ut.ensures.value.1 ∙ ap (λ (m : Matrix). m.height) known.left-u.ensures.value
+          ∙ (known.square_split.ensures.size svd known.in-Ok.is).0 ∙ sym (ap (λ it. get_or it 0 0) shapes.1) ∙ sym known.table.ensures.value.0,
+        known.multiply-b.ensures.cells b known.in-Ok-multiply.is)) in
+    let h = known.in-Ok-tilts.field-0 in
+    let left = known.in-Ok-multiply-2.field-0 in
+    let done = known.tilts.ensures.value h known.in-Ok-tilts.is in
+    let tilted = subst (λ v. specs.Tilts v b.values h) known.values.ensures.value
+      (subst (λ x. specs.Tilts known.values.result.now x h) known.data-2.ensures.value done) in
+    let u = known.left-u.result.now in
+    let first : specs.Multiplied u h left =
+      (grind_qf, known.multiply-left.ensures.cells left known.in-Ok-multiply-2.is) in
+    let returned : specs.FromBases svd b out =
+      (h, left, known.transpose-vt.result, tilted,
+       subst (λ it. specs.Multiplied it h left) known.left-u.ensures.value first,
+       subst (λ it. specs.Transposed it known.transpose-vt.result) known.right.ensures.value known.transpose-vt.ensures.value,
+       (grind_qf, known.multiply-out.ensures.cells out known.in-Ok-multiply-3.is)) in
+    let bad = subst (λ x. specs.Finite x (length x) → ⊥) known.data-3.ensures.value
+      (known.finite-2.ensures.no known.if-not-finite-2.is) in
+    inr (shapes, inr (finite, inr (svd, b, projected, inr (out, returned, bad, refl))))
+
+
+two-axes : (shape : List ℕ) → length shape ≡ 2 → (get_or shape 0 0 ∷ get_or shape 1 1 ∷ []) ≡ shape
+two-axes [] two = absurd (omega only two)
+two-axes (_ ∷ []) two = absurd (omega only two)
+two-axes (_ ∷ _ ∷ []) _ = refl
+two-axes (_ ∷ _ ∷ _ ∷ _) two = absurd (omega only two)
+
+pub left_singular_vector_gradient-returns : goal.left_singular_vector_gradient-returns-goal
+left_singular_vector_gradient-returns known it is =
+    let a = known.args.a.now in
+    let g = known.args.g.now in
+    let svd = known.in-Ok.field-0 in
+    let b = known.in-Ok-multiply.field-0 in
+    let out = known.in-Ok-multiply-3.field-0 in
+    let shapes : specs.Square a.shape × (g.shape ≡ a.shape) = grind_qf in
+    let finite : specs.Finite g.values (length g.values) = grind_qf in
+    let projected : specs.LeftBasis a g svd b =
+      (known.square_split.ensures.split svd known.in-Ok.is, known.square_split.ensures.sorted svd known.in-Ok.is,
+       known.table.result, known.transpose-ut.result, known.table.ensures.value,
+       subst (λ it. specs.Transposed it known.transpose-ut.result) known.left-u.ensures.value known.transpose-ut.ensures.value,
+       (known.transpose-ut.ensures.value.1 ∙ ap (λ (m : Matrix). m.height) known.left-u.ensures.value
+          ∙ (known.square_split.ensures.size svd known.in-Ok.is).0 ∙ sym (ap (λ it. get_or it 0 0) shapes.1) ∙ sym known.table.ensures.value.0,
+        known.multiply-b.ensures.cells b known.in-Ok-multiply.is)) in
+    let h = known.in-Ok-tilts.field-0 in
+    let left = known.in-Ok-multiply-2.field-0 in
+    let done = known.tilts.ensures.value h known.in-Ok-tilts.is in
+    let tilted = subst (λ v. specs.Tilts v b.values h) known.values.ensures.value
+      (subst (λ x. specs.Tilts known.values.result.now x h) known.data-2.ensures.value done) in
+    let u = known.left-u.result.now in
+    let first : specs.Multiplied u h left =
+      (grind_qf, known.multiply-left.ensures.cells left known.in-Ok-multiply-2.is) in
+    let returned : specs.FromBases svd b out =
+      (h, left, known.transpose-vt.result, tilted,
+       subst (λ it. specs.Multiplied it h left) known.left-u.ensures.value first,
+       subst (λ it. specs.Transposed it known.transpose-vt.result) known.right.ensures.value known.transpose-vt.ensures.value,
+       (grind_qf, known.multiply-out.ensures.cells out known.in-Ok-multiply-3.is)) in
+    let good = subst (λ x. specs.Finite x (length x)) known.data-3.ensures.value
+      (known.finite-2.ensures.yes known.if-not-finite-2.is) in
+    let same : it ≡ known.array.result = grind only is in
+    let wide : specs.Wide it out =
+      (ap (λ (t : Tensor). t.shape) same ∙ known.array.ensures.shape,
+       ap (λ (t : Tensor). t.values) same ∙ known.array.ensures.values) in
+    let size = known.square_split.ensures.size svd known.in-Ok.is in
+    let rows = returned.6.1.0 ∙ returned.4.1.0 ∙ size.0 in
+    let cols = returned.6.1.1 ∙ returned.5.1 ∙ size.1 in
+    let shape = wide.0 ∙ ap₂ (λ i j. i ∷ j ∷ []) rows cols ∙ two-axes a.shape shapes.0.0 in
+    (shapes.0, shapes.1, finite, shape, svd, b, out, projected, returned, good, wide)

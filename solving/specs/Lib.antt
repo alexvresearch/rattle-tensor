@@ -297,3 +297,70 @@ Undifferentiated a g =
               × (((error : Error) × Stalled values b.values error × (fault ≡ Some error))
                 ⊎ ((answer : Matrix) × Returned values q qt b answer
                     × (Finite answer.values (length answer.values) → ⊥) × (fault ≡ Some Endless))))))
+
+abbrev pub Tilt : List Float → List Float → ℕ → Float → Type 0
+Tilt values b k x =
+    let n = length values in
+    let i = k / n in
+    let j = k % n in
+    let s = item values i in
+    let t = item values j in
+    let sum = add binary64 (number t) (number s) in
+    let change = minus (item b k) (cells n b j i) in
+    ((i ≡ j) × (eq s nought ≡ false) × (x ≡ nought))
+      ⊎ (((i ≡ j) → ⊥) × (eq s t ≡ false) × (is_finite sum ≡ true)
+          × (number x ≡ mul binary64 (div binary64 change (minus t s)) (div binary64 (number t) sum)))
+
+abbrev pub Untilted : List Float → ℕ → Error → Type 0
+Untilted values k error =
+    let i = k / length values in
+    let j = k % length values in
+    let s = item values i in
+    let t = item values j in
+    ((i ≡ j) × (eq s nought ≡ true) × (error ≡ Dependent))
+      ⊎ (((i ≡ j) → ⊥) × (((eq s t ≡ true) × (error ≡ Dependent))
+          ⊎ ((eq s t ≡ false) × (is_finite (add binary64 (number t) (number s)) ≡ false) × (error ≡ Endless))))
+
+abbrev pub Tilts : List Float → List Float → Matrix → Type 0
+Tilts values b h =
+    (h.height ≡ length values) × (h.width ≡ length values)
+      × Entries (Tilt values b) (length b) h.values
+
+abbrev pub Blocked : List Float → List Float → Error → Type 0
+Blocked values b error =
+    (k : ℕ) × (done : List Float) × (k < length b)
+      × Entries (Tilt values b) k done × Untilted values k error
+
+abbrev pub Sized : Tensor → Svd → Type 0
+Sized a svd =
+    (svd.left.height ≡ get_or a.shape 0 0) × (svd.right.height ≡ get_or a.shape 1 1)
+      × (length svd.values ≡ get_or a.shape 1 1)
+
+abbrev pub Transposed : Matrix → Matrix → Type 0
+Transposed a = Holds a.width a.height (λ x. x) (λ i j. cell a j i)
+
+abbrev pub LeftBasis : Tensor → Tensor → Svd → Matrix → Type 0
+LeftBasis a g svd b =
+    Split a svd × Falling svd.values
+      × (change ut : Matrix) × Table g change × Transposed svd.left ut × Multiplied ut change b
+
+abbrev pub FromBases : Svd → Matrix → Matrix → Type 0
+FromBases svd b out =
+    (h left vt : Matrix) × Tilts svd.values b.values h × Multiplied svd.left h left
+      × Transposed svd.right vt × Multiplied left vt out
+
+abbrev pub LeftGradient : Tensor → Tensor → Tensor → Type 0
+LeftGradient a g out =
+    Square a.shape × (g.shape ≡ a.shape) × Finite g.values (length g.values) × (out.shape ≡ a.shape)
+      × (svd : Svd) × (b answer : Matrix) × LeftBasis a g svd b
+      × FromBases svd b answer × Finite answer.values (length answer.values) × Wide out answer
+
+abbrev pub NoLeftGradient : Tensor → Tensor → Option Error → Type 0
+NoLeftGradient a g =
+    Unless (Square a.shape × (g.shape ≡ a.shape)) Mismatch
+      (Unless (Finite g.values (length g.values)) Endless (λ fault.
+        Unsplit a fault
+          ⊎ ((svd : Svd) × (b : Matrix) × LeftBasis a g svd b
+              × (((error : Error) × Blocked svd.values b.values error × (fault ≡ Some error))
+                ⊎ ((answer : Matrix) × FromBases svd b answer
+                    × (Finite answer.values (length answer.values) → ⊥) × (fault ≡ Some Endless))))))

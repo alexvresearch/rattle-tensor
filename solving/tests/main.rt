@@ -1,5 +1,5 @@
 use solving::{determinant, eigen, inverse, least_squares, logabsdet, pseudo_inverse, rank, slogdet, solve, svd};
-use tensor::{determinant_gradient, eigenvector_gradient};
+use tensor::{determinant_gradient, eigenvector_gradient, left_singular_vector_gradient};
 use tensors::{Binary, Error, Tensor};
 
 fn array(shape: &[usize], values: &[f64]) -> Tensor {
@@ -175,9 +175,8 @@ fn determinant_gradients() {
 
 // A linear objective on all the columns. A solver may negate a column even
 // for a tiny perturbation. Keep each one pointing toward the base column.
-fn aligned_loss(a: &Tensor, base: &Tensor, g: &Tensor) -> f64 {
-    let (_, q) = eigen(a).unwrap();
-    let n = a.shape()[0];
+fn aligned_loss(q: &Tensor, base: &Tensor, g: &Tensor) -> f64 {
+    let n = q.shape()[0];
     let mut loss = 0.0;
     for j in 0..n {
         let mut alignment = 0.0;
@@ -222,7 +221,9 @@ fn eigenvector_gradients() {
                 assert!((actual - gradient.data()[mirror]).abs() < 1e-14);
                 actual += gradient.data()[mirror];
             }
-            let expected = (aligned_loss(&plus, &base, &g) - aligned_loss(&minus, &base, &g)) / (2.0 * h);
+            let up = aligned_loss(&eigen(&plus).unwrap().1, &base, &g);
+            let down = aligned_loss(&eigen(&minus).unwrap().1, &base, &g);
+            let expected = (up - down) / (2.0 * h);
             assert!((actual - expected).abs() < 1e-8);
         }
     }
@@ -257,7 +258,54 @@ fn eigenvector_gradients() {
     assert_eq!(eigenvector_gradient(&far, &g), Err(Error::NonFinite));
 }
 
+fn left_gradient() {
+    let a = array(&[2, 2], &[3.0, 0.0, 0.0, 1.0]);
+    let (u, _, _) = svd(&a).unwrap();
+    // Change of the second component of the first direction, oriented toward +x.
+    let g = array(&[2, 2], &[0.0, 0.0, u.data()[0], 0.0]);
+    let expected = array(&[2, 2], &[0.0, 0.125, 0.375, 0.0]);
+    assert!(apart(&left_singular_vector_gradient(&a, &g).unwrap(), &expected) < 1e-14);
+
+    // Unlike a symmetric eigensystem, every input entry varies independently.
+    let a = array(&[3, 3], &[4.0, 0.3, -0.5, 1.3, 2.0, 0.6, -0.8, 0.2, 7.0]);
+    let g = noise(&[3, 3], 7);
+    let (base, _, _) = svd(&a).unwrap();
+    let gradient = left_singular_vector_gradient(&a, &g).unwrap();
+    assert_eq!(gradient.shape(), a.shape());
+    let h = 1e-5;
+    for k in 0..9 {
+        let mut plus = a.clone();
+        let mut minus = a.clone();
+        plus.data_mut()[k] += h;
+        minus.data_mut()[k] -= h;
+        let up = aligned_loss(&svd(&plus).unwrap().0, &base, &g);
+        let down = aligned_loss(&svd(&minus).unwrap().0, &base, &g);
+        assert!((gradient.data()[k] - (up - down) / (2.0 * h)).abs() < 1e-8);
+    }
+
+    let zero = array(&[2, 2], &[0.0, 0.0, 0.0, 0.0]);
+    let deficient = array(&[2, 2], &[2.0, 0.0, 0.0, 0.0]);
+    assert_eq!(left_singular_vector_gradient(&unit(2), &zero), Err(Error::Singular));
+    assert_eq!(left_singular_vector_gradient(&deficient, &zero), Err(Error::Singular));
+    assert_eq!(left_singular_vector_gradient(&unit(0), &unit(0)), Ok(unit(0)));
+    assert_eq!(left_singular_vector_gradient(&unit(1), &unit(1)), Ok(array(&[1, 1], &[0.0])));
+    let bad = array(&[1, 1], &[f64::NAN]);
+    assert_eq!(left_singular_vector_gradient(&bad, &unit(1)), Err(Error::NonFinite));
+    assert_eq!(left_singular_vector_gradient(&unit(1), &bad), Err(Error::NonFinite));
+    assert_eq!(left_singular_vector_gradient(&unit(2), &bad), Err(Error::Mismatch));
+    let wide = noise(&[2, 3], 1);
+    assert_eq!(left_singular_vector_gradient(&wide, &wide), Err(Error::Mismatch));
+    let close = array(&[2, 2], &[1.0, 0.0, 0.0, 1.0 + f64::EPSILON]);
+    // Place the large change off the diagonal in the sorted left basis.
+    let (u, _, _) = svd(&close).unwrap();
+    let huge = u.matmul(&array(&[2, 2], &[0.0, 1e308, 0.0, 0.0])).unwrap();
+    assert_eq!(left_singular_vector_gradient(&close, &huge), Err(Error::NonFinite));
+    let large = array(&[2, 2], &[1.2e308, 0.0, 0.0, 1.0e308]);
+    assert_eq!(left_singular_vector_gradient(&large, &zero), Err(Error::NonFinite));
+}
+
 fn main() {
+    left_gradient();
     eigenvector_gradients();
     determinant_gradients();
     parts();

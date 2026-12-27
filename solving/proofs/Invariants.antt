@@ -54,3 +54,11 @@ rotations = record {
     done : specs.Entries (specs.Rotation now.values.now now.cells.now) now.k now.out;
   };
 }
+
+abbrev pub tilts : goal.tilts-given {0}
+tilts = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ length now.cells.now;
+    done : specs.Entries (specs.Tilt now.values.now now.cells.now) now.k now.out;
+  };
+}

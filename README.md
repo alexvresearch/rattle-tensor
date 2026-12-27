@@ -34,6 +34,7 @@ operation is proved as it is added.
 | Solve equations, or find an inverse or a determinant | `solve`, `inverse`, `determinant` |
 | Differentiate a determinant even at a singular matrix | [`determinant_gradient`](examples/determinant_gradient.rt) (main) |
 | Find the sign and log magnitude of a determinant | [`slogdet`](examples/slogdet.rt) (main) |
+| Differentiate the leading left direction of a square matrix | [`left_singular_vector_gradient`](examples/left_singular_vector_gradient.rt) (main) |
 | Split a matrix into singular values or eigenvalues and their vectors | `svd`, `eigen` |
 | Differentiate the eigenvectors of a symmetric matrix | [`eigenvector_gradient`](examples/eigenvector_gradient.rt) (main) |
 | Fit more equations than unknowns, even if columns depend on each other | `least_squares`, `pseudo_inverse`, `rank` |
