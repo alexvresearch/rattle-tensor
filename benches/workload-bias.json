@@ -1,0 +1,329 @@
+{
+  "workload": {
+    "peer": "NumPy",
+    "version": "2.5.5",
+    "rows": 2048,
+    "layers": [
+      128,
+      128,
+      16
+    ],
+    "dtype": "float64",
+    "loss": "mean cross entropy",
+    "sgd_rate": 0.05
+  },
+  "check": {
+    "cells": 37153,
+    "max_abs_error": 4.440892098500626e-16
+  },
+  "samples": [
+    {
+      "order": [
+        "before",
+        "after",
+        "peer"
+      ],
+      "elapsed_ns": {
+        "before": 13893238,
+        "after": 13140573,
+        "peer": 13960780
+      },
+      "check": {
+        "cells": 37153,
+        "max_abs_error": 4.440892098500626e-16
+      },
+      "output_sha256": "2f35f41ecb886f314fa0a7f25431f167ffe3584bb1301de9f7efd701023fa096"
+    },
+    {
+      "order": [
+        "after",
+        "peer",
+        "before"
+      ],
+      "elapsed_ns": {
+        "after": 13376697,
+        "peer": 14040030,
+        "before": 13771572
+      },
+      "check": {
+        "cells": 37153,
+        "max_abs_error": 4.440892098500626e-16
+      },
+      "output_sha256": "2f35f41ecb886f314fa0a7f25431f167ffe3584bb1301de9f7efd701023fa096"
+    },
+    {
+      "order": [
+        "peer",
+        "before",
+        "after"
+      ],
+      "elapsed_ns": {
+        "peer": 14115405,
+        "before": 13693363,
+        "after": 13373239
+      },
+      "check": {
+        "cells": 37153,
+        "max_abs_error": 4.440892098500626e-16
+      },
+      "output_sha256": "2f35f41ecb886f314fa0a7f25431f167ffe3584bb1301de9f7efd701023fa096"
+    },
+    {
+      "order": [
+        "peer",
+        "after",
+        "before"
+      ],
+      "elapsed_ns": {
+        "peer": 14102363,
+        "after": 13380822,
+        "before": 13859489
+      },
+      "check": {
+        "cells": 37153,
+        "max_abs_error": 4.440892098500626e-16
+      },
+      "output_sha256": "2f35f41ecb886f314fa0a7f25431f167ffe3584bb1301de9f7efd701023fa096"
+    },
+    {
+      "order": [
+        "before",
+        "peer",
+        "after"
+      ],
+      "elapsed_ns": {
+        "before": 13763864,
+        "peer": 14497446,
+        "after": 13199281
+      },
+      "check": {
+        "cells": 37153,
+        "max_abs_error": 4.440892098500626e-16
+      },
+      "output_sha256": "2f35f41ecb886f314fa0a7f25431f167ffe3584bb1301de9f7efd701023fa096"
+    },
+    {
+      "order": [
+        "after",
+        "before",
+        "peer"
+      ],
+      "elapsed_ns": {
+        "after": 13268989,
+        "before": 13534947,
+        "peer": 14097613
+      },
+      "check": {
+        "cells": 37153,
+        "max_abs_error": 4.440892098500626e-16
+      },
+      "output_sha256": "2f35f41ecb886f314fa0a7f25431f167ffe3584bb1301de9f7efd701023fa096"
+    },
+    {
+      "order": [
+        "before",
+        "after",
+        "peer"
+      ],
+      "elapsed_ns": {
+        "before": 14092739,
+        "after": 13281072,
+        "peer": 13983155
+      },
+      "check": {
+        "cells": 37153,
+        "max_abs_error": 4.440892098500626e-16
+      },
+      "output_sha256": "2f35f41ecb886f314fa0a7f25431f167ffe3584bb1301de9f7efd701023fa096"
+    }
+  ],
+  "summary_ns": {
+    "before": {
+      "min": 13534947,
+      "median": 13771572,
+      "max": 14092739
+    },
+    "after": {
+      "min": 13140573,
+      "median": 13281072,
+      "max": 13380822
+    },
+    "peer": {
+      "min": 13960780,
+      "median": 14097613,
+      "max": 14497446
+    }
+  },
+  "python": "3.12.16",
+  "platform": "Linux-6.8.0-117-generic-x86_64-with-glibc2.41",
+  "binary_sha256": {
+    "before": "54d5a06fc619f8231a1495b1ea97d14bf43b391f0231d9738f12115a5183c7f3",
+    "after": "d458ad803d9dd8c26fa0d09d14b3e8482810a05f549f5300e564a2b1390f0dde"
+  },
+  "toolchain": "ghcr.io/rattle-tools/rattle@sha256:63a26ab8cb51849f2247d9e47f4b2af3a6fcb786e558e908f761bcdba9cdddc8",
+  "driver_sha256": "8a957bd74b89ef9eae2b378fd3618a70952c0dc1af5eda9713b041568e388710",
+  "base_commit": "ac80b070d92878c7724d74abadc22cd1a1502e05",
+  "repeat": {
+    "workload": {
+      "peer": "NumPy",
+      "version": "2.5.5",
+      "rows": 2048,
+      "layers": [
+        128,
+        128,
+        16
+      ],
+      "dtype": "float64",
+      "loss": "mean cross entropy",
+      "sgd_rate": 0.05
+    },
+    "check": {
+      "cells": 37153,
+      "max_abs_error": 4.440892098500626e-16
+    },
+    "samples": [
+      {
+        "order": [
+          "before",
+          "after",
+          "peer"
+        ],
+        "elapsed_ns": {
+          "before": 13680741,
+          "after": 13230783,
+          "peer": 14071491
+        },
+        "check": {
+          "cells": 37153,
+          "max_abs_error": 4.440892098500626e-16
+        },
+        "output_sha256": "2f35f41ecb886f314fa0a7f25431f167ffe3584bb1301de9f7efd701023fa096"
+      },
+      {
+        "order": [
+          "after",
+          "peer",
+          "before"
+        ],
+        "elapsed_ns": {
+          "after": 13280908,
+          "peer": 14180324,
+          "before": 13720491
+        },
+        "check": {
+          "cells": 37153,
+          "max_abs_error": 4.440892098500626e-16
+        },
+        "output_sha256": "2f35f41ecb886f314fa0a7f25431f167ffe3584bb1301de9f7efd701023fa096"
+      },
+      {
+        "order": [
+          "peer",
+          "before",
+          "after"
+        ],
+        "elapsed_ns": {
+          "peer": 13795741,
+          "before": 13970783,
+          "after": 13309450
+        },
+        "check": {
+          "cells": 37153,
+          "max_abs_error": 4.440892098500626e-16
+        },
+        "output_sha256": "2f35f41ecb886f314fa0a7f25431f167ffe3584bb1301de9f7efd701023fa096"
+      },
+      {
+        "order": [
+          "peer",
+          "after",
+          "before"
+        ],
+        "elapsed_ns": {
+          "peer": 14173365,
+          "after": 13211449,
+          "before": 13788991
+        },
+        "check": {
+          "cells": 37153,
+          "max_abs_error": 4.440892098500626e-16
+        },
+        "output_sha256": "2f35f41ecb886f314fa0a7f25431f167ffe3584bb1301de9f7efd701023fa096"
+      },
+      {
+        "order": [
+          "before",
+          "peer",
+          "after"
+        ],
+        "elapsed_ns": {
+          "before": 13526033,
+          "peer": 14141949,
+          "after": 13753741
+        },
+        "check": {
+          "cells": 37153,
+          "max_abs_error": 4.440892098500626e-16
+        },
+        "output_sha256": "2f35f41ecb886f314fa0a7f25431f167ffe3584bb1301de9f7efd701023fa096"
+      },
+      {
+        "order": [
+          "after",
+          "before",
+          "peer"
+        ],
+        "elapsed_ns": {
+          "after": 13549033,
+          "before": 13773033,
+          "peer": 14074199
+        },
+        "check": {
+          "cells": 37153,
+          "max_abs_error": 4.440892098500626e-16
+        },
+        "output_sha256": "2f35f41ecb886f314fa0a7f25431f167ffe3584bb1301de9f7efd701023fa096"
+      },
+      {
+        "order": [
+          "before",
+          "after",
+          "peer"
+        ],
+        "elapsed_ns": {
+          "before": 13754824,
+          "after": 13350616,
+          "peer": 14192157
+        },
+        "check": {
+          "cells": 37153,
+          "max_abs_error": 4.440892098500626e-16
+        },
+        "output_sha256": "2f35f41ecb886f314fa0a7f25431f167ffe3584bb1301de9f7efd701023fa096"
+      }
+    ],
+    "summary_ns": {
+      "before": {
+        "min": 13526033,
+        "median": 13754824,
+        "max": 13970783
+      },
+      "after": {
+        "min": 13211449,
+        "median": 13309450,
+        "max": 13753741
+      },
+      "peer": {
+        "min": 13795741,
+        "median": 14141949,
+        "max": 14192157
+      }
+    },
+    "python": "3.12.16",
+    "platform": "Linux-6.8.0-117-generic-x86_64-with-glibc2.41",
+    "binary_sha256": {
+      "before": "54d5a06fc619f8231a1495b1ea97d14bf43b391f0231d9738f12115a5183c7f3",
+      "after": "d458ad803d9dd8c26fa0d09d14b3e8482810a05f549f5300e564a2b1390f0dde"
+    }
+  }
+}

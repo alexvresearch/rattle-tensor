@@ -35,6 +35,14 @@ pub fn through_left(op: Binary, a: &Tensor, b: &Tensor, y: &Tensor, g: &Tensor) 
     }
     ensures told { tensor_specs.Told (specs.UnpassedPair a.now.shape b.now.shape y.now.shape (length g.now.values) a.now.shape) result }
 {
+    if let Binary::Add = op {
+        if a.same_shape(y) && g.same_shape(y) {
+            if !stretching::covers(a.shape(), y.shape()) { return Err(Error::Mismatch); }
+            if shapes::count(y.shape()).is_none() { return Err(Error::Shape); }
+            let right = match b.broadcast_to(y.shape().to_vec()) { Ok(it) => it, Err(error) => return Err(error) };
+            return g.sum_to(a.shape().to_vec());
+        }
+    }
     let left = match a.broadcast_to(y.shape().to_vec()) { Ok(it) => it, Err(error) => return Err(error) };
     let right = match b.broadcast_to(y.shape().to_vec()) { Ok(it) => it, Err(error) => return Err(error) };
     let count = left.data().len();
@@ -53,6 +61,14 @@ pub fn through_right(op: Binary, a: &Tensor, b: &Tensor, y: &Tensor, g: &Tensor)
     }
     ensures told { tensor_specs.Told (specs.UnpassedPair a.now.shape b.now.shape y.now.shape (length g.now.values) b.now.shape) result }
 {
+    if let Binary::Add = op {
+        if a.same_shape(y) && g.same_shape(y) {
+            if !stretching::covers(a.shape(), y.shape()) { return Err(Error::Mismatch); }
+            if shapes::count(y.shape()).is_none() { return Err(Error::Shape); }
+            let right = match b.broadcast_to(y.shape().to_vec()) { Ok(it) => it, Err(error) => return Err(error) };
+            return g.sum_to(b.shape().to_vec());
+        }
+    }
     let left = match a.broadcast_to(y.shape().to_vec()) { Ok(it) => it, Err(error) => return Err(error) };
     let right = match b.broadcast_to(y.shape().to_vec()) { Ok(it) => it, Err(error) => return Err(error) };
     let count = left.data().len();

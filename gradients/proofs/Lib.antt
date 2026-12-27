@@ -10,14 +10,72 @@ from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.tensors.specs.Faults use told-err, told-map, told-ok
 from Rattle.kernels.types use Mul
+from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
+from Rattle.stretching.specs.Covering use source-whole
+use Rattle.shapes.specs as shape_specs
 from Rattle.tensors.types use Error, Tensor
 from RattleGenerated.Prelude use None, Option, Some
 from native.List use get_elem?, get_elem?-eq-get_or, get_or, length
 from std.List use List
 from std.Logic use inl, inr
-from std.Path use refl, subst, ◌≡◌
+from std.Path use refl, subst, ◌≡◌, ◌∙◌, sym, ap
 
 pub ruleset default_tactic = (auto)
+
+-- Addition passes the incoming cells through unchanged on either side.
+-- The left operand already has the output shape, so it witnesses its own broadcast.
+same-spread : (a : Tensor) (shape : List ℕ) → shape ≡ a.shape → shape_specs.cells a.shape ≡ length a.values
+    → tensor_specs.Spread a.shape a.values shape a.values
+same-spread a shape is full =
+    subst (λ it. tensor_specs.Spread a.shape a.values it a.values) (sym is)
+      (sym full, λ index inside.
+        ap (λ it. kernel_specs.item a.values (shape_specs.place a.shape it)) (sym (source-whole a.shape index inside.0 inside.1)))
+
+pub through_left-returns-then-same_shape-clause-passed : goal.through_left-returns-then-same_shape-clause-passed-goal
+through_left-returns-then-same_shape-clause-passed known it is =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let y = known.args.y.now in
+    let g = known.args.g.now in
+    let right = known.in-Ok.field-0 in
+    let left-is = known.same_shape.ensures.value known.if-same_shape.is in
+    let change-is = known.same_shape-then-same_shape.ensures.value known.if-same_shape-then-same_shape.is in
+    let spread = known.broadcast_to.ensures.spread right known.in-Ok.is in
+    let right-is : right.shape ≡ y.shape =
+        spread.0 ∙ all_equal same-number _ _ known.to_vec.ensures.value ∙ known.shape-then-same_shape-3.ensures.value in
+    let summed = known.sum_to.ensures.summed it is in
+    let shape : it.shape ≡ a.shape =
+        summed.0 ∙ all_equal same-number _ _ known.to_vec-then-same_shape.ensures.value ∙ known.shape-then-same_shape-4.ensures.value in
+    let long = sym known.ranges.g-invariant.full ∙ ap shape_specs.cells (sym change-is ∙ left-is) ∙ known.ranges.a-invariant.full in
+    (shape, (a.values, right.values, g.values,
+      same-spread a y.shape left-is known.ranges.a-invariant.full,
+      subst (λ to. tensor_specs.Spread b.shape b.values to right.values) right-is spread.1,
+      (long, λ i less. ap (λ op. slope_specs.backs_left op a.values right.values g.values i) (sym known.in-Add.is)),
+      subst (λ to. tensor_specs.Summed to g.values a.shape it.values) (sym change-is)
+        (subst (λ to. tensor_specs.Summed g.shape g.values to it.values) shape summed.1)))
+
+pub through_right-returns-then-same_shape-clause-passed : goal.through_right-returns-then-same_shape-clause-passed-goal
+through_right-returns-then-same_shape-clause-passed known it is =
+    let a = known.args.a.now in
+    let b = known.args.b.now in
+    let y = known.args.y.now in
+    let g = known.args.g.now in
+    let right = known.in-Ok.field-0 in
+    let left-is = known.same_shape.ensures.value known.if-same_shape.is in
+    let change-is = known.same_shape-then-same_shape.ensures.value known.if-same_shape-then-same_shape.is in
+    let spread = known.broadcast_to.ensures.spread right known.in-Ok.is in
+    let right-is : right.shape ≡ y.shape =
+        spread.0 ∙ all_equal same-number _ _ known.to_vec.ensures.value ∙ known.shape-then-same_shape-3.ensures.value in
+    let summed = known.sum_to.ensures.summed it is in
+    let shape : it.shape ≡ b.shape =
+        summed.0 ∙ all_equal same-number _ _ known.to_vec-then-same_shape.ensures.value ∙ known.shape-then-same_shape-4.ensures.value in
+    let long = sym known.ranges.g-invariant.full ∙ ap shape_specs.cells (sym change-is ∙ left-is) ∙ known.ranges.a-invariant.full in
+    (shape, (a.values, right.values, g.values,
+      same-spread a y.shape left-is known.ranges.a-invariant.full,
+      subst (λ to. tensor_specs.Spread b.shape b.values to right.values) right-is spread.1,
+      (long, λ i less. ap (λ op. slope_specs.backs_right op a.values right.values y.values g.values i) (sym known.in-Add.is)),
+      subst (λ to. tensor_specs.Summed to g.values b.shape it.values) (sym change-is)
+        (subst (λ to. tensor_specs.Summed g.shape g.values to it.values) shape summed.1)))
 
 -- The length that a shape has at an axis.
 found : (own shape : List ℕ) (axis size : ℕ) → own ≡ shape → get_elem? own axis ≡ Some size → axis < length shape

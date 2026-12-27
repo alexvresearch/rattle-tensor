@@ -1,5 +1,7 @@
 # Training a spectrum classifier
 
+[Latest comparison · Reducing broadcast gradients](workload-bias.md)
+
 One sample is one CPU minibatch update on 2,048 synthetic spectra. Each row
 has 128 noisy bins. One of 16 bands of eight bins carries an added unit signal.
 The target is the band's one-hot label. The classes occur equally often.
