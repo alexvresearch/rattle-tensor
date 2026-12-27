@@ -1,0 +1,120 @@
+{
+  "workload": {
+    "peer": "NumPy",
+    "version": "2.5.5",
+    "rows": 2048,
+    "layers": [
+      128,
+      128,
+      16
+    ],
+    "dtype": "float64",
+    "loss": "mean cross entropy",
+    "sgd_rate": 0.05
+  },
+  "check": {
+    "cells": 37153,
+    "max_abs_error": 4.440892098500626e-16
+  },
+  "samples": [
+    {
+      "first": "rattle",
+      "rattle_ns": 14034918,
+      "peer_ns": 13911169,
+      "check": {
+        "cells": 37153,
+        "max_abs_error": 4.440892098500626e-16
+      }
+    },
+    {
+      "first": "peer",
+      "rattle_ns": 13447211,
+      "peer_ns": 14447500,
+      "check": {
+        "cells": 37153,
+        "max_abs_error": 4.440892098500626e-16
+      }
+    },
+    {
+      "first": "rattle",
+      "rattle_ns": 13866711,
+      "peer_ns": 14573292,
+      "check": {
+        "cells": 37153,
+        "max_abs_error": 4.440892098500626e-16
+      }
+    },
+    {
+      "first": "peer",
+      "rattle_ns": 13999127,
+      "peer_ns": 14642167,
+      "check": {
+        "cells": 37153,
+        "max_abs_error": 4.440892098500626e-16
+      }
+    },
+    {
+      "first": "rattle",
+      "rattle_ns": 13946418,
+      "peer_ns": 14082793,
+      "check": {
+        "cells": 37153,
+        "max_abs_error": 4.440892098500626e-16
+      }
+    },
+    {
+      "first": "peer",
+      "rattle_ns": 13789794,
+      "peer_ns": 14155126,
+      "check": {
+        "cells": 37153,
+        "max_abs_error": 4.440892098500626e-16
+      }
+    },
+    {
+      "first": "rattle",
+      "rattle_ns": 14441001,
+      "peer_ns": 14228334,
+      "check": {
+        "cells": 37153,
+        "max_abs_error": 4.440892098500626e-16
+      }
+    }
+  ],
+  "summary_ns": {
+    "rattle": {
+      "min": 13447211,
+      "median": 13946418,
+      "max": 14441001
+    },
+    "peer": {
+      "min": 13911169,
+      "median": 14228334,
+      "max": 14642167
+    }
+  },
+  "python": "3.12.16",
+  "platform": "Linux-6.8.0-117-generic-x86_64-with-glibc2.41",
+  "binary_sha256": "54d5a06fc619f8231a1495b1ea97d14bf43b391f0231d9738f12115a5183c7f3",
+  "run": {
+    "date_utc": "2026-12-27",
+    "library_base": "81ad85b6f94b22ff7172b9df257404146d5e9493",
+    "rattle_image": "ghcr.io/rattle-tools/rattle@sha256:63a26ab8cb51849f2247d9e47f4b2af3a6fcb786e558e908f761bcdba9cdddc8",
+    "runner_image": "python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14",
+    "host": "Apple M4 Pro",
+    "vm": "Linux aarch64, 8 vCPUs, translated linux/amd64 containers",
+    "rattle_flags": [
+      "--unproved",
+      "-O3"
+    ],
+    "blas_threads": 1,
+    "warmups_per_sample": 1,
+    "source_sha256": {
+      "run": "df7daeebaccc2d8dd4ae694276d1aa689ff10052ab7f71fc7e819d6285543b13",
+      "toolchain.sh": "a07b479df572ef9b520f07934979d92b6101fa49d81f653712dbc98cc4a78fd0",
+      "benches/workload.rt": "da61d47a2e04f6fea7dfc8b07b3e4fc04da9fa1226b1d723b72fd81c9827a269",
+      "benches/workload.py": "c9303dd5662cc54c6d8186093ca0b43fdef8c3192fca109d5d023eaf06fc0668",
+      "benches/measure.py": "c7ba3fb14bb4bba737e717cf7ef335da4e20ec44b598bf70b332e0643f4d12de"
+    }
+  }
+}

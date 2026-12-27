@@ -1,0 +1,59 @@
+//! A minibatch of synthetic spectra, one active band per spectrum.
+use std::hint::black_box;
+use std::time::Instant;
+use tensor::{cross_entropy, dense, descent, Tape, Tensor, Unary};
+
+fn noise(i: usize) -> f64 {
+    let n = (i * 7919 + 17) % 1000003;
+    ((n * n) % 1000003) as f64 / 500001.5 - 1.0
+}
+
+fn matrix(rows: usize, cols: usize, offset: usize) -> Tensor {
+    let cells = (0..rows * cols).map(|i| noise(offset + i) * 0.125).collect();
+    Tensor::new(vec![rows, cols], cells).unwrap()
+}
+
+fn step(x: &Tensor, target: &Tensor, weights: &[Tensor]) -> Vec<Tensor> {
+    let mut tape = Tape::new();
+    let p: Vec<usize> = weights.iter().map(|w| tape.input(w.clone())).collect();
+    let input = tape.constant(x.clone());
+    let want = tape.constant(target.clone());
+    let hidden = dense(&mut tape, input, p[0], p[1], 1).unwrap();
+    let hidden = tape.map(Unary::Tanh, hidden).unwrap();
+    let scores = dense(&mut tape, hidden, p[2], p[3], 1).unwrap();
+    let loss = cross_entropy(&mut tape, scores, want).unwrap();
+    let mut grads = tape.backward(loss, 1).unwrap();
+
+    let mut result = vec![tape.value(loss).unwrap().clone()];
+    for (i, w) in weights.iter().enumerate() {
+        let grad = grads[p[i]].take().unwrap();
+        let updated = descent(w, &grad, 0.05).unwrap();
+        result.push(grad);
+        result.push(updated);
+    }
+    result
+}
+
+fn main() {
+    let rows = 2048usize;
+    let features = (0..rows * 128).map(|i| {
+        let signal = if i % 128 / 8 == i / 128 % 16 { 1.0 } else { 0.0 };
+        noise(i) + signal
+    }).collect();
+    let labels = (0..rows * 16).map(|i| if i % 16 == i / 16 % 16 { 1.0 } else { 0.0 }).collect();
+    let x = Tensor::new(vec![rows, 128], features).unwrap();
+    let target = Tensor::new(vec![rows, 16], labels).unwrap();
+    let weights = [
+        matrix(128, 128, 300000), matrix(1, 128, 400000),
+        matrix(128, 16, 500000), matrix(1, 16, 600000),
+    ];
+
+    black_box(step(&x, &target, &weights));
+    let start = Instant::now();
+    let result = black_box(step(&x, &target, &weights));
+    println!("{}", start.elapsed().as_nanos());
+    for value in &result {
+        println!("{:?}", value.shape());
+        println!("{:?}", value.data());
+    }
+}

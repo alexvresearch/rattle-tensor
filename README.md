@@ -395,6 +395,9 @@ up to three times as fast as 0.3.0, which started its threads for each call.
 Run `./run bench` with `matmul`, `solving`, `elementwise`, `functions`, `axes`, `moves`, `in_place`, `stacks`, `gradients`, `images` or `optimizers` for this library's
 times, and the Python files in [`benches`](benches) for NumPy's.
 
+[Compare a complete classifier training step with NumPy](benches/workload.md),
+including the loss, gradients and parameter update.
+
 ## Contributing
 
 Ask [usage questions](https://github.com/alexvresearch/rattle-tensor/discussions),

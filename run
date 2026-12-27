@@ -29,6 +29,7 @@ compile() {
 
 case "${1-example}" in
     example) compile examples/quickstart.rt ;;
+    build-workload) compile benches/workload.rt release ;;
     bench)
         compile "benches/${2-matmul}.rt" release |
             with_rattle sh -c 'cat >"$PWD/app"; chmod +x "$PWD/app"; exec "$PWD/app"'
@@ -75,5 +76,5 @@ case "${1-example}" in
         ;;
     check) ./run test; ./run example; exec ./run prove ;;
     *.rt) compile "$1" ;;
-    *) echo "usage: ./run [example|test|bench [matmul|solving|elementwise|functions|axes|moves|in_place|stacks|gradients|images|optimizers]|prove|check|examples/file.rt]" >&2; exit 2 ;;
+    *) echo "usage: ./run [example|test|build-workload|bench [matmul|solving|elementwise|functions|axes|moves|in_place|stacks|gradients|images|optimizers]|prove|check|examples/file.rt]" >&2; exit 2 ;;
 esac
