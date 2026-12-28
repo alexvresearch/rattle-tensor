@@ -63,6 +63,7 @@ operation is proved as it is added.
 | Differentiate a loss using both singular vector bases and the values | [`Tape::svd`](examples/svd_loss.rt) (main) |
 | Record eigenvectors and differentiate through them | [`Tape::eigenvectors`](examples/eigenvector_gradient.rt) (main) |
 | Restore trained weights and bias by name | [`Parameters`](examples/restore.rt) (main) |
+| Resume Adam at a batch boundary | [`AdamModel` and `Epoch::resume`](examples/resume.rt) (main) |
 | Train or evaluate in ordered batches | [`Epoch::run`](examples/fit.rt) (main) |
 | Record a dense layer, layer normalization or a loss | `dense`, `layer_norm`, `mean_squares`, `cross_entropy` |
 | Record a convolution or pooling over images | `conv2d`, `max_pool2d`, `mean_pool2d`, `pad`, `flatten` |

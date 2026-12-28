@@ -11,7 +11,7 @@ solving tensors,matrices,pivots,singular,spectra
 gradients kernels,shapes,slopes,solving,stretching,tensors,workers
 tapes gradients,kernels,shapes,slopes,solving,stretching,tensors,workers
 optimizers kernels,shapes,stretching,tensors,workers
-layers gradients,kernels,shapes,slopes,stretching,tapes,tensors,workers'
+layers gradients,kernels,optimizers,shapes,slopes,stretching,tapes,tensors,workers'
 
 names=$(echo "$crates" | cut -d' ' -f1)
 sources=$(for name in $names; do echo "$name/src"; done)

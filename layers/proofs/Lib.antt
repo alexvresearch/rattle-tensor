@@ -15,6 +15,8 @@ use Rattle.tensors.specs as tensor_specs
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.kernels.types use Add, Div, Exp, fold-Fold as Fold, Largest, Ln, Mul, Sqrt, Sub, Sum
 from Rattle.tapes.types use Along, Cells, Fixed, Pads, Pairs, Peaks, Product, Repeated, Shaped, Step, Tape, Turned, Views
+from Rattle.layers.types use AdamModel
+from Rattle.optimizers.types use Adam
 from Rattle.shapes.specs use cells, place
 from Rattle.shapes.specs.Places use place-inside
 from Rattle.tensors.specs use Folded, Restored, Steps, Swapped, Windowed
@@ -2862,3 +2864,41 @@ same_name-returns known _ =
     let long-2 = known.len-2.ensures.value in
     same-lists known.args.a.now known.args.b.now (omega only (equal, long, long-2))
       (λ i less. known.loop-k.invariant.equal i (omega only (less, test, end)))
+
+pub same_axes-returns : goal.same_axes-returns-goal
+same_axes-returns known _ =
+    let test = known.loop-k-test.is in
+    let end = known.len-3.ensures.value in
+    let equal = known.if-len-len.is in
+    let long = known.len.ensures.value in
+    let long-2 = known.len-2.ensures.value in
+    same-lists known.args.a.now known.args.b.now (omega only (equal, long, long-2))
+      (λ i less. known.loop-k.invariant.equal i (omega only (less, test, end)))
+
+-- ---- A rejected step changes nothing
+
+-- Putting an item back where it was changes nothing.
+put-back : {A : Type 0} (list : List A) (i : ℕ) (x : A) → get_elem? list i ≡ Some x → set list i x ≡ list
+put-back [] _ _ at = absurd (grind only at)
+put-back (y ∷ rest) zero x at = grind only at
+put-back (y ∷ rest) (suc i) x at = ap (λ it. y ∷ it) (put-back rest i x at)
+
+same-tensor : (a b : Tensor) → a.shape ≡ b.shape → a.values ≡ b.values → a ≡ b
+same-tensor a b shapes values = ap₂ {C = Tensor} (λ shape list. record { shape = shape; values = list; }) shapes values
+
+abbrev model-of : specs.Entries → List Adam → AdamModel
+model-of entries slots = record { parameters = record { entries = entries; }; slots = slots; }
+
+pub impl-AdamModel-step-returns-clause-kept : goal.impl-AdamModel-step-returns-clause-kept-goal
+impl-AdamModel-step-returns-clause-kept known error is =
+    let i = known.in-Some.field-0 in
+    let kept = known.step_in_place.ensures.kept error is in
+    let pair = known.element-value-2.value in
+    let weight = same-tensor known.borrow-weight.new pair.1 known.step_in_place.ensures.shape kept.0 in
+    let entries = sym known.deref_mut-weight.ensures.after ∙ known.end-value
+      ∙ ap (λ it. set known.deref_mut-weight.result.old i (pair.0, it)) weight
+      ∙ put-back known.deref_mut-weight.result.old i pair known.element-value-2.is ∙ known.deref_mut-weight.ensures.before in
+    let slots = sym known.deref_mut.ensures.after ∙ known.end-value-2
+      ∙ ap (set known.deref_mut.result.old i) kept.1
+      ∙ put-back known.deref_mut.result.old i known.element-value-3.value known.element-value-3.is ∙ known.deref_mut.ensures.before in
+    known.end-self ∙ ap₂ model-of entries slots

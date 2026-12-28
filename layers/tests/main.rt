@@ -1,4 +1,4 @@
-use layers::{Epoch, Parameters, conv2d, cross_entropy, dense, flatten, layer_norm, matmul_broadcast, matmul_broadcast_on_tape, matmul_shared, max_pool2d, mean_pool2d, mean_squares, pad, random, softmax};
+use layers::{AdamModel, Epoch, Parameters, conv2d, cross_entropy, dense, flatten, layer_norm, matmul_broadcast, matmul_broadcast_on_tape, matmul_shared, max_pool2d, mean_pool2d, mean_squares, pad, random, softmax};
 use tapes::Tape;
 use tensors::{Binary, Error, Tensor, Unary};
 
@@ -215,6 +215,7 @@ fn pools() {
 }
 
 fn main() {
+    adam_restart();
     parameters();
     epochs();
     replay_epochs();
@@ -596,4 +597,88 @@ fn parameters() {
     assert_eq!(model.get(b"layer.b"), Some(&bias));
     model.restore(old).unwrap();
     assert_eq!(model.get(b"layer"), Some(&weight));
+}
+
+fn adam_model(rate: f64, reverse: bool) -> AdamModel {
+    let mut model = AdamModel::new();
+    let bias = Tensor::new(vec![1], vec![0.0]).unwrap();
+    let weight = table(2, 1, vec![1.0, -1.0]);
+    if reverse {
+        model.insert(b"bias", bias, rate).unwrap();
+        model.insert(b"weight", weight, rate).unwrap();
+    } else {
+        model.insert(b"weight", weight, rate).unwrap();
+        model.insert(b"bias", bias, rate).unwrap();
+    }
+    model
+}
+
+fn adam_update(model: &mut AdamModel, n: usize) {
+    model.step(b"weight", &numbers_for_step(n), 1).unwrap();
+    model.step(b"bias", &Tensor::new(vec![1], vec![0.5 - n as f64]).unwrap(), 1).unwrap();
+}
+
+fn numbers_for_step(n: usize) -> Tensor {
+    table(2, 1, vec![n as f64 - 1.5, n as f64 + 0.5])
+}
+
+fn adam_restart() {
+    let x = table(5, 2, vec![0.0; 10]);
+    let y = table(5, 1, vec![0.0; 5]);
+    let mut epoch = Epoch::new(&x, &y, 2).unwrap();
+    let mut model = adam_model(0.03, false);
+    for i in 0..2 {
+        adam_update(&mut model, i);
+        epoch.record((i + 1) as f64).unwrap();
+    }
+    let saved = epoch.checkpoint(model.clone());
+    let mut resumed = adam_model(0.9, true);
+    let mut next = Epoch::new(&x, &y, 2).unwrap();
+    next.resume(&mut resumed, saved.clone()).unwrap();
+    assert_eq!(next.seen(), 4);
+    assert_eq!(next.batch().unwrap(), epoch.batch().unwrap());
+    next.record(9.0).unwrap();
+    assert_eq!(next.mean(), Ok(3.0));
+
+    // A fresh optimizer at exactly the same parameters should diverge.
+    let mut fresh = AdamModel::new();
+    fresh.insert(b"weight", model.parameters().get(b"weight").unwrap().clone(), 0.03).unwrap();
+    fresh.step(b"weight", &numbers_for_step(2), 1).unwrap();
+    for i in 2..6 {
+        adam_update(&mut model, i);
+        adam_update(&mut resumed, i);
+        for name in [b"weight".as_slice(), b"bias".as_slice()] {
+            assert_eq!(model.parameters().get(name), resumed.parameters().get(name));
+        }
+        if i == 2 { assert_ne!(fresh.parameters().get(b"weight"), model.parameters().get(b"weight")); }
+    }
+
+    let mut current = adam_model(0.02, true);
+    adam_update(&mut current, 0);
+    let mut control = current.clone();
+    let wrong = table(1, 2, vec![1.0, 2.0]);
+    assert_eq!(current.step(b"weight", &wrong, 1), Err(Error::Mismatch));
+    assert_eq!(current.step(b"absent", &wrong, 1), Err(Error::Mismatch));
+    assert_eq!(current.insert(b"weight", wrong.clone(), 0.1), Err(Error::Mismatch));
+    let mut wrong_model = AdamModel::new();
+    wrong_model.insert(b"weight", wrong, 0.1).unwrap();
+    wrong_model.insert(b"bias", Tensor::new(vec![1], vec![2.0]).unwrap(), 0.1).unwrap();
+    let mut pending = Epoch::new(&x, &y, 2).unwrap();
+    pending.record(11.0).unwrap();
+    for incompatible in [epoch.checkpoint(wrong_model), epoch.checkpoint(AdamModel::new())] {
+        assert_eq!(pending.resume(&mut current, incompatible), Err(Error::Mismatch));
+        assert_eq!(pending.seen(), 2);
+    }
+    pending.record(2.0).unwrap();
+    pending.record(1.0).unwrap();
+    assert_eq!(pending.mean(), Ok(5.4));
+    let mut different_size = Epoch::new(&x, &y, 3).unwrap();
+    assert_eq!(different_size.resume(&mut current, saved.clone()), Err(Error::Mismatch));
+    let mut different_axes = Epoch::new(&y, &x, 2).unwrap();
+    assert_eq!(different_axes.resume(&mut current, saved), Err(Error::Mismatch));
+    assert_eq!(different_axes.seen(), 0);
+    adam_update(&mut current, 1);
+    adam_update(&mut control, 1);
+    assert_eq!(current.parameters().get(b"weight"), control.parameters().get(b"weight"));
+    assert_eq!(current.parameters().get(b"bias"), control.parameters().get(b"bias"));
 }

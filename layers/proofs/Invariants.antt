@@ -49,3 +49,11 @@ impl-Parameters-fits = record {
     fits : specs.Fits now.self.now.entries now.other.now.entries now.i;
   };
 }
+
+abbrev pub same_axes : goal.same_axes-given {0}
+same_axes = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ length now.a.now;
+    equal : (i : ℕ) → i < now.k → get_elem? now.b.now i ≡ get_elem? now.a.now i;
+  };
+}

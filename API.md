@@ -401,8 +401,9 @@ quadratic time in the number of tensors.
 **This snapshot covers model parameters only.** Use it to recover a
 model for prediction. Exact training continuation also needs matching
 optimizer state, epoch progress and any other caller state. Keep those
-separately. When restarting with fresh optimizer state, construct new
-optimizers from the restored tensors.
+separately or use an [Adam checkpoint](#resuming-adam-main). When
+restarting with fresh optimizer state, construct new optimizers from
+the restored tensors.
 
 ## Ordered batches (main)
 
@@ -448,6 +449,35 @@ Before retrying, restore any changes that should happen only once.
 Use `batch` and `record` directly when an update needs to wait for loss
 validation. For proved callers, the callback must accept all arguments
 and exclude panics. Its postcondition describes the changes to its state.
+
+## Resuming Adam (main)
+
+The [resume example](examples/resume.rt) pauses after four rows, moves
+the trained model into a checkpoint, then finishes the last batch in a
+new epoch. It checks the resulting weight and mean against an uninterrupted
+run.
+
+| Call | Result |
+| --- | --- |
+| `AdamModel::new()` | Start an empty model. |
+| `model.insert(name, tensor, rate)` | Register a nonempty, unique byte name and start a separate Adam optimizer for that tensor. |
+| `model.parameters()` | Borrow the [named tensors](#named-parameters-main) for prediction or recording on a tape. |
+| `model.step(name, &gradient, threads)` | Update one tensor and its Adam history. An unknown name or a different gradient shape gives `Error::Mismatch` without an update. |
+| `epoch.checkpoint(model)` | Move the model into an owned in-memory `AdamCheckpoint`. Pass `model.clone()` to keep training the current model. |
+| `epoch.resume(&mut model, saved)` | Consume the checkpoint. Restore the model, row position and weighted loss total together. |
+
+Save at a successful batch boundary, after both the parameter updates
+and the batch loss have been recorded. To resume, register the expected
+parameters and construct an epoch over the **same data in the same order**.
+The input and target shapes, batch size, parameter names and full parameter
+shapes must match. Otherwise `resume` returns `Error::Mismatch` and leaves
+both the epoch and model unchanged. Parameter registration order may differ.
+
+The checkpoint restores the saved learning rates, both moment estimates
+and the two accumulated decay factors used for Adam's bias correction.
+It contains no dataset, random generator, shuffle order or other callback
+state. Equal shapes cannot detect changed data. Keep any such state
+separately. The checkpoint has no file encoding.
 
 ## Optimizers
 

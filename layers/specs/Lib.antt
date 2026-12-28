@@ -3,7 +3,9 @@ from Rattle.kernels.types use Add, Binary, Div, Exp, Largest, Ln, Mul, Sqrt, Sub
 from Rattle.tapes.specs use
     Adds, Combines, Maps, Multiplies, MultipliesEach, Picks, Reads, Recorded, Repeats, Reshapes, Turns, Unadds, Uncombines, Unmapped, Unmultiplies, UnmultipliesEach, Unrepeats, Unreshapes, Unslices,
     Unturns, Ununslices, Unwindows, Windows
-from Rattle.layers.types use Epoch
+from Rattle.layers.types use AdamCheckpoint, AdamModel, Epoch
+from Rattle.optimizers.types use Adam
+from Rattle.optimizers.specs use Adapted
 from RattleOwnership.References use MutValue
 from Rattle.tapes.types use Along, Cells, Fixed, Matrices, Pads, Pairs, Peaks, Product, Repeated, Shaped, Step, Tape, Turned, Views
 from Rattle.tensors.specs use Products, Spread, UnmultipliedEach, Unspread, After, Sliced, Unsliced, Combined, Counts, Folded, Folds, Passes, Steps, Unfolded, Unless
@@ -12,12 +14,12 @@ from Rattle.tensors.types use Error, Mismatch, NonFinite, Shape, Tensor
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from RattleIeee.Arithmetic use add, div, mul, sub
 from RattleIeee.Bits use of_bits
-from Rattle.kernels.specs use Mapped, chain, item, listed, number, total
+from Rattle.kernels.specs use Mapped, chain, item, listed, none, number, one, total
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64, neg
 from RattleIntegers.Integer use pos
-from native.List use drop, get_elem?, get_or, length, set, take
+from native.List use drop, get_elem?, get_or, length, replicate, set, take
 from native.Bool use ltb
 from std.Bool use cond
 from RattleIeee.Compare use le
@@ -685,3 +687,39 @@ abbrev pub Unrestored : Entries → Entries → Option Error → Type 0
 Unrestored a b fault =
     ((Conflict a b ⊎ Conflict b a) × (fault ≡ Some Mismatch))
       ⊎ (Compatible a b × (fault ≡ None))
+
+abbrev pub Started : List Adam → List Adam → Tensor → Float → Type 0
+Started old new value rate =
+    (slot : Adam) × (new ≡ old ++ slot ∷ []) × (slot.rate ≡ rate)
+      × (slot.kept ≡ one) × (slot.kept_squares ≡ one)
+      × (slot.means ≡ replicate (length value.values) none)
+      × (slot.squares ≡ replicate (length value.values) none)
+
+abbrev pub Trained : AdamModel → AdamModel → List ℕ → Tensor → Type 0
+Trained old new name g =
+    (i : ℕ) × (weight next : Tensor) × (before after : Adam)
+      × AtName old.parameters.entries name i
+      × (get_elem? old.parameters.entries i ≡ Some (name, weight)) × (get_elem? old.slots i ≡ Some before)
+      × (g.shape ≡ weight.shape) × (next.shape ≡ weight.shape)
+      × Adapted weight.values g.values before after next.values
+      × (new.slots ≡ set old.slots i after)
+      × (new.parameters.entries ≡ set old.parameters.entries i (name, next))
+
+abbrev pub Untrained : AdamModel → List ℕ → Tensor → Option Error → Type 0
+Untrained model name g fault =
+    (Wrong model.parameters.entries name g.shape × (fault ≡ Some Mismatch))
+      ⊎ ((i : ℕ) × (weight : Tensor) × (slot : Adam)
+          × AtName model.parameters.entries name i
+          × (get_elem? model.parameters.entries i ≡ Some (name, weight))
+          × (get_elem? model.slots i ≡ Some slot) × (g.shape ≡ weight.shape)
+          × Unless ((length g.values ≡ length weight.values) × (length slot.means ≡ length weight.values)
+                    × (length slot.squares ≡ length weight.values)) Mismatch Passes fault)
+
+abbrev pub Ready : Epoch → AdamCheckpoint → Type 0
+Ready epoch saved =
+    (epoch.rows ≡ saved.rows) × (epoch.size ≡ saved.size)
+      × (epoch.inputs.now.shape ≡ saved.inputs) × (epoch.targets.now.shape ≡ saved.targets)
+
+abbrev pub Unresumed : Epoch → AdamModel → AdamCheckpoint → Option Error → Type 0
+Unresumed epoch model saved =
+    Unless (Ready epoch saved) Mismatch (Unrestored model.parameters.entries saved.model.parameters.entries)

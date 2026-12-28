@@ -7,6 +7,7 @@ use kernels::{Binary, Fold, Unary};
 use std::num::casts::FloatCast;
 use std::num::MaybeNan;
 use tapes::Tape;
+use optimizers::Adam;
 use tensors::{Error, Tensor};
 
 ghost { use Rattle.kernels.specs as kernel_specs };
@@ -728,6 +729,124 @@ impl Parameters {
 }
 
 fn same_name(a: &[u8], b: &[u8]) -> bool
+    ensures value { result ≡ true → b.now ≡ a.now }
+    ensures told { result ≡ false → b.now ≡ a.now → ⊥ }
+{
+    if a.len() != b.len() { return false; }
+    let mut k = 0usize;
+    while k < a.len() {
+        if a[k] != b[k] { return false; }
+        k += 1;
+    }
+    true
+}
+
+/// Named parameters with a separate Adam history for each tensor.
+#[derive(Clone, Debug, Drop)]
+pub struct AdamModel {
+    parameters: Parameters,
+    slots: Vec<Adam>,
+    ghost aligned: { length parameters.entries ≡ length slots },
+}
+
+impl AdamModel {
+    pub fn new() -> Self
+        ensures { (result.parameters.entries ≡ []) × (result.slots ≡ []) }
+    { Self { parameters: Parameters::new(), slots: Vec::new() } }
+
+    /// Read the current tensors without detaching them from their histories.
+    pub fn parameters(&self) -> &Parameters
+        ensures { result.now ≡ self.now.parameters }
+    { &self.parameters }
+
+    /// Start one parameter with its own rate and zero moment estimates.
+    pub fn insert(&mut self, name: &[u8], value: Tensor, rate: f64) -> Result<(), Error>
+        ensures added {
+            (it : _) → result ≡ Ok it → (0 < length name.now) × specs.Absent self.old.parameters.entries name.now
+              × (self.new.parameters.entries ≡ self.old.parameters.entries ++ (name.now, «value») ∷ [])
+              × specs.Started self.old.slots self.new.slots «value» rate
+        }
+        ensures told { tensor_specs.Told (specs.Unregistered self.old.parameters.entries name.now) result }
+        ensures kept { (error : _) → result ≡ Err error → self.new ≡ self.old }
+    {
+        let slot = Adam::new(&value, rate);
+        if let Err(error) = self.parameters.insert(name, value) { return Err(error); }
+        self.slots.push(slot);
+        Ok(())
+    }
+
+    /// Apply the gradient to this parameter alone. Require its full shape.
+    pub fn step(&mut self, name: &[u8], gradient: &Tensor, threads: usize) -> Result<(), Error>
+        ensures moved { (it : _) → result ≡ Ok it → specs.Trained self.old self.new name.now gradient.now }
+        ensures told { tensor_specs.Told (specs.Untrained self.old name.now gradient.now) result }
+        ensures kept { (error : _) → result ≡ Err error → self.new ≡ self.old }
+    {
+        let Some(i) = self.parameters.index(name) else { return Err(Error::Mismatch); };
+        if !self.parameters.entries[i].1.same_shape(gradient) { return Err(Error::Mismatch); }
+        let weight = &mut self.parameters.entries[i].1;
+        self.slots[i].step_in_place(weight, gradient, threads)
+    }
+}
+
+/// In-memory training state at a batch boundary. The dataset stays with
+/// the caller. Resume with the same data in its original order.
+#[derive(Clone, Debug, Drop)]
+pub struct AdamCheckpoint {
+    model: AdamModel,
+    inputs: Vec<usize>,
+    targets: Vec<usize>,
+    rows: usize,
+    size: usize,
+    seen: usize,
+    total: f64,
+    ghost inside: { seen ≤ rows },
+}
+
+impl<'a> Epoch<'a> {
+    /// Move the model and its Adam histories into an owned checkpoint.
+    pub fn checkpoint(&self, model: AdamModel) -> AdamCheckpoint
+        ensures saved {
+            (result.model ≡ «model») × (result.inputs ≡ self.now.inputs.now.shape)
+              × (result.targets ≡ self.now.targets.now.shape) × (result.rows ≡ self.now.rows)
+              × (result.size ≡ self.now.size) × (result.seen ≡ self.now.seen) × (result.total ≡ self.now.total)
+        }
+    {
+        AdamCheckpoint {
+            model, inputs: self.inputs.shape().to_vec(), targets: self.targets.shape().to_vec(),
+            rows: self.rows, size: self.size, seen: self.seen, total: self.total,
+        }
+    }
+
+    /// Restore all parameters, rates, moments, bias corrections and epoch
+    /// progress together. On error neither the model nor the epoch changes.
+    pub fn resume(&mut self, model: &mut AdamModel, saved: AdamCheckpoint) -> Result<(), Error>
+        ensures restored {
+            (it : _) → result ≡ Ok it → specs.Ready self.old «saved»
+              × specs.Compatible model.old.parameters.entries «saved».model.parameters.entries
+              × (model.new ≡ «saved».model) × (self.new.seen ≡ «saved».seen) × (self.new.total ≡ «saved».total)
+        }
+        ensures data {
+            (self.new.inputs.now ≡ self.old.inputs.now) × (self.new.targets.now ≡ self.old.targets.now)
+              × (self.new.size ≡ self.old.size) × (self.new.rows ≡ self.old.rows)
+        }
+        ensures kept { (error : _) → result ≡ Err error → (self.new ≡ self.old) × (model.new ≡ model.old) }
+        ensures told { tensor_specs.Told (specs.Unresumed self.old model.old «saved») result }
+    {
+        if self.rows != saved.rows || self.size != saved.size { return Err(Error::Mismatch); }
+        if !same_axes(self.inputs.shape(), &saved.inputs) || !same_axes(self.targets.shape(), &saved.targets) {
+            return Err(Error::Mismatch);
+        }
+        if !model.parameters.fits(&saved.model.parameters) || !saved.model.parameters.fits(&model.parameters) {
+            return Err(Error::Mismatch);
+        }
+        self.seen = saved.seen;
+        self.total = saved.total;
+        *model = saved.model;
+        Ok(())
+    }
+}
+
+fn same_axes(a: &[usize], b: &[usize]) -> bool
     ensures value { result ≡ true → b.now ≡ a.now }
     ensures told { result ≡ false → b.now ≡ a.now → ⊥ }
 {

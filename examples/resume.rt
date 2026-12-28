@@ -1,0 +1,43 @@
+//! Resume Adam after two batches and compare the last update with a continuous run.
+use tensor::{AdamModel, Epoch, Error, Tape, Tensor, mean_squares};
+
+fn model() -> Result<AdamModel, Error> {
+    let mut model = AdamModel::new();
+    model.insert(b"slope", Tensor::new(vec![1, 1], vec![0.0])?, 0.1)?;
+    Ok(model)
+}
+
+fn train(model: &mut AdamModel, x: Tensor, y: Tensor) -> Result<f64, Error> {
+    let mut tape = Tape::new();
+    let x = tape.constant(x);
+    let w = tape.input(model.parameters().get(b"slope").unwrap().clone());
+    let prediction = tape.matmul(x, w, 1)?;
+    let target = tape.constant(y);
+    let loss = mean_squares(&mut tape, prediction, target)?;
+    let grads = tape.backward(loss, 1)?;
+    model.step(b"slope", grads[w].as_ref().unwrap(), 1)?;
+    Ok(tape.value(loss).unwrap().data()[0])
+}
+
+fn main() -> Result<(), Error> {
+    let x = Tensor::new(vec![5, 1], vec![-1.0, -0.5, 0.0, 0.5, 1.0])?;
+    let y = Tensor::new(vec![5, 1], vec![-2.0, -1.0, 0.0, 1.0, 2.0])?;
+    let step = |m: &mut AdamModel, _: usize, a: Tensor, b: Tensor| Ok((train(m, a, b)?, true));
+    let mut continuous = model()?;
+    let expected = Epoch::new(&x, &y, 2)?.run(&mut continuous, &step)?;
+
+    let mut first = model()?;
+    let mut epoch = Epoch::new(&x, &y, 2)?;
+    epoch.run(&mut first, &|m: &mut AdamModel, row, a, b| Ok((train(m, a, b)?, row == 0)))?;
+    let saved = epoch.checkpoint(first);
+    let mut resumed = model()?;
+    let mut rest = Epoch::new(&x, &y, 2)?;
+    rest.resume(&mut resumed, saved)?;
+    assert_eq!(rest.seen(), 4);
+    assert_eq!(rest.run(&mut resumed, &step)?, expected);
+    let slope = resumed.parameters().get(b"slope").unwrap();
+    assert_eq!(Some(slope), continuous.parameters().get(b"slope"));
+    println!("resumed slope = {:.6}", slope.data()[0]);
+    println!("mean squared error = {:.6}", rest.mean()?);
+    Ok(())
+}
