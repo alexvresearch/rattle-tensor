@@ -37,6 +37,8 @@ and `./run prove` checks those as well.
 | `matmul_shared` | The rank and inner lengths are checked first. The weight matrix repeats across the input batch axes as in `broadcast_to`, then each pair gives the ordered product of `matmul_each`. |
 | `matmul_each` | Both shapes have the same first axes, and each matrix of the result is the product, as `matmul` defines it, of the two matrices at its place. |
 | `combine` | The shape is what both shapes broadcast to. At each index, the cell is one rounded operation on the source cells: the last axes of the index, with zero on each axis of length one. |
+| `swap_view`, `slice_view` | Each valid index maps to the same position as in the copying operation. Its offset is within the borrowed source. |
+| `View::get`, `materialize`, `materialize_up_to` | Reads and packed cells use the proved offsets. Invalid indices return `None`. The bounded copy checks the shape product and cell limit first. |
 | `swap_axes` | The two lengths are exchanged. The cell at each index is the cell at that index with the two places exchanged. |
 | `slice` | Place `i` is kept exactly when `start + i * step` is before `end`, and holds the cell from there. The other axes don't change. |
 | `unslice` | The cell at place `i` along the axis comes back at `start + i * step`. Every cell at another place is zero. |

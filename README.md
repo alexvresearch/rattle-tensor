@@ -40,6 +40,7 @@ operation is proved as it is added.
 | Differentiate the eigenvectors of a symmetric matrix | [`eigenvector_gradient`](examples/eigenvector_gradient.rt) (main) |
 | Fit more equations than unknowns, even if columns depend on each other | `least_squares`, `pseudo_inverse`, `rank` |
 | Exchange two axes, or transpose a matrix | `swap_axes` |
+| Read a transpose or a stepped slice without copying cells | [`swap_view`, `slice_view`](examples/views.rt) (main) |
 | Take a range of an axis, with a step, or put it back | `slice`, `unslice` |
 | Take windows along an axis, or add them back up | `windows`, `unwindow` |
 | Join two arrays along an axis | `join` |
@@ -289,8 +290,8 @@ Folds of a square matrix along one axis, on one thread:
 | `Largest` down each column | 0.1 µs | 1.7 µs | 9.8 µs | 15.9 µs | 0.11 ms | 0.11 ms |
 | `Largest` along each row | 0.2 µs | 2.1 µs | 13.3 µs | 18.4 µs | 0.12 ms | 0.11 ms |
 
-Copies of a square matrix, on one thread. NumPy can also give a view without
-copying, and this library can't:
+The table measures single-threaded copies of square matrices. For borrowed
+access on main, see [read-only views](API.md#read-only-views-main).
 
 | Copy | 32 x 32 | NumPy | 316 x 316 | NumPy | 1,000 x 1,000 | NumPy |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

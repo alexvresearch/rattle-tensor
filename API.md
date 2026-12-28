@@ -24,6 +24,8 @@ A shape and its cells in row-major order. A shape without axes has one cell.
 | `broadcast_to(shape)` | The array repeated to fill a larger shape, or `Error::Mismatch` if it doesn't fit |
 | `scale(op, number)` | `op` on each cell and the number to its right |
 | `scale_in_place(op, number, threads)` | `scale`, written over this array on up to `threads` threads |
+| `swap_view(a, b)` (main) | A [read-only view](#read-only-views-main) with two axes exchanged |
+| `slice_view(axis, start, end, step)` (main) | A [read-only view](#read-only-views-main) of a range along one axis |
 | `swap_axes(a, b)` | A copy with two axes exchanged. For a matrix, `swap_axes(0, 1)` is its transpose. `Error::Mismatch` if there is no such axis |
 | `slice(axis, start, end, step)` | A copy of the cells at `start`, `start + step` and so on before `end` on one axis. `Error::Mismatch` if there is no such axis, the range doesn't fit it, or the step is zero |
 | `unslice(axis, start, end, step, shape)` | The reverse of `slice`: an array of shape `shape` with these cells where `slice` would take them from, and zeros everywhere else. `Error::Mismatch` if such a slice of `shape` would have another shape |
@@ -43,6 +45,26 @@ says where the exact rules are.
 
 Dividing by zero gives an infinity or
 a NaN, as for any 64-bit float.
+
+## Read-only views (main)
+
+Use `tensor::View` to inspect a batch or transpose a matrix without copying
+its cells. [The batch example](examples/views.rt) reads a channel after
+exchanging axes and then packs every other sample from the original batch.
+
+`tensor.swap_view(a, b)` and `tensor.slice_view(axis, start, end, step)`
+borrow the tensor's data and allocate shape and stride metadata proportional
+to its rank. Each uses the same axes, end-exclusive ranges and errors as
+its copying counterpart. A step must be positive. Computing strides can
+return `Error::Shape` even for an empty input if trailing lengths overflow.
+Create views directly from a tensor. They keep it borrowed while in use.
+
+| Method | Result |
+| --- | --- |
+| `shape()` | The lengths of the view's axes |
+| `get(index)` | The original cell at the selected position, or `None` if the rank or any coordinate is out of range |
+| `materialize()` | A new row-major `Tensor` holding just the selected cells |
+| `materialize_up_to(limit)` | The same copy if each running product of the axis lengths fits in `usize` and the final count is at most `limit`. Otherwise `Error::Shape` before allocating the output cells. |
 
 ## Broadcast matrix products (main)
 

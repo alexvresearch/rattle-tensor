@@ -13,7 +13,7 @@ ghost { use Rattle.kernels.specs as kernel_specs };
 ghost { use Rattle.kernels.types as kernel_types };
 ghost { use Rattle.tensors.specs as specs };
 ghost { use Rattle.tensors.types as types };
-ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌ };
 ghost { from RattleIeee.Convert use of_int };
 ghost { from RattleIeee.Float use binary64 };
 ghost { from RattleIntegers.Integer use pos };
@@ -43,6 +43,107 @@ pub struct Tensor {
     shape: Vec<usize>,
     values: Vec<f64>,
     ghost full: { shape_specs.cells shape ≡ length values },
+}
+
+/// A read-only window on borrowed cells. Only the shape and strides are owned.
+#[derive(Drop)]
+pub struct View<'a> {
+    values: &'a [f64],
+    shape: Vec<usize>,
+    steps: Vec<usize>,
+    start: usize,
+    ghost paired: { length steps ≡ length shape },
+    ghost inside: {
+        (index : _) → shape_specs.Inside shape index
+          → start + shape_specs.offset index steps < length values.now
+    },
+}
+
+impl<'a> View<'a> {
+    pub fn shape(&self) -> &[usize]
+        ensures { result.now ≡ self.now.shape }
+    { &self.shape }
+
+    /// Read the original cell without packing the view.
+    pub fn get(&self, index: &[usize]) -> Option<f64>
+        ensures value {
+            (it : _) → result ≡ Some it
+              → get_elem? self.now.values.now (self.now.start + shape_specs.offset index.now self.now.steps) ≡ Some it
+        }
+        ensures told { elim result [ None ↦ (shape_specs.Inside self.now.shape index.now → ⊥) | Some _ ↦ shape_specs.Inside self.now.shape index.now ] }
+    {
+        if !contains(&self.shape, index) { return None; }
+        let at = position(index, &self.steps, self.start, self.values.len());
+        Some(self.values[at])
+    }
+
+    /// Copy the selected cells into a row-major tensor.
+    pub fn materialize(&self) -> Tensor
+        ensures shape { result.shape ≡ self.now.shape }
+        ensures cells {
+            (index : _) → shape_specs.Inside self.now.shape index
+              → kernel_specs.item result.values (shape_specs.place self.now.shape index)
+                ≡ kernel_specs.item self.now.values.now (self.now.start + shape_specs.offset index self.now.steps)
+        }
+    {
+        let values = stretching::gather(self.values, &self.shape, &self.steps, self.start);
+        Tensor { shape: self.shape.to_vec(), values }
+    }
+
+    /// Refuse the copy before allocating cells if it would exceed `limit`.
+    pub fn materialize_up_to(&self, limit: usize) -> Result<Tensor, Error>
+        ensures shape { (it : _) → result ≡ Ok it → it.shape ≡ self.now.shape }
+        ensures cells {
+            (it : _) → result ≡ Ok it → (index : _) → shape_specs.Inside self.now.shape index
+              → kernel_specs.item it.values (shape_specs.place self.now.shape index)
+                ≡ kernel_specs.item self.now.values.now (self.now.start + shape_specs.offset index self.now.steps)
+        }
+        ensures told { specs.Told (specs.Unpacked self.now.shape limit) result }
+    {
+        let Some(count) = shapes::count(&self.shape) else { return Err(Error::Shape); };
+        if count > limit { return Err(Error::Shape); }
+        Ok(self.materialize())
+    }
+}
+
+fn layout<'a>(values: &'a [f64], shape: &[usize], steps: &[usize], start: usize) -> View<'a>
+    requires paired { length steps.now ≡ length shape.now }
+    requires inside {
+        (index : _) → shape_specs.Inside shape.now index → start + shape_specs.offset index steps.now < length values.now
+    }
+    ensures source { result.values.now ≡ values.now }
+    ensures shape { result.shape ≡ shape.now }
+    ensures steps { result.steps ≡ steps.now }
+    ensures start { result.start ≡ start }
+{
+    View { values, shape: shape.to_vec(), steps: steps.to_vec(), start }
+}
+
+fn contains(shape: &[usize], index: &[usize]) -> bool
+    ensures value { result ≡ true → shape_specs.Inside shape.now index.now }
+    ensures told { result ≡ false → shape_specs.Inside shape.now index.now → ⊥ }
+{
+    if index.len() != shape.len() { return false; }
+    let mut k = 0usize;
+    while k < shape.len() {
+        if index[k] >= shape[k] { return false; }
+        k += 1;
+    }
+    true
+}
+
+fn position(index: &[usize], steps: &[usize], start: usize, end: usize) -> usize
+    requires paired { length index.now ≡ length steps.now }
+    requires bound { start + shape_specs.offset index.now steps.now < end }
+    ensures { result ≡ start + shape_specs.offset index.now steps.now }
+{
+    let mut at = start;
+    let mut k = 0usize;
+    while k < index.len() {
+        at += index[k] * steps[k];
+        k += 1;
+    }
+    at
 }
 
 impl Tensor {
@@ -192,11 +293,24 @@ impl Tensor {
         }
         ensures told { specs.Told (specs.Unswapped a b self.now.shape) result }
     {
+        let view = match self.swap_view(a, b) { Ok(it) => it, Err(error) => return Err(error) };
+        Ok(view.materialize())
+    }
+
+    /// Borrow a view with two axes exchanged.
+    pub fn swap_view<'a>(&'a self, a: usize, b: usize) -> Result<View<'a>, Error>
+        ensures source { (it : _) → result ≡ Ok it → it.values.now ≡ self.now.values }
+        ensures swapped {
+            (it : _) → result ≡ Ok it
+              → specs.SwappedView a b self.now.shape it.shape it.steps it.start
+        }
+        ensures told { specs.Told (specs.Unswapped a b self.now.shape) result }
+    {
         if a >= self.shape.len() || b >= self.shape.len() { return Err(Error::Mismatch); }
         let Some(steps) = shapes::strides(&self.shape) else { return Err(Error::Shape); };
         let shape = swapped(&self.shape, a, b);
-        let values = stretching::gather(&self.values, &shape, &swapped(&steps, a, b), 0);
-        Ok(Self { shape, values })
+        let view = layout(&self.values, &shape, &swapped(&steps, a, b), 0);
+        Ok(view)
     }
 
     /// The cells at `start`, `start + step` and so on before `end` on one axis.
@@ -204,6 +318,19 @@ impl Tensor {
         ensures sliced {
             (it : _) → result ≡ Ok it
               → specs.Sliced axis start end step self.now.shape self.now.values it.shape it.values
+        }
+        ensures told { specs.Told (specs.Unsliced axis start end step self.now.shape) result }
+    {
+        let view = match self.slice_view(axis, start, end, step) { Ok(it) => it, Err(error) => return Err(error) };
+        Ok(view.materialize())
+    }
+
+    /// Borrow every `step`th cell along one axis, from `start` up to `end` (exclusive).
+    pub fn slice_view<'a>(&'a self, axis: usize, start: usize, end: usize, step: usize) -> Result<View<'a>, Error>
+        ensures source { (it : _) → result ≡ Ok it → it.values.now ≡ self.now.values }
+        ensures sliced {
+            (it : _) → result ≡ Ok it
+              → specs.SlicedView axis start end step self.now.shape it.shape it.steps it.start
         }
         ensures told { specs.Told (specs.Unsliced axis start end step self.now.shape) result }
     {
@@ -216,8 +343,8 @@ impl Tensor {
         let wide = if count > 1 { step } else { 1 };
         let Some(stride) = wide.checked_mul(steps[axis]) else { return Err(Error::Shape); };
         let shape = replaced(&self.shape, axis, count);
-        let values = stretching::gather(&self.values, &shape, &replaced(&steps, axis, stride), first);
-        Ok(Self { shape, values })
+        let view = layout(&self.values, &shape, &replaced(&steps, axis, stride), first);
+        Ok(view)
     }
 
     /// The reverse of `slice`: an array of shape `shape` with these cells where

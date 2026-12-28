@@ -5,7 +5,7 @@ from Rattle.tensors.types use Error, Mismatch, Shape
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
 from Rattle.kernels.types use Binary, fold-Fold as Fold, Sum
 from Rattle.kernels.specs use along, apply, item, listed, number
-from Rattle.shapes.specs use Broadcast, Inside, cells, counted, counted_back, place, swap
+from Rattle.shapes.specs use Broadcast, Inside, cells, counted, counted_back, offset, place, swap
 from Rattle.workers.specs use Stacked
 from Rattle.stretching.specs use Covers, nothing, overlapped, padded, source
 from RattleIeee.Arithmetic use div
@@ -260,3 +260,18 @@ abbrev pub Unsummed : (shape to : List ℕ) → Option Error → Type 0
 Unsummed shape to =
     Unless (Covers to shape) Mismatch
       (Unless (Flattens (padded to (length shape)) (length shape) shape × Counts to) Shape Passes)
+
+-- View positions coincide with source positions before any cells are copied.
+abbrev pub SwappedView : (a b : ℕ) (shape to steps : List ℕ) (start : ℕ) → Type 0
+SwappedView a b shape to steps start =
+    (a < length shape) × (b < length shape) × (to ≡ swap shape a b)
+      × ((index : List ℕ) → Inside to index → start + offset index steps ≡ place shape (swap index a b))
+
+abbrev pub SlicedView : (axis start end step : ℕ) (shape to steps : List ℕ) (first : ℕ) → Type 0
+SlicedView axis start end step shape to steps first =
+    (axis < length shape) × (end ≤ get_or shape axis 0) × (count : ℕ) × Steps start end step count × (to ≡ set shape axis count)
+      × ((index : List ℕ) → Inside to index
+          → first + offset index steps ≡ place shape (set index axis (start + get_or index axis 0 * step)))
+
+abbrev pub Unpacked : (shape : List ℕ) (limit : ℕ) → Option Error → Type 0
+Unpacked shape limit = Unless (Counts shape × (cells shape ≤ limit)) Shape Passes

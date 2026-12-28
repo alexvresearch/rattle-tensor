@@ -40,6 +40,7 @@ fn in_place() {
 }
 
 fn main() {
+    views();
     in_place();
     let table = |n: usize| Tensor::new(vec![n, n], (0..n * n).map(|i| i as f64 / 7.0).collect()).unwrap();
     assert_eq!(table(40).matmul_on(&table(40), 6), table(40).matmul(&table(40)));
@@ -413,4 +414,50 @@ fn windows() {
     assert_eq!(none.unwindow(0, 1, vec![4]), Err(Error::Mismatch));
     let none = Tensor::new(vec![0, 1, usize::MAX, 2], vec![]).unwrap();
     assert_eq!(none.unwindow(1, 1, vec![0, 2, usize::MAX]), Err(Error::Shape));
+}
+
+fn views() {
+    let a = Tensor::new(vec![2, 3, 4], (0..24).map(|i| i as f64).collect()).unwrap();
+    let swapped = a.swap_view(0, 2).unwrap();
+    assert_eq!(swapped.shape(), &[4, 3, 2]);
+    for k in 0..4 {
+        for j in 0..3 {
+            for i in 0..2 {
+                assert_eq!(swapped.get(&[k, j, i]), a.get(&[i, j, k]));
+            }
+        }
+    }
+    assert_eq!(swapped.get(&[0, 0]), None);
+    assert_eq!(swapped.get(&[4, 0, 0]), None);
+    assert_eq!(swapped.get(&[0, 3, 0]), None);
+    assert_eq!(swapped.get(&[0, 0, usize::MAX]), None);
+    assert_eq!(swapped.materialize(), a.swap_axes(0, 2).unwrap());
+    assert_eq!(a.swap_view(1, 1).unwrap().materialize(), a);
+
+    let part = a.slice_view(2, 1, 4, 2).unwrap();
+    assert_eq!(part.shape(), &[2, 3, 2]);
+    assert_eq!(part.get(&[0, 0, 0]), Some(1.0));
+    assert_eq!(part.get(&[1, 2, 1]), Some(23.0));
+    assert_eq!(part.get(&[1, 2, 2]), None);
+    assert_eq!(part.materialize_up_to(11), Err(Error::Shape));
+    assert_eq!(part.materialize_up_to(12), Ok(part.materialize()));
+    assert_eq!(part.materialize(), a.slice(2, 1, 4, 2).unwrap());
+    let row = a.slice_view(1, 2, 3, usize::MAX).unwrap();
+    assert_eq!(row.get(&[1, 0, 3]), Some(23.0));
+    let none = a.slice_view(0, 2, 2, usize::MAX).unwrap();
+    assert_eq!(none.shape(), &[0, 3, 4]);
+    assert_eq!(none.get(&[0, 0, 0]), None);
+    assert!(none.materialize().data().is_empty());
+    assert_eq!(none.materialize_up_to(0), Ok(none.materialize()));
+
+    let empty = Tensor::new(vec![0, 2, 3], vec![]).unwrap();
+    assert_eq!(empty.swap_view(0, 2).unwrap().materialize().shape(), &[3, 2, 0]);
+    let huge = Tensor::new(vec![0, usize::MAX, 2], vec![]).unwrap();
+    assert!(matches!(huge.swap_view(0, 1), Err(Error::Shape)));
+    assert!(matches!(huge.slice_view(0, 0, 0, 1), Err(Error::Shape)));
+    assert!(matches!(huge.slice_view(3, 0, 0, 1), Err(Error::Mismatch)));
+    assert!(matches!(a.swap_view(3, 0), Err(Error::Mismatch)));
+    for (start, end, step) in [(0, 2, 0), (2, 1, 1), (0, 5, 1)] {
+        assert!(matches!(a.slice_view(2, start, end, step), Err(Error::Mismatch)));
+    }
 }

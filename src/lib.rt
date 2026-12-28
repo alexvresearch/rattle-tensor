@@ -12,4 +12,4 @@ pub use solving::{
     determinant, determinant_gradient, eigen, eigenvector_gradient, inverse, left_singular_vector_gradient, least_squares, pseudo_inverse, rank, slogdet, solve, svd,
 };
 pub use tapes::Tape;
-pub use tensors::{Binary, Error, Fold, Tensor, Unary};
+pub use tensors::{Binary, Error, Fold, Tensor, Unary, View};
