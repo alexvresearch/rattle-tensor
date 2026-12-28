@@ -1,4 +1,4 @@
-use layers::{Epoch, conv2d, cross_entropy, dense, flatten, layer_norm, matmul_broadcast, matmul_broadcast_on_tape, matmul_shared, max_pool2d, mean_pool2d, mean_squares, pad, random, softmax};
+use layers::{Epoch, Parameters, conv2d, cross_entropy, dense, flatten, layer_norm, matmul_broadcast, matmul_broadcast_on_tape, matmul_shared, max_pool2d, mean_pool2d, mean_squares, pad, random, softmax};
 use tapes::Tape;
 use tensors::{Binary, Error, Tensor, Unary};
 
@@ -215,6 +215,7 @@ fn pools() {
 }
 
 fn main() {
+    parameters();
     epochs();
     replay_epochs();
     callback_epochs();
@@ -555,4 +556,44 @@ fn callback_epochs() {
     assert_eq!(epoch.run(&mut calls, &step), Ok(None));
     assert_eq!(epoch.run(&mut calls, &step), Ok(Some(13.0 / 5.0)));
     assert_eq!(calls, [0, 2, 2, 2, 4]);
+}
+
+fn parameters() {
+    let mut model = Parameters::new();
+    let weight = table(1, 2, vec![1.0, 2.0]);
+    let bias = Tensor::new(vec![2], vec![3.0, 4.0]).unwrap();
+    let wrong = table(2, 1, vec![5.0, 6.0]);
+    assert_eq!(model.insert(b"", weight.clone()), Err(Error::Mismatch));
+    model.insert(b"layer", weight.clone()).unwrap();
+    model.insert(b"layer.b", bias.clone()).unwrap();
+    assert_eq!(model.insert(b"layer", wrong.clone()), Err(Error::Mismatch));
+    assert!(model.get(b"Layer").is_none());
+    assert_eq!(model.replace(b"unknown", wrong.clone()), Err(Error::Mismatch));
+    assert_eq!(model.replace(b"layer", wrong.clone()), Err(Error::Mismatch));
+    assert_eq!(model.get(b"layer"), Some(&weight));
+
+    let changed = table(1, 2, vec![9.0, 8.0]);
+    let mut missing = Parameters::new();
+    missing.insert(b"layer", changed.clone()).unwrap();
+    let mut unknown = missing.clone();
+    unknown.insert(b"other", bias.clone()).unwrap();
+    let mut extra = model.clone();
+    extra.insert(b"other", bias.clone()).unwrap();
+    let mut malformed = missing.clone();
+    malformed.insert(b"layer.b", wrong).unwrap();
+    for checkpoint in [missing, unknown, extra, malformed] {
+        assert_eq!(model.restore(checkpoint), Err(Error::Mismatch));
+        assert_eq!(model.get(b"layer"), Some(&weight));
+        assert_eq!(model.get(b"layer.b"), Some(&bias));
+        assert!(model.get(b"other").is_none());
+    }
+    let old = model.clone();
+    let mut reordered = Parameters::new();
+    reordered.insert(b"layer.b", bias.clone()).unwrap();
+    reordered.insert(b"layer", changed.clone()).unwrap();
+    model.restore(reordered).unwrap();
+    assert_eq!(model.get(b"layer"), Some(&changed));
+    assert_eq!(model.get(b"layer.b"), Some(&bias));
+    model.restore(old).unwrap();
+    assert_eq!(model.get(b"layer"), Some(&weight));
 }

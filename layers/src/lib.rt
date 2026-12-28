@@ -15,14 +15,14 @@ ghost { use Rattle.shapes.specs as shape_specs };
 ghost { use Rattle.tensors.specs as tensor_specs };
 ghost { use Rattle.tensors.types as tensor_types };
 ghost { from Prim.Native.Nat use ◌-◌, ◌<◌, ◌≤◌ };
-ghost { from native.List use get_or };
+ghost { from native.List use get_or, length };
 ghost { from RattleIntegers.Integer use pos };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from Rattle.kernels.types use Largest };
 ghost { from std.Bool use false, true };
 ghost { from RattleIeee.Convert use of_int };
 ghost { from RattleIeee.Float use binary64 };
-ghost { from std.List use [], ◌∷◌ };
+ghost { from std.List use [], ◌∷◌, ◌++◌ };
 ghost { from std.Logic use ◌⊎◌ };
 ghost { from std.Path use ◌≡◌ };
 
@@ -634,3 +634,108 @@ fn pause(again: bool, seen: usize, rows: usize) -> bool
     ensures yes { result ≡ true → (again ≡ false) × (seen < rows) }
     ensures no { result ≡ false → (again ≡ true) ⊎ (seen ≡ rows) }
 { !again && seen < rows }
+
+/// A small set of trainable tensors with distinct nonempty byte names.
+/// Cloning takes an independent snapshot of the model parameters.
+#[derive(Clone, Debug, Drop)]
+pub struct Parameters {
+    entries: Vec<(Vec<u8>, Tensor)>,
+}
+
+impl Parameters {
+    pub fn new() -> Self
+        ensures { result.entries ≡ [] }
+    { Self { entries: Vec::new() } }
+
+    fn index(&self, name: &[u8]) -> Option<usize>
+        ensures found { (i : _) → result ≡ Some i → specs.AtName self.now.entries name.now i }
+        ensures missing { result ≡ None → specs.Absent self.now.entries name.now }
+    {
+        let mut i = 0usize;
+        while i < self.entries.len() {
+            if same_name(&self.entries[i].0, name) { return Some(i); }
+            i += 1;
+        }
+        None
+    }
+
+    /// Register a trainable tensor. Empty and duplicate names are errors.
+    pub fn insert(&mut self, name: &[u8], value: Tensor) -> Result<(), Error>
+        ensures added {
+            (it : _) → result ≡ Ok it → (0 < length name.now) × specs.Absent self.old.entries name.now
+              × (self.new.entries ≡ self.old.entries ++ (name.now, «value») ∷ [])
+        }
+        ensures told { tensor_specs.Told (specs.Unregistered self.old.entries name.now) result }
+        ensures kept { (error : _) → result ≡ Err error → self.new.entries ≡ self.old.entries }
+    {
+        if name.len() == 0 { return Err(Error::Mismatch); }
+        if let Some(_) = self.index(name) { return Err(Error::Mismatch); }
+        self.entries.push((name.to_vec(), value));
+        Ok(())
+    }
+
+    pub fn get(&self, name: &[u8]) -> Option<&Tensor>
+        ensures found { (it : _) → result ≡ Some it → specs.Named self.now.entries name.now it.now }
+        ensures missing { result ≡ None → specs.Absent self.now.entries name.now }
+    {
+        let Some(i) = self.index(name) else { return None; };
+        Some(&self.entries[i].1)
+    }
+
+    /// Replace a single registered parameter without changing its shape.
+    pub fn replace(&mut self, name: &[u8], value: Tensor) -> Result<(), Error>
+        ensures changed {
+            (it : _) → result ≡ Ok it
+              → specs.Replaced self.old.entries name.now «value» self.new.entries
+        }
+        ensures told { tensor_specs.Told (specs.Unreplaced self.old.entries name.now «value».shape) result }
+        ensures kept { (error : _) → result ≡ Err error → self.new.entries ≡ self.old.entries }
+    {
+        let Some(i) = self.index(name) else { return Err(Error::Mismatch); };
+        if !self.entries[i].1.same_shape(&value) { return Err(Error::Mismatch); }
+        self.entries[i] = (name.to_vec(), value);
+        Ok(())
+    }
+
+    fn fits(&self, other: &Self) -> bool
+        ensures yes { result ≡ true → specs.Fits self.now.entries other.now.entries (length self.now.entries) }
+        ensures no { result ≡ false → specs.Conflict self.now.entries other.now.entries }
+    {
+        let mut i = 0usize;
+        while i < self.entries.len() {
+            let entry = &self.entries[i];
+            let Some(value) = other.get(&entry.0) else { return false; };
+            if !entry.1.same_shape(value) { return false; }
+            i += 1;
+        }
+        true
+    }
+
+    /// Accept exactly the same names and shapes in any order. No parameter
+    /// changes on error. Optimizer state is separate from this snapshot.
+    pub fn restore(&mut self, saved: Self) -> Result<(), Error>
+        ensures restored {
+            (it : _) → result ≡ Ok it
+              → specs.Compatible self.old.entries «saved».entries × (self.new.entries ≡ «saved».entries)
+        }
+        ensures told { tensor_specs.Told (specs.Unrestored self.old.entries «saved».entries) result }
+        ensures kept { (error : _) → result ≡ Err error → self.new.entries ≡ self.old.entries }
+    {
+        if !self.fits(&saved) || !saved.fits(self) { return Err(Error::Mismatch); }
+        *self = saved;
+        Ok(())
+    }
+}
+
+fn same_name(a: &[u8], b: &[u8]) -> bool
+    ensures value { result ≡ true → b.now ≡ a.now }
+    ensures told { result ≡ false → b.now ≡ a.now → ⊥ }
+{
+    if a.len() != b.len() { return false; }
+    let mut k = 0usize;
+    while k < a.len() {
+        if a[k] != b[k] { return false; }
+        k += 1;
+    }
+    true
+}

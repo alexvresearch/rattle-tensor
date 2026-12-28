@@ -631,3 +631,57 @@ Ran {S} post start end before after result =
       ⊎ ((mid : Epoch) × (state : S) × Visits post n start mid before state
          × ((Visit post mid end state after (Ok false) × (end.seen < end.rows) × (result ≡ Ok None))
            ⊎ ((error : Error) × Visit post mid end state after (Err error) × (result ≡ Err error)))))
+
+abbrev pub Entries : Type 0
+Entries = List (List ℕ × Tensor)
+
+abbrev pub Skipped : Entries → List ℕ → ℕ → Type 0
+Skipped entries name count =
+    (i : ℕ) → i < count → (it : Tensor) → get_elem? entries i ≡ Some (name, it) → ⊥
+
+abbrev pub Absent : Entries → List ℕ → Type 0
+Absent entries name = Skipped entries name (length entries)
+
+abbrev pub AtName : Entries → List ℕ → ℕ → Type 0
+AtName entries name i =
+    (i < length entries) × Skipped entries name i × (it : Tensor) × (get_elem? entries i ≡ Some (name, it))
+
+abbrev pub Named : Entries → List ℕ → Tensor → Type 0
+Named entries name it =
+    (i : ℕ) × (i < length entries) × Skipped entries name i × (get_elem? entries i ≡ Some (name, it))
+
+abbrev pub Unregistered : Entries → List ℕ → Option Error → Type 0
+Unregistered entries name = Unless ((0 < length name) × Absent entries name) Mismatch Passes
+
+abbrev pub Replaced : Entries → List ℕ → Tensor → Entries → Type 0
+Replaced entries name value out =
+    (i : ℕ) × (old : Tensor) × (i < length entries) × Skipped entries name i
+      × (get_elem? entries i ≡ Some (name, old)) × (value.shape ≡ old.shape)
+      × (out ≡ set entries i (name, value))
+
+abbrev pub Wrong : Entries → List ℕ → List ℕ → Type 0
+Wrong entries name shape =
+    Absent entries name ⊎ ((it : Tensor) × Named entries name it × ((it.shape ≡ shape) → ⊥))
+
+abbrev pub Unreplaced : Entries → List ℕ → List ℕ → Option Error → Type 0
+Unreplaced entries name shape fault =
+    (Wrong entries name shape × (fault ≡ Some Mismatch))
+      ⊎ ((it : Tensor) × Named entries name it × (it.shape ≡ shape) × (fault ≡ None))
+
+abbrev pub Fits : Entries → Entries → ℕ → Type 0
+Fits entries other count =
+    (i : ℕ) → i < count → (entry : List ℕ × Tensor) → get_elem? entries i ≡ Some entry
+      → (it : Tensor) × Named other entry.0 it × (it.shape ≡ entry.1.shape)
+
+abbrev pub Conflict : Entries → Entries → Type 0
+Conflict entries other =
+    (i : ℕ) × (entry : List ℕ × Tensor) × (i < length entries) × (get_elem? entries i ≡ Some entry)
+      × Wrong other entry.0 entry.1.shape
+
+abbrev pub Compatible : Entries → Entries → Type 0
+Compatible a b = Fits a b (length a) × Fits b a (length b)
+
+abbrev pub Unrestored : Entries → Entries → Option Error → Type 0
+Unrestored a b fault =
+    ((Conflict a b ⊎ Conflict b a) × (fault ≡ Some Mismatch))
+      ⊎ (Compatible a b × (fault ≡ None))

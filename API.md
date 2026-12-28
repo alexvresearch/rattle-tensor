@@ -376,6 +376,34 @@ After an error, the tape may hold some arrays that the result didn't get to use.
 
 Both losses give `Error::Mismatch` if the two tables have different shapes, even if the shapes would broadcast.
 
+## Named parameters (main)
+
+`Parameters` owns a small collection of trainable tensors. Use nonempty,
+case-sensitive byte names such as `b"encoder.weight"`. The
+[restore example](examples/restore.rt) trains a slope and bias on a tape,
+saves them together and restores them after replacing both.
+
+| Call | Result |
+| --- | --- |
+| `Parameters::new()` | An empty collection |
+| `model.insert(name, tensor)` | Register a new name. An empty or duplicate name gives `Error::Mismatch`. |
+| `model.get(name)` | A borrowed tensor, or `None` for an unknown name |
+| `model.replace(name, tensor)` | Update one parameter. The name must exist and the entire shape must match, even if the cell counts agree. |
+| `model.clone()` | An independent in-memory copy of all names and tensors |
+| `model.restore(saved)` | Consume a snapshot. Check both sets of names and all shapes before replacing any tensor. Registration order can differ. |
+
+A missing name, an unexpected name or a shape mismatch during restore
+gives `Error::Mismatch` and leaves every parameter unchanged. To keep
+a snapshot for another restore, pass `saved.clone()`. Lookups scan the
+collection. Restore compares names in both directions and can take
+quadratic time in the number of tensors.
+
+**This snapshot covers model parameters only.** Use it to recover a
+model for prediction. Exact training continuation also needs matching
+optimizer state, epoch progress and any other caller state. Keep those
+separately. When restarting with fresh optimizer state, construct new
+optimizers from the restored tensors.
+
 ## Ordered batches (main)
 
 Create one `Epoch` per pass through the data. It borrows both arrays.

@@ -4,7 +4,7 @@ use Rattle.layers.crate.given {𝓁} as goal
 use Rattle.layers.specs as specs
 use Rattle.kernels.specs as kernel_specs
 from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
-from native.List use length
+from native.List use get_elem?, length
 from std.Bool use true
 from std.Path use ◌≡◌
 
@@ -23,5 +23,29 @@ impl-Epoch-a-run generics = record {
   loop-self = λ now. record {
     history : (n : ℕ) × specs.Visits (generics.F-Fn.post now.args.step.now) n
       now.args.self.old now.self.old now.args.state.old now.state.old;
+  };
+}
+
+abbrev pub same_name : goal.same_name-given {0}
+same_name = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ length now.a.now;
+    equal : (i : ℕ) → i < now.k → get_elem? now.b.now i ≡ get_elem? now.a.now i;
+  };
+}
+
+abbrev pub impl-Parameters-index : goal.impl-Parameters-index-given {0}
+impl-Parameters-index = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.self.now.entries;
+    skipped : specs.Skipped now.self.now.entries now.name.now now.i;
+  };
+}
+
+abbrev pub impl-Parameters-fits : goal.impl-Parameters-fits-given {0}
+impl-Parameters-fits = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.self.now.entries;
+    fits : specs.Fits now.self.now.entries now.other.now.entries now.i;
   };
 }

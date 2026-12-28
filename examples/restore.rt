@@ -1,0 +1,33 @@
+//! Keep the best weights of a linear model independently of optimizer state.
+use tensor::{dense, descent, mean_squares, Error, Parameters, Tape, Tensor};
+
+fn main() -> Result<(), Error> {
+    let mut model = Parameters::new();
+    model.insert(b"weight", Tensor::new(vec![1, 1], vec![0.0])?)?;
+    model.insert(b"bias", Tensor::new(vec![1], vec![0.0])?)?;
+    let x = Tensor::new(vec![3, 1], vec![-1.0, 0.0, 1.0])?;
+    let y = Tensor::new(vec![3, 1], vec![-1.0, 1.0, 3.0])?;
+    for _ in 0..30 {
+        let mut tape = Tape::new();
+        let input = tape.constant(x.clone());
+        let w = tape.input(model.get(b"weight").unwrap().clone());
+        let b = tape.input(model.get(b"bias").unwrap().clone());
+        let estimate = dense(&mut tape, input, w, b, 1)?;
+        let target = tape.constant(y.clone());
+        let loss = mean_squares(&mut tape, estimate, target)?;
+        let grads = tape.backward(loss, 1)?;
+        let weight = descent(model.get(b"weight").unwrap(), grads[w].as_ref().unwrap(), 0.25)?;
+        let bias = descent(model.get(b"bias").unwrap(), grads[b].as_ref().unwrap(), 0.25)?;
+        model.replace(b"weight", weight)?;
+        model.replace(b"bias", bias)?;
+    }
+    let trained = model.clone();
+    model.replace(b"weight", Tensor::new(vec![1, 1], vec![0.0])?)?;
+    model.replace(b"bias", Tensor::new(vec![1], vec![0.0])?)?;
+    model.restore(trained)?;
+    let weight = model.get(b"weight").unwrap().data()[0];
+    let bias = model.get(b"bias").unwrap().data()[0];
+    assert!((weight - 2.0).abs() < 0.0001 && (bias - 1.0).abs() < 0.0001);
+    println!("restored y = {weight:.4}x + {bias:.4}");
+    Ok(())
+}
