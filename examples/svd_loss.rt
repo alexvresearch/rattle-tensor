@@ -1,0 +1,22 @@
+//! Weight each singular value by the squared loadings of one cell.
+use tensor::{Binary, Error, Tape, Tensor};
+
+fn main() -> Result<(), Error> {
+    let mut tape = Tape::new();
+    let a = tape.input(Tensor::new(vec![1, 2], vec![3.0, 4.0])?);
+    let (u, s, v) = tape.svd(a)?;
+    let sample = tape.slice(u, 0, 0, 1, 1)?;
+    let feature = tape.slice(v, 0, 0, 1, 1)?;
+    let loading = tape.combine(Binary::Mul, sample, feature)?;
+    let squared = tape.combine(Binary::Mul, loading, loading)?;
+    let weighted = tape.combine(Binary::Mul, s, squared)?;
+    let loss = tape.sum(weighted, 1)?;
+    let gradients = tape.backward(loss, 1)?;
+    let change = gradients[a].as_ref().unwrap();
+    // For a single row [x, y] this score is x² / sqrt(x² + y²).
+    assert!((change.data()[0] - 0.984).abs() < 1e-12);
+    assert!((change.data()[1] + 0.288).abs() < 1e-12);
+    println!("score = {:.6}", tape.value(loss).unwrap().data()[0]);
+    println!("gradient = {:?}", change.data());
+    Ok(())
+}

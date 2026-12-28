@@ -270,6 +270,7 @@ operations take and return places.
 | `determinant(x)` | The place of the determinant, as an array without axes |
 | [`logabsdet(x)`](examples/slogdet.rt) (main) | The place of the natural log of the absolute determinant, as an array without axes |
 | `singular_values(x)` | The place of the singular values of a matrix, largest first. The left and right vectors are at the two places before it, as constants |
+| [`svd(x)`](examples/svd_loss.rt) (main) | Three differentiable places `(u, s, v)` for the thin left columns, singular values and thin right columns of a matrix |
 | `eigenvalues(x)` | The place of the eigenvalues of a symmetric matrix, smallest first. The vectors are at the place before it, as a constant |
 | [`eigenvectors(x)`](examples/eigenvector_gradient.rt) (main) | One new place for the eigenvector columns of a symmetric matrix, in the same order and with the same signs as `eigen` |
 | `value(place)` | The array at a place, or `None` |
@@ -316,6 +317,22 @@ the algorithm chose.
 For `eigenvalues`, the gradient assumes symmetric changes. Each off-diagonal
 cell and its mirror receive half the change for the pair, up to rounding.
 
+On main, `let (u, s, v) = tape.svd(x)?;` records one decomposition.
+For an input of shape `[m, n]`, let `k = min(m, n)`. The three results have
+shapes `[m, k]`, `[k]` and `[n, k]`, in the same order and with the same
+column signs as the standalone `svd`. An error leaves the tape unchanged.
+
+Both backward methods add active contributions to `x` in the order
+`s`, `v`, `u`. The values path uses the recorded columns. Each active
+vector path recomputes the decomposition through the standalone
+[right](#gradients-through-right-singular-vectors) or
+[left](#gradients-through-left-singular-vectors) gradient. A constant
+input or an unused set of columns skips its vector gradient. A used
+set with zero incoming change still requires distinct nonzero computed
+singular values and can give `Error::Singular`. Small gaps can amplify
+rounding. The [loss example](examples/svd_loss.rt) uses squared loadings
+to make the loss independent of column signs.
+
 `eigenvectors` reads the lower triangle and accepts repeated eigenvalues
 on the forward pass. Both backward methods pass the accumulated change
 of the columns to [`eigenvector_gradient`](#gradients-through-eigenvectors).
@@ -327,10 +344,12 @@ and the vectors, call `eigenvalues(x)` and `eigenvectors(x)` separately
 on the same input.
 
 On main, code matching the public `tapes::Step` enum exhaustively must
-also handle `Step::Eigenvectors(x)` and `Step::Repeated(x)`. The `tensor` crate
-exports `Tape` alone from `tapes`.
+also handle `Step::Eigenvectors(x)`, `Step::Repeated(x)` and
+`Step::SingularVectors(x, left)`. The flag is true for the left basis
+and false for the right. The `tensor` crate exports `Tape` alone from `tapes`.
 
-A zero singular value contributes zero when its incoming gradient is finite.
+On the values path a zero singular value contributes zero when its incoming
+gradient is finite.
 For example, taking the square root of that value gives an infinite slope.
 Multiplying a zero vector entry by infinity can then spread NaNs through
 the input gradient.

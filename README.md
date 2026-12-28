@@ -60,6 +60,7 @@ operation is proved as it is added.
 | Differentiate a determinant on tape at a singular matrix | [`Tape::backward_with_cofactors`](examples/determinant_gradient.rt) (main) |
 | Differentiate the log of an absolute determinant | [`Tape::logabsdet`](examples/slogdet.rt) (main) |
 | Record singular values or eigenvalues | `singular_values` and `eigenvalues` of `Tape` |
+| Differentiate a loss using both singular vector bases and the values | [`Tape::svd`](examples/svd_loss.rt) (main) |
 | Record eigenvectors and differentiate through them | [`Tape::eigenvectors`](examples/eigenvector_gradient.rt) (main) |
 | Record a dense layer, layer normalization or a loss | `dense`, `layer_norm`, `mean_squares`, `cross_entropy` |
 | Record a convolution or pooling over images | `conv2d`, `max_pool2d`, `mean_pool2d`, `pad`, `flatten` |
@@ -183,6 +184,12 @@ change in the sum per unit of A[1, 1]: 0.80
 The last line comes from differentiating the sum of the singular values.
 A small increase of 0.01 in that cell raises the sum by about 0.008.
 `singular_values` and `eigenvalues` treat the vectors as constants.
+
+On main, [`./run examples/svd_loss.rt`](examples/svd_loss.rt) records
+`let (u, s, v) = tape.svd(a)?;` and weights each singular value by the
+squared loadings of one cell. For the row `[3, 4]` the score is
+`3² / 5 = 1.8` and its gradient is `[0.984, -0.288]`. Gradients through
+the columns need distinct nonzero computed singular values.
 
 On main, [`./run examples/eigenvector_gradient.rt`](examples/eigenvector_gradient.rt)
 shows how changing a covariance turns the direction of largest variance.

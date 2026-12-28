@@ -498,6 +498,7 @@ fn cofactor_errors() {
 }
 
 fn main() {
+    svd_steps();
     repeated_changes();
     cofactor_gradients();
     missing_pivots();
@@ -619,4 +620,98 @@ fn repeated_changes() {
     let reduced = tape.sum(empty, 0).unwrap();
     let total = tape.sum(reduced, 1).unwrap();
     assert_eq!(tape.backward(total, 1).unwrap()[x], Some(Tensor::new(vec![1, 2], vec![0.0, 0.0]).unwrap()));
+}
+
+/// The products are insensitive to paired sign changes of the SVD columns.
+fn svd_loss(inputs: &[Tensor], _threads: usize) -> (Tape, usize) {
+    let mut tape = Tape::new();
+    let x = tape.input(inputs[0].clone());
+    let (u, s, v) = tape.svd(x).unwrap();
+    let sample = tape.slice(u, 0, 0, 1, 1).unwrap();
+    let feature = tape.slice(v, 0, 0, 1, 1).unwrap();
+    let loading = tape.combine(Binary::Mul, sample, feature).unwrap();
+    let squared = tape.combine(Binary::Mul, loading, loading).unwrap();
+    let weighted = tape.combine(Binary::Mul, squared, s).unwrap();
+    let total = tape.sum(weighted, 1).unwrap();
+    (tape, total)
+}
+
+fn svd_steps() {
+    for shape in [vec![2, 3], vec![3, 2], vec![2, 2]] {
+        let a = numbers(&shape, 17);
+        check(&[a.clone()], svd_loss);
+        let mut tape = Tape::new();
+        let x = tape.input(a.clone());
+        let (u, s, v) = tape.svd(x).unwrap();
+        let (left, values, right) = solving::svd(&a).unwrap();
+        assert_eq!(tape.value(u), Some(&left));
+        assert_eq!(tape.value(s), Some(&values));
+        assert_eq!(tape.value(v), Some(&right));
+        let gu = numbers(left.shape(), 13);
+        let gv = numbers(right.shape(), 37);
+        let gs = numbers(values.shape(), 21);
+        let weights = tape.constant(gu.clone());
+        let l = tape.combine(Binary::Mul, u, weights).unwrap();
+        let l = tape.sum(l, 0).unwrap();
+        let weights = tape.constant(gv.clone());
+        let r = tape.combine(Binary::Mul, v, weights).unwrap();
+        let r = tape.sum(r, 0).unwrap();
+        let weights = tape.constant(gs.clone());
+        let d = tape.combine(Binary::Mul, s, weights).unwrap();
+        let both = tape.combine(Binary::Add, l, r).unwrap();
+        let all = tape.combine(Binary::Add, both, d).unwrap();
+        let total = tape.sum(all, 1).unwrap();
+        let grads = tape.backward(total, 1).unwrap();
+        assert_eq!(grads, tape.backward_with_cofactors(total, 4).unwrap());
+        assert_eq!(grads[u].as_ref(), Some(&gu));
+        assert_eq!(grads[v].as_ref(), Some(&gv));
+        assert_eq!(grads[s].as_ref(), Some(&gs));
+        let ds = gradients::through_values(&left, &right, &gs, 1).unwrap();
+        let dv = solving::right_singular_vector_gradient(&a, &gv).unwrap();
+        let du = solving::left_singular_vector_gradient(&a, &gu).unwrap();
+        let expected = ds.combine(Binary::Add, &dv).unwrap().combine(Binary::Add, &du).unwrap();
+        assert_eq!(grads[x].as_ref(), Some(&expected));
+    }
+
+    // Forward errors leave all indices intact.
+    let mut tape = Tape::new();
+    let flat = tape.input(numbers(&[2], 1));
+    let bad = tape.input(Tensor::new(vec![1, 1], vec![f64::NAN]).unwrap());
+    let empty = tape.input(numbers(&[0, 3], 1));
+    assert_eq!(tape.svd(3), Err(Error::Mismatch));
+    assert_eq!(tape.svd(flat), Err(Error::Mismatch));
+    assert_eq!(tape.svd(bad), Err(Error::NonFinite));
+    let (u, s, v) = tape.svd(empty).unwrap();
+    assert_eq!((u, s, v), (3, 5, 4));
+    assert_eq!(tape.value(u).unwrap().shape(), &[0, 0]);
+    assert_eq!(tape.value(v).unwrap().shape(), &[3, 0]);
+    for basis in [u, v] {
+        let rows = tape.sum(basis, 0).unwrap();
+        let loss = tape.sum(rows, 1).unwrap();
+        assert_eq!(tape.backward(loss, 1).unwrap()[empty].as_ref(), tape.value(empty));
+    }
+
+    for entries in [vec![1.0, 0.0, 0.0, 1.0], vec![1.0, 0.0, 0.0, 0.0]] {
+        let a = Tensor::new(vec![2, 2], entries).unwrap();
+        let x = tape.input(a.clone());
+        let (u, s, v) = tape.svd(x).unwrap();
+        // Repeated or zero values only block active vector gradients.
+        let loss = tape.sum(s, 0).unwrap();
+        let grads = tape.backward(loss, 1).unwrap();
+        assert!(grads[x].is_some() && grads[u].is_none() && grads[v].is_none());
+        for basis in [u, v] {
+            let zero = tape.combine(Binary::Sub, basis, basis).unwrap();
+            let rows = tape.sum(zero, 0).unwrap();
+            let loss = tape.sum(rows, 1).unwrap();
+            assert_eq!(tape.backward(loss, 1), Err(Error::Singular));
+            assert_eq!(tape.backward_with_cofactors(loss, 4), Err(Error::Singular));
+        }
+        let fixed = tape.constant(a);
+        let (u, _, v) = tape.svd(fixed).unwrap();
+        let both = tape.combine(Binary::Add, u, v).unwrap();
+        let rows = tape.sum(both, 0).unwrap();
+        let loss = tape.sum(rows, 1).unwrap();
+        let grads = tape.backward(loss, 1).unwrap();
+        assert!(grads[fixed].is_none() && grads[u].is_some() && grads[v].is_some());
+    }
 }
