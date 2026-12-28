@@ -14,8 +14,10 @@ ghost { use Rattle.layers.specs as specs };
 ghost { use Rattle.shapes.specs as shape_specs };
 ghost { use Rattle.tensors.specs as tensor_specs };
 ghost { use Rattle.tensors.types as tensor_types };
+ghost { from Prim.Native.Nat use ◌-◌, ◌<◌, ◌≤◌ };
+ghost { from native.List use get_or };
 ghost { from RattleIntegers.Integer use pos };
-ghost { from RattleGenerated.Prelude use Err, Ok };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from Rattle.kernels.types use Largest };
 ghost { from std.Bool use false, true };
 ghost { from RattleIeee.Convert use of_int };
@@ -471,4 +473,121 @@ fn expanded_product(left: &Tensor, right: &Tensor, first: Vec<usize>, second: Ve
     let lhs = match left.broadcast_to(first) { Ok(it) => it, Err(error) => return Err(error) };
     let rhs = match right.broadcast_to(second) { Ok(it) => it, Err(error) => return Err(error) };
     lhs.matmul_each(&rhs, threads)
+}
+
+/// One ordered pass through paired inputs and targets. Only the current
+/// batch is copied. Record its mean loss to advance to the next pair.
+#[derive(Drop)]
+pub struct Epoch<'a> {
+    inputs: &'a Tensor,
+    targets: &'a Tensor,
+    size: usize,
+    rows: usize,
+    seen: usize,
+    total: f64,
+    ghost positive: { 0 < size },
+    ghost nonempty: { 0 < rows },
+    ghost inside: { seen ≤ rows },
+    ghost input_rows: { get_or inputs.now.shape 0 0 ≡ rows },
+    ghost target_rows: { get_or targets.now.shape 0 0 ≡ rows },
+}
+
+impl<'a> Epoch<'a> {
+    /// Both arrays need the same positive number of rows. The batch size
+    /// must be positive and may exceed the number of rows.
+    pub fn new(inputs: &'a Tensor, targets: &'a Tensor, size: usize) -> Result<Self, Error>
+        ensures start {
+            (it : _) → result ≡ Ok it → (it.inputs.now ≡ inputs.now) × (it.targets.now ≡ targets.now)
+              × (it.size ≡ size) × (it.rows ≡ get_or inputs.now.shape 0 0)
+              × (it.seen ≡ 0) × (it.total ≡ kernel_specs.none)
+        }
+        ensures told {
+            tensor_specs.Told (tensor_specs.Unless (specs.PairedRows inputs.now.shape targets.now.shape size)
+              tensor_types.Mismatch tensor_specs.Passes) result
+        }
+    {
+        let a = inputs.shape();
+        let b = targets.shape();
+        if size == 0 || a.len() == 0 || b.len() == 0 { return Err(Error::Mismatch); }
+        let rows = a[0];
+        if rows == 0 || rows != b[0] { return Err(Error::Mismatch); }
+        Ok(Self { inputs, targets, size, rows, seen: 0, total: 0.0 })
+    }
+
+    /// Number of rows whose losses have been recorded.
+    pub fn seen(&self) -> usize
+        ensures { result ≡ self.now.seen }
+    { self.seen }
+
+    /// The next matching slices, or none after all the rows have been used.
+    /// Reading again before recording a loss returns the same batch.
+    pub fn batch(&self) -> Result<Option<(Tensor, Tensor)>, Error>
+        ensures done { result ≡ Ok None → self.now.seen ≡ self.now.rows }
+        ensures taken {
+            (pair : _) → result ≡ Ok (Some pair)
+              → specs.BatchPair self.now.inputs.now self.now.targets.now self.now.seen self.now.rows self.now.size pair.0 pair.1
+        }
+        ensures told {
+            tensor_specs.Told (specs.NoBatch self.now.inputs.now.shape self.now.targets.now.shape
+              self.now.seen self.now.rows self.now.size) result
+        }
+    {
+        if self.seen == self.rows { return Ok(None); }
+        let end = batch_end(self.seen, self.rows, self.size);
+        let x = match self.inputs.slice(0, self.seen, end, 1) { Ok(it) => it, Err(error) => return Err(error) };
+        let y = match self.targets.slice(0, self.seen, end, 1) { Ok(it) => it, Err(error) => return Err(error) };
+        Ok(Some((x, y)))
+    }
+
+    /// Weight the batch mean by its actual row count. A failed update leaves
+    /// the epoch unchanged so the caller can retry this batch.
+    pub fn record(&mut self, mean: f64) -> Result<(), Error>
+        ensures fixed {
+            (self.new.inputs.now ≡ self.old.inputs.now) × (self.new.targets.now ≡ self.old.targets.now)
+              × (self.new.rows ≡ self.old.rows) × (self.new.size ≡ self.old.size)
+        }
+        ensures moved {
+            (it : _) → result ≡ Ok it → (self.old.seen < self.new.seen) × (self.new.seen ≤ self.old.rows)
+              × (self.new.seen ≡ specs.batch_end self.old.seen self.old.rows self.old.size)
+              × (kernel_specs.number self.new.total ≡ specs.weighted self.old.total mean (self.new.seen - self.old.seen))
+              × (specs.valid self.new.total ≡ true)
+        }
+        ensures kept { (error : _) → result ≡ Err error → (self.new.total ≡ self.old.total) × (self.new.seen ≡ self.old.seen) }
+        ensures told { tensor_specs.Told (specs.Unrecorded self.old.seen self.old.rows self.old.size self.old.total mean) result }
+    {
+        if self.seen == self.rows { return Err(Error::Mismatch); }
+        let end = batch_end(self.seen, self.rows, self.size);
+        let total = weighted(self.total, mean, end - self.seen);
+        if !total.is_finite() { return Err(Error::NonFinite); }
+        self.total = total;
+        self.seen = end;
+        Ok(())
+    }
+
+    /// Return the row-weighted mean only after the last batch.
+    pub fn mean(&self) -> Result<f64, Error>
+        ensures value { (it : _) → result ≡ Ok it → kernel_specs.number it ≡ specs.epoch_mean self.now.total self.now.rows }
+        ensures told { tensor_specs.Told (tensor_specs.Unless (self.now.seen ≡ self.now.rows) tensor_types.Mismatch tensor_specs.Passes) result }
+    {
+        if self.seen != self.rows { return Err(Error::Mismatch); }
+        let mean = MaybeNan::new(self.total) / MaybeNan::new(count_of(self.rows));
+        Ok(f64::from_bits(mean.to_bits()))
+    }
+}
+
+fn batch_end(seen: usize, rows: usize, size: usize) -> usize
+    requires pending { seen < rows }
+    requires positive { 0 < size }
+    ensures value { result ≡ specs.batch_end seen rows size }
+    ensures progress { (seen < result) × (result ≤ rows) }
+{
+    if size < rows - seen { seen + size } else { rows }
+}
+
+fn weighted(total: f64, mean: f64, count: usize) -> f64
+    ensures value { kernel_specs.number result ≡ specs.weighted total mean count }
+{
+    let term = MaybeNan::new(mean) * MaybeNan::new(count_of(count));
+    let next = MaybeNan::new(total) + term;
+    f64::from_bits(next.to_bits())
 }

@@ -36,7 +36,7 @@ case "${1-example}" in
         ;;
     test)
         for name in $names; do compile "$name/tests/main.rt"; done
-        for name in views batch_training batches shared gradients network solve slogdet determinant_gradient spectrum eigenvector_gradient left_singular_vector_gradient observation_direction right_singular_vector_gradient wide_directions svd_loss; do compile "examples/$name.rt"; done
+        for name in views batch_training batches shared gradients fit network solve slogdet determinant_gradient spectrum eigenvector_gradient left_singular_vector_gradient observation_direction right_singular_vector_gradient wide_directions svd_loss; do compile "examples/$name.rt"; done
         ;;
     prove)
         fetch_packages

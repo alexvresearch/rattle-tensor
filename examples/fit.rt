@@ -1,0 +1,40 @@
+//! Fit a slope on five ordered examples, then evaluate without updating.
+use tensor::{descent, mean_squares, Epoch, Error, Tape, Tensor};
+
+fn epoch(x: &Tensor, y: &Tensor, slope: &mut Tensor, train: bool) -> Result<f64, Error> {
+    let mut batches = Epoch::new(x, y, 2)?;
+    while let Some((features, targets)) = batches.batch()? {
+        let mut tape = Tape::new();
+        let a = tape.constant(features);
+        let b = tape.input(slope.clone());
+        let prediction = tape.matmul(a, b, 1)?;
+        let want = tape.constant(targets);
+        let loss = mean_squares(&mut tape, prediction, want)?;
+        let mean = tape.value(loss).unwrap().data()[0];
+        if train {
+            let grads = tape.backward(loss, 1)?;
+            let next = descent(slope, grads[b].as_ref().unwrap(), 0.1)?;
+            batches.record(mean)?;
+            *slope = next;
+        } else {
+            batches.record(mean)?;
+        }
+    }
+    batches.mean()
+}
+
+fn main() -> Result<(), Error> {
+    let x = Tensor::new(vec![5, 1], vec![-1.0, -0.5, 0.0, 0.5, 1.0])?;
+    let y = Tensor::new(vec![5, 1], vec![-2.0, -1.0, 0.0, 1.0, 2.0])?;
+    let mut slope = Tensor::new(vec![1, 1], vec![0.0])?;
+    let before = epoch(&x, &y, &mut slope, false)?;
+    assert_eq!(before, 2.0);
+    for _ in 0..20 {
+        epoch(&x, &y, &mut slope, true)?;
+    }
+    let after = epoch(&x, &y, &mut slope, false)?;
+    assert!(after < 0.00001);
+    println!("mean squared error: {before:.6} to {after:.9}");
+    println!("slope: {:.6}", slope.data()[0]);
+    Ok(())
+}

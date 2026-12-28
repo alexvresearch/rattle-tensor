@@ -4,10 +4,11 @@ from Rattle.tapes.specs use
     Adds, Combines, Maps, Multiplies, MultipliesEach, Picks, Reads, Recorded, Repeats, Reshapes, Turns, Unadds, Uncombines, Unmapped, Unmultiplies, UnmultipliesEach, Unrepeats, Unreshapes, Unslices,
     Unturns, Ununslices, Unwindows, Windows
 from Rattle.tapes.types use Along, Cells, Fixed, Matrices, Pads, Pairs, Peaks, Product, Repeated, Shaped, Step, Tape, Turned, Views
-from Rattle.tensors.specs use Products, Spread, UnmultipliedEach, Unspread, After, Combined, Counts, Folded, Folds, Passes, Steps, Unfolded, Unless
+from Rattle.tensors.specs use Products, Spread, UnmultipliedEach, Unspread, After, Sliced, Unsliced, Combined, Counts, Folded, Folds, Passes, Steps, Unfolded, Unless
 from Rattle.shapes.specs use Broadcast, cells, place
-from Rattle.tensors.types use Error, Mismatch, Shape, Tensor
-from RattleIeee.Arithmetic use div, mul, sub
+from Rattle.tensors.types use Error, Mismatch, NonFinite, Shape, Tensor
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from RattleIeee.Arithmetic use add, div, mul, sub
 from RattleIeee.Bits use of_bits
 from Rattle.kernels.specs use Mapped, chain, item, listed, number, total
 from RattleGenerated.Prelude use None, Option, Some
@@ -546,3 +547,41 @@ UnbatchLayer a b old =
       After (UnbatchShapes left.shape right.shape) (λ fault.
         (first : List ℕ) × (second : List ℕ) × BatchShapes left.shape right.shape first second
           × UnexpandedLayer a b first second old fault)))
+
+-- Ordered batches use the same half-open interval for inputs and targets.
+abbrev pub PairedRows : List ℕ → List ℕ → ℕ → Type 0
+PairedRows a b size =
+    (0 < size) × (0 < length a) × (0 < length b)
+      × (0 < get_or a 0 0) × (get_or a 0 0 ≡ get_or b 0 0)
+
+abbrev pub batch_end : ℕ → ℕ → ℕ → ℕ
+batch_end seen rows size = cond (ltb size (rows - seen)) (seen + size) rows
+
+abbrev pub BatchPair : Tensor → Tensor → ℕ → ℕ → ℕ → Tensor → Tensor → Type 0
+BatchPair inputs targets seen rows size x y =
+    let end = batch_end seen rows size in
+    (seen < end) × (end ≤ rows)
+      × Sliced 0 seen end 1 inputs.shape inputs.values x.shape x.values
+      × Sliced 0 seen end 1 targets.shape targets.values y.shape y.values
+
+abbrev pub NoBatch : List ℕ → List ℕ → ℕ → ℕ → ℕ → Option Error → Type 0
+NoBatch a b seen rows size fault =
+    let end = batch_end seen rows size in
+    ((seen ≡ rows) × Passes fault)
+      ⊎ ((seen < rows) × After (Unsliced 0 seen end 1 a) (Unsliced 0 seen end 1 b) fault)
+
+abbrev pub weighted : Float → Float → ℕ → Float
+weighted total mean count =
+    add binary64 (number total) (mul binary64 (number mean) (number (of_int binary64 (pos count))))
+
+abbrev pub valid : Float → Bool
+valid x = is_finite x
+
+abbrev pub Unrecorded : ℕ → ℕ → ℕ → Float → Float → Option Error → Type 0
+Unrecorded seen rows size total mean =
+    Unless (seen < rows) Mismatch (λ fault.
+      (next : Float) × (number next ≡ weighted total mean (batch_end seen rows size - seen))
+        × Unless (valid next ≡ true) NonFinite Passes fault)
+
+abbrev pub epoch_mean : Float → ℕ → Float
+epoch_mean total rows = div binary64 (number total) (number (of_int binary64 (pos rows)))

@@ -376,6 +376,28 @@ After an error, the tape may hold some arrays that the result didn't get to use.
 
 Both losses give `Error::Mismatch` if the two tables have different shapes, even if the shapes would broadcast.
 
+## Ordered batches (main)
+
+Create one `Epoch` per pass through the data. It borrows both arrays.
+The [regression example](examples/fit.rt) uses the same loop for training
+and evaluation, skipping the optimizer step during evaluation.
+
+| Call | Result |
+| --- | --- |
+| `Epoch::new(&inputs, &targets, size)` | Start at row zero. A zero batch size, a scalar, an empty first axis or different first-axis lengths give `Error::Mismatch`. The other axes can differ. |
+| `epoch.batch()` | Copy the next matching pair of first-axis slices in input order, up to `size` rows. Returns `Ok(None)` at the end. Slice errors pass through. |
+| `epoch.record(mean)` | Supply the current batch's mean loss as an `f64`. Add the mean times the actual number of rows to the running total and advance by that many rows. |
+| `epoch.seen()` | Number of rows covered by successful calls to `record`. |
+| `epoch.mean()` | Divide the total by the number of rows after the final batch. An incomplete pass gives `Error::Mismatch`. |
+
+Reading a batch again before calling `record` returns the same rows.
+A nonfinite total gives `Error::NonFinite`, including when multiplying a
+large finite loss by the batch length overflows. Recording after the end
+gives `Error::Mismatch`. Both errors leave the epoch unchanged. The caller
+supplies one mean per batch and owns any model or optimizer updates.
+For example, means of 1, 2 and 9 on batches of 2, 2 and 1 rows give
+`(2 × 1 + 2 × 2 + 1 × 9) / 5 = 3`.
+
 ## Optimizers
 
 Each takes an array and its gradient, and returns the changed array or writes over it.

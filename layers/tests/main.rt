@@ -1,4 +1,4 @@
-use layers::{conv2d, cross_entropy, dense, flatten, layer_norm, matmul_broadcast, matmul_broadcast_on_tape, matmul_shared, max_pool2d, mean_pool2d, mean_squares, pad, random, softmax};
+use layers::{Epoch, conv2d, cross_entropy, dense, flatten, layer_norm, matmul_broadcast, matmul_broadcast_on_tape, matmul_shared, max_pool2d, mean_pool2d, mean_squares, pad, random, softmax};
 use tapes::Tape;
 use tensors::{Binary, Error, Tensor, Unary};
 
@@ -215,6 +215,8 @@ fn pools() {
 }
 
 fn main() {
+    epochs();
+    replay_epochs();
     shared_weights();
     batch_products();
     batch_training();
@@ -427,4 +429,84 @@ fn batch_training() {
     assert_eq!(tape.value(right + 1), tape.value(left));
     assert_eq!(tape.value(right + 2), tape.value(right));
     assert!(tape.value(right + 3).is_none());
+}
+
+fn epochs() {
+    let x = table(5, 1, vec![1.0, 2.0, 3.0, 4.0, 5.0]);
+    let y = table(5, 2, vec![1.0, 0.0, 0.0, 1.0, 2.0, 0.0, 0.0, 2.0, 3.0, 0.0]);
+    let mut epoch = Epoch::new(&x, &y, 2).unwrap();
+    assert_eq!(epoch.seen(), 0);
+    assert_eq!(epoch.mean(), Err(Error::Mismatch));
+    for (start, end, loss) in [(0, 2, 1.0), (2, 4, 2.0), (4, 5, 9.0)] {
+        let expected = (x.slice(0, start, end, 1).unwrap(), y.slice(0, start, end, 1).unwrap());
+        assert_eq!(epoch.batch().unwrap().unwrap(), expected);
+        assert_eq!(epoch.seen(), start);
+        assert_eq!(epoch.record(f64::NAN), Err(Error::NonFinite));
+        assert_eq!(epoch.seen(), start);
+        assert_eq!(epoch.batch().unwrap().unwrap(), expected);
+        epoch.record(loss).unwrap();
+        assert_eq!(epoch.seen(), end);
+    }
+    assert_eq!(epoch.batch().unwrap(), None);
+    assert_eq!(epoch.mean(), Ok(3.0));
+    assert_eq!(epoch.record(1.0), Err(Error::Mismatch));
+    assert_eq!(epoch.mean(), Ok(3.0));
+
+    let mut one = Epoch::new(&x, &y, usize::MAX).unwrap();
+    assert_eq!(one.batch().unwrap().unwrap(), (x.clone(), y.clone()));
+    assert_eq!(one.record(f64::MAX), Err(Error::NonFinite));
+    assert_eq!(one.seen(), 0);
+    one.record(7.0).unwrap();
+    assert_eq!(one.mean(), Ok(7.0));
+
+    let scalar = Tensor::new(vec![], vec![1.0]).unwrap();
+    let empty = table(0, 2, vec![]);
+    for (a, b, size) in [(&x, &y, 0), (&scalar, &y, 1), (&x, &scalar, 1), (&empty, &empty, 1), (&x, &empty, 1)] {
+        assert!(matches!(Epoch::new(a, b, size), Err(Error::Mismatch)));
+    }
+}
+
+fn regression_step(x: Tensor, y: Tensor, w: &Tensor, adam: &mut Option<optimizers::Adam>) -> (Tensor, f64) {
+    let mut tape = Tape::new();
+    let inputs = tape.constant(x);
+    let weights = tape.input(w.clone());
+    let targets = tape.constant(y);
+    let prediction = tape.matmul(inputs, weights, 1).unwrap();
+    let loss = mean_squares(&mut tape, prediction, targets).unwrap();
+    let gradients = tape.backward(loss, 1).unwrap();
+    let gradient = gradients[weights].as_ref().unwrap();
+    let next = match adam {
+        Some(state) => state.step(w, gradient).unwrap(),
+        None => optimizers::descent(w, gradient, 0.02).unwrap(),
+    };
+    (next, tape.value(loss).unwrap().data()[0])
+}
+
+fn replay_epochs() {
+    let x = random(vec![5, 2], 1.0, 7).unwrap();
+    let y = random(vec![5, 1], 1.0, 9).unwrap();
+    for use_adam in [false, true] {
+        let mut w = random(vec![2, 1], 0.5, 3).unwrap();
+        let mut expected = w.clone();
+        let mut state = if use_adam { Some(optimizers::Adam::new(&w, 0.02)) } else { None };
+        let mut manual = if use_adam { Some(optimizers::Adam::new(&w, 0.02)) } else { None };
+        for _ in 0..2 {
+            let mut epoch = Epoch::new(&x, &y, 2).unwrap();
+            while let Some((a, b)) = epoch.batch().unwrap() {
+                let (next, loss) = regression_step(a, b, &w, &mut state);
+                epoch.record(loss).unwrap();
+                w = next;
+            }
+            let mut total = 0.0;
+            for (start, end) in [(0, 2), (2, 4), (4, 5)] {
+                let a = x.slice(0, start, end, 1).unwrap();
+                let b = y.slice(0, start, end, 1).unwrap();
+                let (next, loss) = regression_step(a, b, &expected, &mut manual);
+                expected = next;
+                total += loss * (end - start) as f64;
+            }
+            assert_eq!(w, expected);
+            assert_eq!(epoch.mean(), Ok(total / 5.0));
+        }
+    }
 }
