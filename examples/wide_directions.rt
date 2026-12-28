@@ -1,0 +1,19 @@
+//! Which features change the leading directions of two observations?
+use tensor::{left_singular_vector_gradient, right_singular_vector_gradient, svd, Error, Tensor};
+
+fn main() -> Result<(), Error> {
+    let a = Tensor::new(vec![2, 3], vec![4.0, 0.0, 0.0, 0.0, 2.0, 0.0])?;
+    let (u, _, v) = svd(&a)?;
+    // Squared projections of the leading directions onto two unit diagonals.
+    let sample = u.data()[0] + u.data()[2];
+    let feature = v.data()[0] + v.data()[4];
+    let du = Tensor::new(vec![2, 2], vec![sample, 0.0, sample, 0.0])?;
+    let dv = Tensor::new(vec![3, 2], vec![feature, 0.0, 0.0, 0.0, feature, 0.0])?;
+    let left = left_singular_vector_gradient(&a, &du)?;
+    let right = right_singular_vector_gradient(&a, &dv)?;
+    assert!((left.data()[1] - 1.0 / 6.0).abs() < 1e-14);
+    assert!((right.data()[2] - 0.25).abs() < 1e-14);
+    println!("sample change per unit of a[0,1] = {:.6}", left.data()[1]);
+    println!("feature change per unit of a[0,2] = {:.6}", right.data()[2]);
+    Ok(())
+}

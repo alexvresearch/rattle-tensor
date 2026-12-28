@@ -38,6 +38,7 @@ operation is proved as it is added.
 | Differentiate the leading left direction of a square matrix | [`left_singular_vector_gradient`](examples/left_singular_vector_gradient.rt) (main) |
 | Measure how a new observation changes a leading left direction | [`left_singular_vector_gradient` on a tall matrix](examples/observation_direction.rt) (main) |
 | Measure how an observation changes a leading feature direction | [`right_singular_vector_gradient`](examples/right_singular_vector_gradient.rt) (main) |
+| Compare both gradients with more features than observations | [Wide matrix example](examples/wide_directions.rt) (main) |
 | Split a matrix into singular values or eigenvalues and their vectors | `svd`, `eigen` |
 | Differentiate the eigenvectors of a symmetric matrix | [`eigenvector_gradient`](examples/eigenvector_gradient.rt) (main) |
 | Fit more equations than unknowns, even if columns depend on each other | `least_squares`, `pseudo_inverse`, `rank` |

@@ -20,7 +20,7 @@ from RattleIeee.Compare use eq, lt
 from RattleIeee.Arithmetic use add, div, mul
 from RattleIeee.Bits use of_bits
 from RattleIeee.Float use Float, binary64, inf, neg
-from native.Bool use eqb, ltb
+from native.Bool use eqb, leb, ltb
 from native.List use get_or, length
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌
@@ -331,11 +331,18 @@ Blocked values b error =
     (k : ℕ) × (done : List Float) × (k < length b)
       × Entries (Tilt values b) k done × Untilted values k error
 
+abbrev pub shorter : List ℕ → ℕ
+shorter shape =
+    let m = get_or shape 0 0 in
+    let n = get_or shape 1 1 in
+    cond (leb n m) n m
+
 abbrev pub Sized : Tensor → Svd → Type 0
 Sized a svd =
     (svd.left.height ≡ get_or a.shape 0 0) × (svd.right.height ≡ get_or a.shape 1 1)
-      × (length svd.values ≡ get_or a.shape 1 1)
+      × (length svd.values ≡ shorter a.shape)
       × (svd.left.width ≡ length svd.values) × (svd.right.width ≡ length svd.values)
+      × ((svd.left.height ≡ svd.left.width) ⊎ (svd.right.height ≡ svd.right.width))
 
 abbrev pub Transposed : Matrix → Matrix → Type 0
 Transposed a = Holds a.width a.height (λ x. x) (λ i j. cell a j i)
@@ -345,8 +352,12 @@ LeftBasis a g svd b =
     Split a svd × Falling svd.values
       × (change ut : Matrix) × Table g change × Transposed svd.left ut × Multiplied ut change b
 
-abbrev pub Tall : List ℕ → Type 0
-Tall shape = (length shape ≡ 2) × (get_or shape 1 1 ≤ get_or shape 0 0)
+abbrev pub OneSquare : Matrix → Matrix → Type 0
+OneSquare a b = (a.height ≡ a.width) ⊎ (b.height ≡ b.width)
+
+abbrev pub LeftShapes : List ℕ → List ℕ → Type 0
+LeftShapes a g =
+    (length a ≡ 2) × (length g ≡ 2) × (get_or g 0 0 ≡ get_or a 0 0) × (get_or g 1 1 ≡ shorter a)
 
 abbrev pub Extended : List Float → List Float → List Float → List Float → ℕ → Float → Type 0
 Extended values cells g back k x =
@@ -368,13 +379,13 @@ FromBases g svd b out =
 
 abbrev pub LeftGradient : Tensor → Tensor → Tensor → Type 0
 LeftGradient a g out =
-    Tall a.shape × (g.shape ≡ a.shape) × Finite g.values (length g.values) × (out.shape ≡ a.shape)
+    LeftShapes a.shape g.shape × Finite g.values (length g.values) × (out.shape ≡ a.shape)
       × (svd : Svd) × (b answer : Matrix) × LeftBasis a g svd b
       × FromBases g svd b answer × Finite answer.values (length answer.values) × Wide out answer
 
 abbrev pub NoLeftGradient : Tensor → Tensor → Option Error → Type 0
 NoLeftGradient a g =
-    Unless (Tall a.shape × (g.shape ≡ a.shape)) Mismatch
+    Unless (LeftShapes a.shape g.shape) Mismatch
       (Unless (Finite g.values (length g.values)) Endless (λ fault.
         Unsplit a fault
           ⊎ ((svd : Svd) × (b : Matrix) × LeftBasis a g svd b
@@ -383,23 +394,32 @@ NoLeftGradient a g =
                     × (Finite answer.values (length answer.values) → ⊥) × (fault ≡ Some Endless))))))
 
 abbrev pub RightShapes : List ℕ → List ℕ → Type 0
-RightShapes a g = Tall a × (length g ≡ 2) × (get_or g 0 0 ≡ get_or a 1 1) × (get_or g 1 1 ≡ get_or a 1 1)
+RightShapes a g =
+    (length a ≡ 2) × (length g ≡ 2) × (get_or g 0 0 ≡ get_or a 1 1) × (get_or g 1 1 ≡ shorter a)
 
 abbrev pub RightBasis : Tensor → Tensor → Svd → Matrix → Type 0
 RightBasis a g svd b =
     Split a svd × Falling svd.values
       × (change vt : Matrix) × Table g change × Transposed svd.right vt × Multiplied vt change b
 
-abbrev pub FromRightBasis : Svd → Matrix → Matrix → Type 0
-FromRightBasis svd b out =
-    (h ht left vt : Matrix) × Tilts svd.values b.values h × Transposed h ht × Multiplied svd.left ht left
-      × Transposed svd.right vt × Multiplied left vt out
+abbrev pub RightProduct : Matrix → Matrix → Matrix → Matrix → Matrix → List Float → List Float → Matrix → Type 0
+RightProduct u v vt b h g values out =
+    (out.height ≡ u.height) × (out.width ≡ v.height)
+      × (((v.height ≡ v.width) × (ht left : Matrix) × Transposed h ht
+            × Multiplied u ht left × Multiplied left vt out)
+        ⊎ (((v.height ≡ v.width) → ⊥) × (right rt : Matrix) × LeftColumns v b h g values right
+            × Transposed right rt × Multiplied u rt out))
+
+abbrev pub FromRightBasis : Tensor → Svd → Matrix → Matrix → Type 0
+FromRightBasis g svd b out =
+    (h vt : Matrix) × Tilts svd.values b.values h × Transposed svd.right vt
+      × RightProduct svd.left svd.right vt b h g.values svd.values out
 
 abbrev pub RightGradient : Tensor → Tensor → Tensor → Type 0
 RightGradient a g out =
     RightShapes a.shape g.shape × Finite g.values (length g.values) × (out.shape ≡ a.shape)
       × (svd : Svd) × (b answer : Matrix) × RightBasis a g svd b
-      × FromRightBasis svd b answer × Finite answer.values (length answer.values) × Wide out answer
+      × FromRightBasis g svd b answer × Finite answer.values (length answer.values) × Wide out answer
 
 abbrev pub NoRightGradient : Tensor → Tensor → Option Error → Type 0
 NoRightGradient a g =
@@ -408,5 +428,5 @@ NoRightGradient a g =
         Unsplit a fault
           ⊎ ((svd : Svd) × (b : Matrix) × RightBasis a g svd b
               × (((error : Error) × Blocked svd.values b.values error × (fault ≡ Some error))
-                ⊎ ((answer : Matrix) × FromRightBasis svd b answer
+                ⊎ ((answer : Matrix) × FromRightBasis g svd b answer
                     × (Finite answer.values (length answer.values) → ⊥) × (fault ≡ Some Endless))))))

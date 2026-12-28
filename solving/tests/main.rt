@@ -269,11 +269,13 @@ fn left_gradient() {
     // Unlike a symmetric eigensystem, every input entry varies independently.
     for a in [
         array(&[3, 3], &[4.0, 0.3, -0.5, 1.3, 2.0, 0.6, -0.8, 0.2, 7.0]),
+        array(&[3, 4], &[4.0, 0.3, -0.5, 1.3, 2.0, 0.6, -0.8, 0.2, 7.0, 0.5, -1.0, 1.2]),
         array(&[4, 3], &[4.0, 0.3, -0.5, 1.3, 2.0, 0.6, -0.8, 0.2, 7.0, 0.5, -1.0, 1.2]),
         array(&[3, 1], &[3.0, -1.0, 2.0]),
+        array(&[1, 3], &[3.0, -1.0, 2.0]),
     ] {
-        let g = noise(a.shape(), 7);
         let (base, _, _) = svd(&a).unwrap();
+        let g = noise(base.shape(), 7);
         let gradient = left_singular_vector_gradient(&a, &g).unwrap();
         assert_eq!(gradient.shape(), a.shape());
         let h = 1e-5;
@@ -329,6 +331,7 @@ fn left_gradient() {
 fn main() {
     left_gradient();
     right_gradient();
+    wide_gradients();
     eigenvector_gradients();
     determinant_gradients();
     parts();
@@ -422,6 +425,28 @@ fn main() {
     }
 }
 
+fn wide_gradients() {
+    let a = array(&[2, 3], &[4.0, 0.0, 0.0, 0.0, 2.0, 0.0]);
+    let (_, _, v) = svd(&a).unwrap();
+    // Only the component perpendicular to both columns contributes.
+    let g = array(&[3, 2], &[0.0, 0.0, 0.0, 0.0, v.data()[0], v.data()[3]]);
+    let expected = array(&[2, 3], &[0.0, 0.0, 0.25, 0.0, 0.0, 0.5]);
+    assert!(apart(&right_singular_vector_gradient(&a, &g).unwrap(), &expected) < 1e-14);
+    let empty = array(&[0, 3], &[]);
+    assert_eq!(left_singular_vector_gradient(&empty, &unit(0)).unwrap(), empty);
+    assert_eq!(right_singular_vector_gradient(&empty, &array(&[3, 0], &[])).unwrap(), empty);
+    for bad in [
+        array(&[2, 3], &[2.0, 0.0, 0.0, 0.0, 2.0, 0.0]),
+        array(&[2, 3], &[2.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+    ] {
+        assert_eq!(left_singular_vector_gradient(&bad, &unit(2)), Err(Error::Singular));
+        assert_eq!(right_singular_vector_gradient(&bad, &g), Err(Error::Singular));
+    }
+    let small = array(&[1, 2], &[0.5, 0.0]);
+    let huge = array(&[2, 1], &[0.0, 1e308]);
+    assert_eq!(right_singular_vector_gradient(&small, &huge), Err(Error::NonFinite));
+}
+
 fn right_gradient() {
     let a = array(&[2, 2], &[3.0, 0.0, 0.0, 1.0]);
     let (_, _, v) = svd(&a).unwrap();
@@ -430,7 +455,9 @@ fn right_gradient() {
     assert!(apart(&right_singular_vector_gradient(&a, &g).unwrap(), &expected) < 1e-14);
 
     for a in [
+        array(&[1, 3], &[3.0, -1.0, 2.0]),
         array(&[3, 3], &[4.0, 0.3, -0.5, 1.3, 2.0, 0.6, -0.8, 0.2, 7.0]),
+        array(&[3, 4], &[4.0, 0.3, -0.5, 1.3, 2.0, 0.6, -0.8, 0.2, 7.0, 0.5, -1.0, 1.2]),
         array(&[4, 3], &[4.0, 0.3, -0.5, 1.3, 2.0, 0.6, -0.8, 0.2, 7.0, 0.5, -1.0, 1.2]),
     ] {
         let (_, _, base) = svd(&a).unwrap();
@@ -463,7 +490,7 @@ fn right_gradient() {
     assert_eq!(right_singular_vector_gradient(&bad, &unit(1)), Err(Error::NonFinite));
     assert_eq!(right_singular_vector_gradient(&unit(1), &bad), Err(Error::NonFinite));
     assert_eq!(right_singular_vector_gradient(&unit(2), &bad), Err(Error::Mismatch));
-    assert_eq!(right_singular_vector_gradient(&noise(&[2, 3], 1), &noise(&[3, 2], 1)), Err(Error::Mismatch));
+    assert_eq!(right_singular_vector_gradient(&noise(&[2, 3], 1), &unit(3)), Err(Error::Mismatch));
     assert_eq!(right_singular_vector_gradient(&noise(&[3, 2], 1), &noise(&[2, 3], 1)), Err(Error::Mismatch));
     assert_eq!(right_singular_vector_gradient(&noise(&[2], 1), &unit(2)), Err(Error::Mismatch));
     let close = array(&[2, 2], &[1.0, 0.0, 0.0, 1.0 + f64::EPSILON]);

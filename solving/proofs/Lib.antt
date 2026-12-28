@@ -21,9 +21,9 @@ from RattleGenerated.Prelude use Err, None, Ok, Result, Some
 from RattleIeee.Arithmetic use add, div, mul, sub
 from RattleIeee.Compare use eq, lt
 from RattleIeee.Float use Float, binary64, fin, inf, nan
-from native.Bool use leb-eq-true_iff, ltb
+from native.Bool use leb, ltb
 from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, length, length-append, length-set
-from std.Bool use cond, false, true
+from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
@@ -397,32 +397,55 @@ tilt-returns known it is =
     inr (pair.0, pair.1 ∙ known.if-values-values.is, good, ap number same ∙ known.plain-2.ensures.value
       ∙ ap₂ (mul binary64) (ap₂ (div binary64) change gap) (ap₂ (div binary64) (known.new-7.ensures.value ∙ ap number y) sum))
 
--- For tall and square inputs, the solver reduces the transpose.
-tall-bases : (a : Tensor) (svd : Svd) → specs.Tall a.shape → specs.Split a svd → specs.Sized a svd
-tall-bases a svd size split =
+-- The solver reduces whichever orientation has fewer rows. In each case
+-- one basis is square and both have the shorter dimension as their width.
+directions : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+directions true = inl refl
+directions false = inr refl
+
+basis-sizes : (a : Tensor) (svd : Svd) → specs.Split a svd → specs.Sized a svd
+basis-sizes a svd split =
     let matrix = split.0 in
     let found = split.2 in
     let flat = found.0 in
     let finished = found.6 in
-    let rows = split.1.0 in
-    let cols = split.1.1 in
-    let enough = size.1 in
-    let tall : singular_specs.tall matrix ≡ true = (leb-eq-true_iff _ _).1 (omega only (rows, cols, enough)) in
-    let shrunk = subst (λ it. cond it
-        (Holds matrix.width matrix.height number (λ i j. mul binary64 (number (cell matrix j i)) (singular_specs.shrink (singular_specs.top matrix))) flat)
-        (Holds matrix.height matrix.width number (λ i j. mul binary64 (number (cell matrix i j)) (singular_specs.shrink (singular_specs.top matrix))) flat))
-      tall found.4.0 in
-    let left = ap (λ it. (cond it svd.left svd.right).height) tall in
-    let right = ap (λ it. (cond it svd.right svd.left).height) tall in
-    (sym left ∙ finished.4.0 ∙ shrunk.1 ∙ split.1.0,
-     sym right ∙ finished.5.0 ∙ shrunk.0 ∙ split.1.1,
-     finished.2 ∙ shrunk.0 ∙ split.1.1,
-     sym (ap (λ it. (cond it svd.left svd.right).width) tall) ∙ finished.4.1 ∙ sym finished.2,
-     sym (ap (λ it. (cond it svd.right svd.left).width) tall) ∙ finished.5.1 ∙ sym finished.2)
+    let side = ap₂ leb split.1.1 split.1.0 in
+    let m = get_or a.shape 0 0 in
+    let n = get_or a.shape 1 1 in
+    let cases = directions (singular_specs.tall matrix) in elim cases [
+      | inl tall ↦
+        let shrunk = subst (λ it. cond it
+            (Holds matrix.width matrix.height number (λ i j. mul binary64 (number (cell matrix j i)) (singular_specs.shrink (singular_specs.top matrix))) flat)
+            (Holds matrix.height matrix.width number (λ i j. mul binary64 (number (cell matrix i j)) (singular_specs.shrink (singular_specs.top matrix))) flat))
+          tall found.4.0 in
+        let left = ap (λ it. (cond it svd.left svd.right).height) tall in
+        let right = ap (λ it. (cond it svd.right svd.left).height) tall in
+        let rw = ap (λ it. (cond it svd.right svd.left).width) tall in
+        (sym left ∙ finished.4.0 ∙ shrunk.1 ∙ split.1.0,
+         sym right ∙ finished.5.0 ∙ shrunk.0 ∙ split.1.1,
+         finished.2 ∙ shrunk.0 ∙ split.1.1 ∙ ap (λ it. cond it n m) (sym tall ∙ side),
+         sym (ap (λ it. (cond it svd.left svd.right).width) tall) ∙ finished.4.1 ∙ sym finished.2,
+         sym rw ∙ finished.5.1 ∙ sym finished.2,
+         inr (sym right ∙ finished.5.0 ∙ sym finished.5.1 ∙ rw))
+      | inr wide ↦
+        let shrunk = subst (λ it. cond it
+            (Holds matrix.width matrix.height number (λ i j. mul binary64 (number (cell matrix j i)) (singular_specs.shrink (singular_specs.top matrix))) flat)
+            (Holds matrix.height matrix.width number (λ i j. mul binary64 (number (cell matrix i j)) (singular_specs.shrink (singular_specs.top matrix))) flat))
+          wide found.4.0 in
+        let left = ap (λ it. (cond it svd.right svd.left).height) wide in
+        let right = ap (λ it. (cond it svd.left svd.right).height) wide in
+        let lw = ap (λ it. (cond it svd.right svd.left).width) wide in
+        (sym left ∙ finished.5.0 ∙ shrunk.0 ∙ split.1.0,
+         sym right ∙ finished.4.0 ∙ shrunk.1 ∙ split.1.1,
+         finished.2 ∙ shrunk.0 ∙ split.1.0 ∙ ap (λ it. cond it n m) (sym wide ∙ side),
+         sym lw ∙ finished.5.1 ∙ sym finished.2,
+         sym (ap (λ it. (cond it svd.left svd.right).width) wide) ∙ finished.4.1 ∙ sym finished.2,
+         inl (sym left ∙ finished.5.0 ∙ sym finished.5.1 ∙ lw))
+    ]
 
-pub tall_split-returns-clause-size : goal.tall_split-returns-clause-size-goal
-tall_split-returns-clause-size known it is =
-    tall-bases known.args.a.now it known.requires.tall (known.split.ensures.split it is)
+pub vector_split-returns-clause-size : goal.vector_split-returns-clause-size-goal
+vector_split-returns-clause-size known it is =
+    basis-sizes known.args.a.now it (known.split.ensures.split it is)
 
 pub extend_entry-returns : goal.extend_entry-returns-goal
 extend_entry-returns known =
@@ -460,18 +483,18 @@ left_singular_vector_gradient-returns-in-Err-2-clause-told known =
     let svd = known.in-Ok.field-0 in
     let b = known.in-Ok-multiply.field-0 in
     let error = known.in-Err-tilts.field-0 in
-    let shapes : specs.Tall a.shape × (g.shape ≡ a.shape) = grind_qf in
+    let shapes : specs.LeftShapes a.shape g.shape = grind_qf in
     let finite : specs.Finite g.values (length g.values) = grind_qf in
     let projected : specs.LeftBasis a g svd b =
-      (known.tall_split.ensures.split svd known.in-Ok.is, known.tall_split.ensures.sorted svd known.in-Ok.is,
+      (known.vector_split.ensures.split svd known.in-Ok.is, known.vector_split.ensures.sorted svd known.in-Ok.is,
        known.table-change.result, known.transpose-ut.result, known.table-change.ensures.value,
        subst (λ it. specs.Transposed it known.transpose-ut.result) known.left-u.ensures.value known.transpose-ut.ensures.value,
        (known.transpose-ut.ensures.value.1 ∙ ap (λ (m : Matrix). m.height) known.left-u.ensures.value
-          ∙ (known.tall_split.ensures.size svd known.in-Ok.is).0 ∙ sym (ap (λ it. get_or it 0 0) shapes.1) ∙ sym known.table-change.ensures.value.0,
+          ∙ (known.vector_split.ensures.size svd known.in-Ok.is).0 ∙ sym shapes.2 ∙ sym known.table-change.ensures.value.0,
         known.multiply-b.ensures.cells b known.in-Ok-multiply.is)) in
     let blocked = known.tilts.ensures.told error known.in-Err-tilts.is in
     let why = subst (λ v. specs.Blocked v b.values error) known.values-values.ensures.value
-      (subst (λ x. specs.Blocked known.values-values.result.now x error) known.data-3.ensures.value blocked) in
+      (subst (λ x. specs.Blocked known.values-values.result.now x error) known.data-4.ensures.value blocked) in
     inr (shapes, inr (finite, inr (svd, b, projected, inl (error, why, refl))))
 
 pub left_singular_vector_gradient-returns-then-not-finite-2-clause-told : goal.left_singular_vector_gradient-returns-then-not-finite-2-clause-told-goal
@@ -481,20 +504,20 @@ left_singular_vector_gradient-returns-then-not-finite-2-clause-told known =
     let svd = known.in-Ok.field-0 in
     let b = known.in-Ok-multiply.field-0 in
     let out = known.change_basis-out.result in
-    let shapes : specs.Tall a.shape × (g.shape ≡ a.shape) = grind_qf in
+    let shapes : specs.LeftShapes a.shape g.shape = grind_qf in
     let finite : specs.Finite g.values (length g.values) = grind_qf in
     let projected : specs.LeftBasis a g svd b =
-      (known.tall_split.ensures.split svd known.in-Ok.is, known.tall_split.ensures.sorted svd known.in-Ok.is,
+      (known.vector_split.ensures.split svd known.in-Ok.is, known.vector_split.ensures.sorted svd known.in-Ok.is,
        known.table-change.result, known.transpose-ut.result, known.table-change.ensures.value,
        subst (λ it. specs.Transposed it known.transpose-ut.result) known.left-u.ensures.value known.transpose-ut.ensures.value,
        (known.transpose-ut.ensures.value.1 ∙ ap (λ (m : Matrix). m.height) known.left-u.ensures.value
-          ∙ (known.tall_split.ensures.size svd known.in-Ok.is).0 ∙ sym (ap (λ it. get_or it 0 0) shapes.1) ∙ sym known.table-change.ensures.value.0,
+          ∙ (known.vector_split.ensures.size svd known.in-Ok.is).0 ∙ sym shapes.2 ∙ sym known.table-change.ensures.value.0,
         known.multiply-b.ensures.cells b known.in-Ok-multiply.is)) in
     let h = known.in-Ok-tilts.field-0 in
     let left = known.left_columns-left.result in
     let done = known.tilts.ensures.value h known.in-Ok-tilts.is in
     let tilted = subst (λ v. specs.Tilts v b.values h) known.values-values.ensures.value
-      (subst (λ x. specs.Tilts known.values-values.result.now x h) known.data-3.ensures.value done) in
+      (subst (λ x. specs.Tilts known.values-values.result.now x h) known.data-4.ensures.value done) in
     let u = known.left-u.result.now in
     let first : specs.LeftColumns u b h g.values svd.values left =
       subst (λ v. specs.LeftColumns u b h g.values v left) known.values-values.ensures.value
@@ -505,7 +528,7 @@ left_singular_vector_gradient-returns-then-not-finite-2-clause-told known =
        subst (λ it. specs.LeftColumns it b h g.values svd.values left) known.left-u.ensures.value first,
        subst (λ it. specs.Transposed it known.transpose-vt.result) known.right.ensures.value known.transpose-vt.ensures.value,
        known.change_basis-out.ensures.value) in
-    let bad = subst (λ x. specs.Finite x (length x) → ⊥) known.data-4.ensures.value
+    let bad = subst (λ x. specs.Finite x (length x) → ⊥) known.data-5.ensures.value
       (known.finite-2.ensures.no known.if-not-finite-2.is) in
     inr (shapes, inr (finite, inr (svd, b, projected, inr (out, returned, bad, refl))))
 
@@ -523,20 +546,20 @@ left_singular_vector_gradient-returns known it is =
     let svd = known.in-Ok.field-0 in
     let b = known.in-Ok-multiply.field-0 in
     let out = known.change_basis-out.result in
-    let shapes : specs.Tall a.shape × (g.shape ≡ a.shape) = grind_qf in
+    let shapes : specs.LeftShapes a.shape g.shape = grind_qf in
     let finite : specs.Finite g.values (length g.values) = grind_qf in
     let projected : specs.LeftBasis a g svd b =
-      (known.tall_split.ensures.split svd known.in-Ok.is, known.tall_split.ensures.sorted svd known.in-Ok.is,
+      (known.vector_split.ensures.split svd known.in-Ok.is, known.vector_split.ensures.sorted svd known.in-Ok.is,
        known.table-change.result, known.transpose-ut.result, known.table-change.ensures.value,
        subst (λ it. specs.Transposed it known.transpose-ut.result) known.left-u.ensures.value known.transpose-ut.ensures.value,
        (known.transpose-ut.ensures.value.1 ∙ ap (λ (m : Matrix). m.height) known.left-u.ensures.value
-          ∙ (known.tall_split.ensures.size svd known.in-Ok.is).0 ∙ sym (ap (λ it. get_or it 0 0) shapes.1) ∙ sym known.table-change.ensures.value.0,
+          ∙ (known.vector_split.ensures.size svd known.in-Ok.is).0 ∙ sym shapes.2 ∙ sym known.table-change.ensures.value.0,
         known.multiply-b.ensures.cells b known.in-Ok-multiply.is)) in
     let h = known.in-Ok-tilts.field-0 in
     let left = known.left_columns-left.result in
     let done = known.tilts.ensures.value h known.in-Ok-tilts.is in
     let tilted = subst (λ v. specs.Tilts v b.values h) known.values-values.ensures.value
-      (subst (λ x. specs.Tilts known.values-values.result.now x h) known.data-3.ensures.value done) in
+      (subst (λ x. specs.Tilts known.values-values.result.now x h) known.data-4.ensures.value done) in
     let u = known.left-u.result.now in
     let first : specs.LeftColumns u b h g.values svd.values left =
       subst (λ v. specs.LeftColumns u b h g.values v left) known.values-values.ensures.value
@@ -547,17 +570,17 @@ left_singular_vector_gradient-returns known it is =
        subst (λ it. specs.LeftColumns it b h g.values svd.values left) known.left-u.ensures.value first,
        subst (λ it. specs.Transposed it known.transpose-vt.result) known.right.ensures.value known.transpose-vt.ensures.value,
        known.change_basis-out.ensures.value) in
-    let good = subst (λ x. specs.Finite x (length x)) known.data-4.ensures.value
+    let good = subst (λ x. specs.Finite x (length x)) known.data-5.ensures.value
       (known.finite-2.ensures.yes known.if-not-finite-2.is) in
     let same : it ≡ known.array.result = grind only is in
     let wide : specs.Wide it out =
       (ap (λ (t : Tensor). t.shape) same ∙ known.array.ensures.shape,
        ap (λ (t : Tensor). t.values) same ∙ known.array.ensures.values) in
-    let size = known.tall_split.ensures.size svd known.in-Ok.is in
+    let size = known.vector_split.ensures.size svd known.in-Ok.is in
     let rows = returned.6.1.0 ∙ returned.4.0 ∙ size.0 in
     let cols = returned.6.1.1 ∙ returned.5.1 ∙ size.1 in
-    let shape = wide.0 ∙ ap₂ (λ i j. i ∷ j ∷ []) rows cols ∙ two-axes a.shape shapes.0.0 in
-    (shapes.0, shapes.1, finite, shape, svd, b, out, projected, returned, good, wide)
+    let shape = wide.0 ∙ ap₂ (λ i j. i ∷ j ∷ []) rows cols ∙ two-axes a.shape shapes.0 in
+    (shapes, finite, shape, svd, b, out, projected, returned, good, wide)
 
 -- An error after projection still records the exact SVD and Vᵀ G.
 pub right_singular_vector_gradient-returns-in-Err-2-clause-told : goal.right_singular_vector_gradient-returns-in-Err-2-clause-told-goal
@@ -570,15 +593,15 @@ right_singular_vector_gradient-returns-in-Err-2-clause-told known =
     let shapes : specs.RightShapes a.shape g.shape = grind_qf in
     let finite : specs.Finite g.values (length g.values) = grind_qf in
     let projected : specs.RightBasis a g svd b =
-      (known.tall_split.ensures.split svd known.in-Ok.is, known.tall_split.ensures.sorted svd known.in-Ok.is,
-       known.table.result, known.transpose-vt.result, known.table.ensures.value,
+      (known.vector_split.ensures.split svd known.in-Ok.is, known.vector_split.ensures.sorted svd known.in-Ok.is,
+       known.table-change.result, known.transpose-vt.result, known.table-change.ensures.value,
        subst (λ it. specs.Transposed it known.transpose-vt.result) known.right-v.ensures.value known.transpose-vt.ensures.value,
        (known.transpose-vt.ensures.value.1 ∙ ap (λ (m : Matrix). m.height) known.right-v.ensures.value
-          ∙ (known.tall_split.ensures.size svd known.in-Ok.is).1 ∙ sym shapes.2 ∙ sym known.table.ensures.value.0,
+          ∙ (known.vector_split.ensures.size svd known.in-Ok.is).1 ∙ sym shapes.2 ∙ sym known.table-change.ensures.value.0,
         known.multiply-b.ensures.cells b known.in-Ok-multiply.is)) in
     let blocked = known.tilts.ensures.told error known.in-Err-tilts.is in
-    let why = subst (λ v. specs.Blocked v b.values error) known.values.ensures.value
-      (subst (λ x. specs.Blocked known.values.result.now x error) known.data-2.ensures.value blocked) in
+    let why = subst (λ v. specs.Blocked v b.values error) known.values-values.ensures.value
+      (subst (λ x. specs.Blocked known.values-values.result.now x error) known.data-4.ensures.value blocked) in
     inr (shapes, inr (finite, inr (svd, b, projected, inl (error, why, refl))))
 
 pub right_singular_vector_gradient-returns-then-not-finite-2-clause-told : goal.right_singular_vector_gradient-returns-then-not-finite-2-clause-told-goal
@@ -587,30 +610,33 @@ right_singular_vector_gradient-returns-then-not-finite-2-clause-told known =
     let g = known.args.g.now in
     let svd = known.in-Ok.field-0 in
     let b = known.in-Ok-multiply.field-0 in
-    let out = known.change_basis-out.result in
+    let out = known.right_product-out.result in
     let shapes : specs.RightShapes a.shape g.shape = grind_qf in
     let finite : specs.Finite g.values (length g.values) = grind_qf in
     let projected : specs.RightBasis a g svd b =
-      (known.tall_split.ensures.split svd known.in-Ok.is, known.tall_split.ensures.sorted svd known.in-Ok.is,
-       known.table.result, known.transpose-vt.result, known.table.ensures.value,
+      (known.vector_split.ensures.split svd known.in-Ok.is, known.vector_split.ensures.sorted svd known.in-Ok.is,
+       known.table-change.result, known.transpose-vt.result, known.table-change.ensures.value,
        subst (λ it. specs.Transposed it known.transpose-vt.result) known.right-v.ensures.value known.transpose-vt.ensures.value,
        (known.transpose-vt.ensures.value.1 ∙ ap (λ (m : Matrix). m.height) known.right-v.ensures.value
-          ∙ (known.tall_split.ensures.size svd known.in-Ok.is).1 ∙ sym shapes.2 ∙ sym known.table.ensures.value.0,
+          ∙ (known.vector_split.ensures.size svd known.in-Ok.is).1 ∙ sym shapes.2 ∙ sym known.table-change.ensures.value.0,
         known.multiply-b.ensures.cells b known.in-Ok-multiply.is)) in
     let h = known.in-Ok-tilts.field-0 in
-    let left = known.change_basis-left.result in
     let done = known.tilts.ensures.value h known.in-Ok-tilts.is in
-    let tilted = subst (λ v. specs.Tilts v b.values h) known.values.ensures.value
-      (subst (λ x. specs.Tilts known.values.result.now x h) known.data-2.ensures.value done) in
+    let tilted = subst (λ v. specs.Tilts v b.values h) known.values-values.ensures.value
+      (subst (λ x. specs.Tilts known.values-values.result.now x h) known.data-4.ensures.value done) in
     let u = known.left-u.result.now in
-    let first : specs.Multiplied u known.transpose-ht.result left =
-      known.change_basis-left.ensures.value in
-    let returned : specs.FromRightBasis svd b out =
-      (h, known.transpose-ht.result, left, known.transpose-vt.result, tilted, known.transpose-ht.ensures.value,
-       subst (λ it. specs.Multiplied it known.transpose-ht.result left) known.left-u.ensures.value first,
-       subst (λ it. specs.Transposed it known.transpose-vt.result) known.right-v.ensures.value known.transpose-vt.ensures.value,
-       known.change_basis-out.ensures.value) in
-    let bad = subst (λ x. specs.Finite x (length x) → ⊥) known.data-3.ensures.value
+    let v = known.right-v.result.now in
+    let vt = known.transpose-vt.result in
+    let applied : specs.RightProduct u v vt b h g.values svd.values out =
+      subst (λ w. specs.RightProduct u v vt b h g.values w out) known.values-values.ensures.value
+        (subst (λ x. specs.RightProduct u v vt b h x known.values-values.result.now out)
+          known.table-change.ensures.value.2 known.right_product-out.ensures.value) in
+    let returned : specs.FromRightBasis g svd b out =
+      (h, vt, tilted,
+       subst (λ it. specs.Transposed it vt) known.right-v.ensures.value known.transpose-vt.ensures.value,
+       subst (λ it. specs.RightProduct it svd.right vt b h g.values svd.values out) known.left-u.ensures.value
+         (subst (λ it. specs.RightProduct u it vt b h g.values svd.values out) known.right-v.ensures.value applied)) in
+    let bad = subst (λ x. specs.Finite x (length x) → ⊥) known.data-5.ensures.value
       (known.finite-2.ensures.no known.if-not-finite-2.is) in
     inr (shapes, inr (finite, inr (svd, b, projected, inr (out, returned, bad, refl))))
 
@@ -620,37 +646,40 @@ right_singular_vector_gradient-returns known it is =
     let g = known.args.g.now in
     let svd = known.in-Ok.field-0 in
     let b = known.in-Ok-multiply.field-0 in
-    let out = known.change_basis-out.result in
+    let out = known.right_product-out.result in
     let shapes : specs.RightShapes a.shape g.shape = grind_qf in
     let finite : specs.Finite g.values (length g.values) = grind_qf in
     let projected : specs.RightBasis a g svd b =
-      (known.tall_split.ensures.split svd known.in-Ok.is, known.tall_split.ensures.sorted svd known.in-Ok.is,
-       known.table.result, known.transpose-vt.result, known.table.ensures.value,
+      (known.vector_split.ensures.split svd known.in-Ok.is, known.vector_split.ensures.sorted svd known.in-Ok.is,
+       known.table-change.result, known.transpose-vt.result, known.table-change.ensures.value,
        subst (λ it. specs.Transposed it known.transpose-vt.result) known.right-v.ensures.value known.transpose-vt.ensures.value,
        (known.transpose-vt.ensures.value.1 ∙ ap (λ (m : Matrix). m.height) known.right-v.ensures.value
-          ∙ (known.tall_split.ensures.size svd known.in-Ok.is).1 ∙ sym shapes.2 ∙ sym known.table.ensures.value.0,
+          ∙ (known.vector_split.ensures.size svd known.in-Ok.is).1 ∙ sym shapes.2 ∙ sym known.table-change.ensures.value.0,
         known.multiply-b.ensures.cells b known.in-Ok-multiply.is)) in
     let h = known.in-Ok-tilts.field-0 in
-    let left = known.change_basis-left.result in
     let done = known.tilts.ensures.value h known.in-Ok-tilts.is in
-    let tilted = subst (λ v. specs.Tilts v b.values h) known.values.ensures.value
-      (subst (λ x. specs.Tilts known.values.result.now x h) known.data-2.ensures.value done) in
+    let tilted = subst (λ v. specs.Tilts v b.values h) known.values-values.ensures.value
+      (subst (λ x. specs.Tilts known.values-values.result.now x h) known.data-4.ensures.value done) in
     let u = known.left-u.result.now in
-    let first : specs.Multiplied u known.transpose-ht.result left =
-      known.change_basis-left.ensures.value in
-    let returned : specs.FromRightBasis svd b out =
-      (h, known.transpose-ht.result, left, known.transpose-vt.result, tilted, known.transpose-ht.ensures.value,
-       subst (λ it. specs.Multiplied it known.transpose-ht.result left) known.left-u.ensures.value first,
-       subst (λ it. specs.Transposed it known.transpose-vt.result) known.right-v.ensures.value known.transpose-vt.ensures.value,
-       known.change_basis-out.ensures.value) in
-    let good = subst (λ x. specs.Finite x (length x)) known.data-3.ensures.value
+    let v = known.right-v.result.now in
+    let vt = known.transpose-vt.result in
+    let applied : specs.RightProduct u v vt b h g.values svd.values out =
+      subst (λ w. specs.RightProduct u v vt b h g.values w out) known.values-values.ensures.value
+        (subst (λ x. specs.RightProduct u v vt b h x known.values-values.result.now out)
+          known.table-change.ensures.value.2 known.right_product-out.ensures.value) in
+    let returned : specs.FromRightBasis g svd b out =
+      (h, vt, tilted,
+       subst (λ it. specs.Transposed it vt) known.right-v.ensures.value known.transpose-vt.ensures.value,
+       subst (λ it. specs.RightProduct it svd.right vt b h g.values svd.values out) known.left-u.ensures.value
+         (subst (λ it. specs.RightProduct u it vt b h g.values svd.values out) known.right-v.ensures.value applied)) in
+    let good = subst (λ x. specs.Finite x (length x)) known.data-5.ensures.value
       (known.finite-2.ensures.yes known.if-not-finite-2.is) in
     let same : it ≡ known.array.result = grind only is in
     let wide : specs.Wide it out =
       (ap (λ (t : Tensor). t.shape) same ∙ known.array.ensures.shape,
        ap (λ (t : Tensor). t.values) same ∙ known.array.ensures.values) in
-    let size = known.tall_split.ensures.size svd known.in-Ok.is in
-    let rows = returned.8.1.0 ∙ returned.6.1.0 ∙ size.0 in
-    let cols = returned.8.1.1 ∙ returned.7.1 ∙ size.1 in
-    let shape = wide.0 ∙ ap₂ (λ i j. i ∷ j ∷ []) rows cols ∙ two-axes a.shape shapes.0.0 in
+    let size = known.vector_split.ensures.size svd known.in-Ok.is in
+    let rows = returned.4.0 ∙ size.0 in
+    let cols = returned.4.1 ∙ size.1 in
+    let shape = wide.0 ∙ ap₂ (λ i j. i ∷ j ∷ []) rows cols ∙ two-axes a.shape shapes.0 in
     (shapes, finite, shape, svd, b, out, projected, returned, good, wide)

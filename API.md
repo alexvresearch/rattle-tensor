@@ -126,8 +126,8 @@ These take arrays with two axes. `b` can also be a vector, an array with one axi
 | `least_squares(&a, &b)` | The vector whose product with `a` is nearest to the vector `b`. If several are, the shortest of them |
 | `pseudo_inverse(&a)` | The Moore-Penrose inverse. Its product with a matrix solves least squares for each column |
 | `svd(&a)` | For shape `[m, n]`, returns `(left, values, right)` with shapes `[m, k]`, `[k]` and `[n, k]`, where `k = min(m, n)`. Values are largest first. Column `j` of each matrix belongs to value `j` |
-| [`left_singular_vector_gradient(&a, &g)`](examples/left_singular_vector_gradient.rt) (main) | Pass a gradient on the left columns of `svd` back to a square or tall matrix with distinct nonzero singular values. Both inputs and the result have shape `[m, n]` with `m >= n` |
-| [`right_singular_vector_gradient(&a, &g)`](examples/right_singular_vector_gradient.rt) (main) | Pass a gradient on the right columns of `svd` back to a square or tall matrix with distinct nonzero singular values. For `a` of shape `[m, n]` with `m >= n`, give `g` of shape `[n, n]` and get a result of shape `[m, n]` |
+| [`left_singular_vector_gradient(&a, &g)`](examples/left_singular_vector_gradient.rt) (main) | Pass a gradient on the left columns of `svd` back to a matrix with distinct nonzero singular values. For `a` of shape `[m, n]`, give `g` of shape `[m, min(m, n)]` and get a result of shape `[m, n]` |
+| [`right_singular_vector_gradient(&a, &g)`](examples/right_singular_vector_gradient.rt) (main) | Pass a gradient on the right columns of `svd` back to a matrix with distinct nonzero singular values. For `a` of shape `[m, n]`, give `g` of shape `[n, min(m, n)]` and get a result of shape `[m, n]` |
 | `eigen(&a)` | For a symmetric matrix of shape `[n, n]`, returns `(values, vectors)` with shapes `[n]` and `[n, n]`. Values are smallest first. Column `j` belongs to value `j`. Only the lower triangle is read |
 | [`eigenvector_gradient(&a, &g)`](examples/eigenvector_gradient.rt) (main) | For a symmetric matrix with distinct eigenvalues, pass a gradient on its eigenvector columns back to the matrix. Both inputs and the result have shape `[n, n]` |
 | `rank(&a)` | How many columns are not combinations of others, to within rounding |
@@ -168,21 +168,20 @@ to `U`, keeping the signs and descending order returned by `svd`. The
 so the loss is unchanged by a column sign flip. For a signed loss, keep
 the signs locally consistent.
 
-For an input of shape `[m, n]` with `m >= n`, give `g` of shape `[m, n]`.
+For an input of shape `[m, n]`, let `k = min(m, n)`. Give `g` of shape `[m, k]`.
 The function computes `B = Uᵀ g` and a square matrix `H` with
 zero diagonal and off-diagonal entries
 `H[i,j] = ((B[i,j] - B[j,i]) / (s[j] - s[i])) * (s[j] / (s[j] + s[i]))`.
 
-For a square matrix the result is `(U H) Vᵀ`. When `m > n`, the columns
+For a square or wide matrix the result is `(U H) Vᵀ`. When `m > n`, the columns
 of `U` span only part of the observation space. The function computes the
 remaining component `R = g - U B`, divides each column `R[:, j]` by `s[j]`,
 adds those columns to `U H` and multiplies the sum by `Vᵀ`. The
 [observation example](examples/observation_direction.rt) shows a change
 that comes entirely from this component.
 
-Each input cell varies independently. A matrix with no columns gives an
-empty gradient. A single nonzero entry in a `[1, 1]` matrix gives a zero
-gradient. A wide input or a wrong shape gives `Error::Mismatch`.
+Each input cell varies independently. A matrix with no rows or no columns
+gives an empty gradient. A nonzero row vector gives a zero left gradient.
 
 ### Gradients through right singular vectors
 
@@ -191,16 +190,24 @@ of a scalar loss with respect to `V` from `svd(&a)`. Keep the signs and
 column order returned by that call. The [feature direction example](examples/right_singular_vector_gradient.rt)
 measures how one observation changes a squared projection.
 
-For a square or tall input `[m, n]`, the right basis spans all `n` features.
-Supply `g` of shape `[n, n]`. The function computes `B = Vᵀ g`, builds
-`H` with the [same formula](#gradients-through-left-singular-vectors)
-and returns `(U Hᵀ) Vᵀ` of shape `[m, n]`. A matrix with no columns gives
-an empty gradient. A single nonzero column gives a zero gradient.
-A wide input or a wrong shape gives `Error::Mismatch`.
+For an input of shape `[m, n]`, supply `g` of shape `[n, min(m, n)]`.
+The function computes `B = Vᵀ g` and builds `H` with the
+[same formula](#gradients-through-left-singular-vectors).
+For a square or tall matrix, the right basis spans all `n` features
+and the result is `(U Hᵀ) Vᵀ`.
+
+For a wide matrix, compute the remaining component `R = g - V B` and
+divide each column `R[:, j]` by `s[j]`. Add these columns to `V H` to
+get `C`. The result is `U Cᵀ`. The [wide example](examples/wide_directions.rt)
+compares the two gradients when there are more features than observations.
+
+A matrix with no rows or no columns gives an empty gradient.
+A nonzero column vector gives a zero right gradient.
 
 ### Singular vector gradient errors
 
-Both functions check the shapes and finiteness of `g` first. Errors from `svd` pass
+Both functions give `Error::Mismatch` for a wrong shape. They check the
+finiteness of `g` next. Errors from `svd` pass
 through. In row-major order, a zero value on the diagonal or an equal
 pair off the diagonal gives `Error::Singular`, even for zero `g`. An
 overflowing pair sum or a nonfinite output gives `Error::NonFinite`.
