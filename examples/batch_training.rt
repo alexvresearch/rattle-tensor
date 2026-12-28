@@ -1,0 +1,24 @@
+use tensor::{descent, matmul_broadcast, matmul_broadcast_on_tape, Binary, Error, Tape, Tensor};
+
+fn main() -> Result<(), Error> {
+    let mut tape = Tape::new();
+    let rows = tape.input(Tensor::new(vec![2, 1, 1, 2], vec![1.0, 2.0, 3.0, 4.0])?);
+    let weights = tape.input(Tensor::new(vec![3, 2, 1], vec![1.0, 0.0, 0.0, 1.0, -1.0, 2.0])?);
+
+    // All six scores contribute to the squared loss.
+    let scores = matmul_broadcast_on_tape(&mut tape, rows, weights, 2)?;
+    let squares = tape.combine(Binary::Mul, scores, scores)?;
+    let by_row = tape.sum(squares, 1)?;
+    let loss = tape.sum(by_row, 0)?;
+    assert_eq!(tape.value(loss).unwrap().sum(), 64.0);
+    let changes = tape.backward(loss, 2)?;
+    let dr = changes[rows].as_ref().unwrap();
+    let dw = changes[weights].as_ref().unwrap();
+    assert_eq!(dr.data(), &[-4.0, 16.0, -4.0, 28.0]);
+    assert_eq!(dw.data(), &[20.0, 28.0, 28.0, 40.0, 36.0, 52.0]);
+
+    let next = descent(tape.value(weights).unwrap(), dw, 0.01)?;
+    let updated = matmul_broadcast(tape.value(rows).unwrap(), &next, 2)?;
+    assert!(updated.combine(Binary::Mul, &updated)?.sum() < 64.0);
+    Ok(())
+}

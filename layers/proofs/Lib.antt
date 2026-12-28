@@ -14,7 +14,7 @@ use Rattle.tapes.specs as tape_specs
 use Rattle.tensors.specs as tensor_specs
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.kernels.types use Add, Div, Exp, fold-Fold as Fold, Largest, Ln, Mul, Sqrt, Sub, Sum
-from Rattle.tapes.types use Along, Cells, Fixed, Pads, Pairs, Peaks, Product, Shaped, Step, Tape, Turned, Views
+from Rattle.tapes.types use Along, Cells, Fixed, Pads, Pairs, Peaks, Product, Repeated, Shaped, Step, Tape, Turned, Views
 from Rattle.shapes.specs use cells, place
 from Rattle.shapes.specs.Places use place-inside
 from Rattle.tensors.specs use Folded, Restored, Steps, Swapped, Windowed
@@ -2632,70 +2632,125 @@ mean_pool2d-returns-clause-pooled known at is =
         (images, images-is, four, subst (λ c. specs.MeanOf known.args.x c known.args.size known.args.step
           known.args.tape.old known.args.tape.new at) count-is (known.mean_of.ensures.recorded at is))
 
+-- A broadcast product may have recorded either expansion before a later error.
+pub record_expanded-returns-in-Err-clause-kept : goal.record_expanded-returns-in-Err-clause-kept-goal
+record_expanded-returns-in-Err-clause-kept known _ _ =
+    ends known.args.tape.old known.borrow-broadcast_to.new known.args.tape.new known.end-tape
+      (unchanged known.args.tape.old known.borrow-broadcast_to.new
+        (known.broadcast_to.ensures.kept known.in-Err.field-0 known.in-Err.is))
+
+pub record_expanded-returns-in-Err-2-clause-kept : goal.record_expanded-returns-in-Err-2-clause-kept-goal
+record_expanded-returns-in-Err-2-clause-kept known _ _ =
+    let old = known.args.tape.old in
+    let one = known.borrow-broadcast_to.new in
+    let two = known.borrow-broadcast_to-2.new in
+    ends old two known.args.tape.new known.end-tape
+      (longer old one two (grown (Repeated known.args.a) (tape_specs.Repeats known.args.a known.args.first old.values)
+        old one known.in-Ok.field-0 (known.broadcast_to.ensures.repeated known.in-Ok.field-0 known.in-Ok.is))
+        (unchanged one two (known.broadcast_to-2.ensures.kept known.in-Err-broadcast_to.field-0 known.in-Err-broadcast_to.is)))
+
+pub record_expanded-returns-clause-kept : goal.record_expanded-returns-clause-kept-goal
+record_expanded-returns-clause-kept known error is =
+    let old = known.args.tape.old in
+    let one = known.borrow-broadcast_to.new in
+    let two = known.borrow-broadcast_to-2.new in
+    longer old two known.args.tape.new
+      (longer old one two (grown (Repeated known.args.a) (tape_specs.Repeats known.args.a known.args.first old.values)
+        old one known.in-Ok.field-0 (known.broadcast_to.ensures.repeated known.in-Ok.field-0 known.in-Ok.is))
+        (grown (Repeated known.args.b) (tape_specs.Repeats known.args.b known.args.second one.values)
+          one two known.in-Ok-broadcast_to.field-0 (known.broadcast_to-2.ensures.repeated known.in-Ok-broadcast_to.field-0 known.in-Ok-broadcast_to.is)))
+      (unchanged two known.args.tape.new (known.matmul_each.ensures.kept error is))
+
+pub record_expanded-returns-clause-told : goal.record_expanded-returns-clause-told-goal
+record_expanded-returns-clause-told known =
+    let old = known.args.tape.old in
+    let one = known.borrow-broadcast_to.new in
+    let two = known.borrow-broadcast_to-2.new in
+    let lhs = known.in-Ok.field-0 in
+    let rhs = known.in-Ok-broadcast_to.field-0 in
+    told-map (tape_specs.UnmultipliesEach lhs rhs two.values)
+      (specs.UnexpandedLayer known.args.a known.args.b known.args.first known.args.second old) known.matmul_each.result
+      (λ fault bad. inr (told-ok (tape_specs.Unrepeats known.args.a known.args.first old.values)
+        known.broadcast_to.result lhs known.broadcast_to.ensures.told known.in-Ok.is, one, lhs,
+        known.broadcast_to.ensures.repeated lhs known.in-Ok.is,
+        inr (told-ok (tape_specs.Unrepeats known.args.b known.args.second one.values)
+          known.broadcast_to-2.result rhs known.broadcast_to-2.ensures.told known.in-Ok-broadcast_to.is, two, rhs,
+          known.broadcast_to-2.ensures.repeated rhs known.in-Ok-broadcast_to.is, bad)))
+      known.matmul_each.ensures.told
+
+pub matmul_broadcast_on_tape-returns-in-None-clause-kept : goal.matmul_broadcast_on_tape-returns-in-None-clause-kept-goal
+matmul_broadcast_on_tape-returns-in-None-clause-kept known _ _ =
+    stayed known.args.tape.old known.args.tape.new known.end-tape
+
+pub matmul_broadcast_on_tape-returns-in-None-2-clause-kept : goal.matmul_broadcast_on_tape-returns-in-None-2-clause-kept-goal
+matmul_broadcast_on_tape-returns-in-None-2-clause-kept known _ _ =
+    stayed known.args.tape.old known.args.tape.new known.end-tape
+
+pub matmul_broadcast_on_tape-returns-in-Err-clause-kept : goal.matmul_broadcast_on_tape-returns-in-Err-clause-kept-goal
+matmul_broadcast_on_tape-returns-in-Err-clause-kept known _ _ =
+    stayed known.args.tape.old known.args.tape.new known.end-tape
+
 pub matmul_broadcast-returns-clause-products : goal.matmul_broadcast-returns-clause-products-goal
 matmul_broadcast-returns-clause-products known it is =
-    let a = known.args.left.now.shape in
-    let b = known.args.right.now.shape in
-    let batch = known.in-Some.field-0 in
-    let sa = known.shape-a.ensures.value in
-    let sb = known.shape-b.ensures.value in
-    let la = known.len-4.ensures.value ∙ ap length sa in
-    let lb = known.len-5.ensures.value ∙ ap length sb in
-    let front = known.split_at-front.ensures.front ∙ ap₂ (λ n it. take (n - 2) it) la sa in
-    let back = known.split_at-back.ensures.front ∙ ap₂ (λ n it. take (n - 2) it) lb sb in
-    let x = known.split_at-front.ensures.rest ∙ ap₂ (λ n it. drop (n - 2) it) la sa in
-    let y = known.split_at-back.ensures.rest ∙ ap₂ (λ n it. drop (n - 2) it) lb sb in
-    let both : specs.Batches a b batch = subst (λ l. shape_specs.Broadcast l (take (length b - 2) b) batch) front
-      (subst (λ r. shape_specs.Broadcast known.split_at-front.result.0.now r batch) back
-        (known.broadcast-batch.ensures.value batch known.in-Some.is)) in
-    let first = known.extend_from_slice-3.ensures.value.2 ∙ ap₂ (λ l r. l ++ r)
-      (all_equal same-number _ _ known.to_vec-first.ensures.value ∙ known.deref-2.ensures.value)
-      (all_equal same-number _ _ known.extend_from_slice-3.ensures.value.1 ∙ x) in
-    let second = known.extend_from_slice-4.ensures.value.2 ∙ ap (λ r. batch ++ r)
-      (all_equal same-number _ _ known.extend_from_slice-4.ensures.value.1 ∙ y) in
-    (batch, both, subst (λ l. specs.ExpandedProduct known.args.left.now known.args.right.now l (batch ++ specs.matrix b) it) first
-      (subst (λ r. specs.ExpandedProduct known.args.left.now known.args.right.now known.borrow-extend_from_slice-3.new r it) second
-        (known.expanded_product.ensures.products it is)))
+    let left = known.args.left.now in
+    let right = known.args.right.now in
+    let shapes = known.in-Ok.field-0 in
+    let checked = known.batch_shapes.ensures.shapes shapes known.in-Ok.is in
+    (checked.0, checked.1,
+      subst (λ l. specs.ExpandedProduct left right l (checked.0 ++ specs.matrix right.shape) it) checked.2
+        (subst (λ r. specs.ExpandedProduct left right shapes.0 r it) checked.3
+          (known.expanded_product.ensures.products it is)))
 
 pub matmul_broadcast-returns-clause-told : goal.matmul_broadcast-returns-clause-told-goal
 matmul_broadcast-returns-clause-told known =
     let a = known.args.left.now.shape in
     let b = known.args.right.now.shape in
-    let batch = known.in-Some.field-0 in
-    let sa = known.shape-a.ensures.value in
-    let sb = known.shape-b.ensures.value in
-    let la = known.len-4.ensures.value ∙ ap length sa in
-    let lb = known.len-5.ensures.value ∙ ap length sb in
-    let front = known.split_at-front.ensures.front ∙ ap₂ (λ n it. take (n - 2) it) la sa in
-    let back = known.split_at-back.ensures.front ∙ ap₂ (λ n it. take (n - 2) it) lb sb in
-    let x = known.split_at-front.ensures.rest ∙ ap₂ (λ n it. drop (n - 2) it) la sa in
-    let y = known.split_at-back.ensures.rest ∙ ap₂ (λ n it. drop (n - 2) it) lb sb in
-    let both : specs.Batches a b batch = subst (λ l. shape_specs.Broadcast l (take (length b - 2) b) batch) front
-      (subst (λ r. shape_specs.Broadcast known.split_at-front.result.0.now r batch) back
-        (known.broadcast-batch.ensures.value batch known.in-Some.is)) in
-    let first = known.extend_from_slice-3.ensures.value.2 ∙ ap₂ (λ l r. l ++ r)
-      (all_equal same-number _ _ known.to_vec-first.ensures.value ∙ known.deref-2.ensures.value)
-      (all_equal same-number _ _ known.extend_from_slice-3.ensures.value.1 ∙ x) in
-    let second = known.extend_from_slice-4.ensures.value.2 ∙ ap (λ r. batch ++ r)
-      (all_equal same-number _ _ known.extend_from_slice-4.ensures.value.1 ∙ y) in
-    let rows = known.extend_from_slice.ensures.value.2 ∙ ap₂ (λ l r. l ++ r)
-      (all_equal same-number _ _ known.to_vec-output.ensures.value ∙ known.deref.ensures.value)
-      (all_equal same-number _ _ known.extend_from_slice.ensures.value.1 ∙ known.split_at.ensures.front ∙ ap (take 1) x) in
-    let output = known.deref-3.ensures.value ∙ known.extend_from_slice-2.ensures.value.2 ∙ ap₂ (λ l r. l ++ r) rows
-      (all_equal same-number _ _ known.extend_from_slice-2.ensures.value.1 ∙ known.split_at-2.ensures.rest ∙ ap (drop 1) y) in
-    let enough : 2 ≤ length a = let ok = known.if-len-lt2.is in let size = known.len.ensures.value ∙ ap length sa in omega only (ok, size) in
-    let enough-b : 2 ≤ length b = let ok = known.if-len-lt2-else-len-lt2.is in
-      let size = known.len-else-len-lt2.ensures.value ∙ ap length sb in omega only (ok, size) in
-    let inner : get_elem? a (length a - 1) ≡ get_elem? b (length b - 2) =
-      sym (ap₂ (λ n it. get_elem? it (n - 1)) (known.len-2.ensures.value ∙ ap length sa) sa)
-      ∙ known.element-a.is ∙ ap Some known.if-a-b.is ∙ sym known.element-b.is
-      ∙ ap₂ (λ n it. get_elem? it (n - 2)) (known.len-3.ensures.value ∙ ap length sb) sb in
-    let fits : tensor_specs.Counts ((batch ++ take 1 (specs.matrix a)) ++ drop 1 (specs.matrix b)) =
-      λ no. let wrong = known.count.ensures.told ∙ ap (shape_specs.counted 1) output ∙ no in
-      let test = known.is_none.ensures.value in let ok = known.if-is_none.is in grind only (wrong, test, ok) in
-    told-map (specs.UnexpandedProduct a b known.borrow-extend_from_slice-3.new known.borrow-extend_from_slice-4.new)
-      (specs.UnbatchProduct a b) known.expanded_product.result
-      (λ fault bad. inr ((enough, enough-b), inr (inner, inr ((batch, both), (batch, both, inr (fits,
-        subst (λ l. specs.UnexpandedProduct a b l (batch ++ specs.matrix b) fault) first
-          (subst (λ r. specs.UnexpandedProduct a b known.borrow-extend_from_slice-3.new r fault) second bad)))))))
+    let shapes = known.in-Ok.field-0 in
+    told-map (specs.UnexpandedProduct a b shapes.0 shapes.1) (specs.UnbatchProduct a b) known.expanded_product.result
+      (λ fault bad. inr (told-ok (specs.UnbatchShapes a b) known.batch_shapes.result shapes
+        known.batch_shapes.ensures.told known.in-Ok.is, (shapes.0, shapes.1,
+          known.batch_shapes.ensures.shapes shapes known.in-Ok.is, bad)))
       known.expanded_product.ensures.told
+
+pub matmul_broadcast_on_tape-returns-clause-recorded : goal.matmul_broadcast_on_tape-returns-clause-recorded-goal
+matmul_broadcast_on_tape-returns-clause-recorded known at is =
+    let old = known.args.tape.old in
+    let left = known.in-Some.field-0 in
+    let right = known.in-Some-value.field-0 in
+    let shapes = known.in-Ok.field-0 in
+    (left.now, right.now, shapes.0, shapes.1,
+      found old.values known.args.a known.value.result left known.value.ensures.value known.in-Some.is,
+      found old.values known.args.b known.value-2.result right known.value-2.ensures.value known.in-Some-value.is,
+      known.batch_shapes.ensures.shapes shapes known.in-Ok.is,
+      known.record_expanded.ensures.recorded at is)
+
+pub matmul_broadcast_on_tape-returns-in-Err-clause-told : goal.matmul_broadcast_on_tape-returns-in-Err-clause-told-goal
+matmul_broadcast_on_tape-returns-in-Err-clause-told known =
+    let old = known.args.tape.old in
+    let a = known.args.a in
+    let b = known.args.b in
+    let left = known.in-Some.field-0 in
+    let right = known.in-Some-value.field-0 in
+    let one = found old.values a known.value.result left known.value.ensures.value known.in-Some.is in
+    let two = found old.values b known.value-2.result right known.value-2.ensures.value known.in-Some-value.is in
+    let error = known.in-Err.field-0 in
+    inr (at_bound old.values a one, (left.now, one, inr (at_bound old.values b two, (right.now, two,
+      inl (error, told-err (specs.UnbatchShapes left.now.shape right.now.shape) known.batch_shapes.result error
+        known.batch_shapes.ensures.told known.in-Err.is, refl)))))
+
+pub matmul_broadcast_on_tape-returns-clause-told : goal.matmul_broadcast_on_tape-returns-clause-told-goal
+matmul_broadcast_on_tape-returns-clause-told known =
+    let old = known.args.tape.old in
+    let a = known.args.a in
+    let b = known.args.b in
+    let left = known.in-Some.field-0 in
+    let right = known.in-Some-value.field-0 in
+    let one = found old.values a known.value.result left known.value.ensures.value known.in-Some.is in
+    let two = found old.values b known.value-2.result right known.value-2.ensures.value known.in-Some-value.is in
+    let shapes = known.in-Ok.field-0 in
+    told-map (specs.UnexpandedLayer a b shapes.0 shapes.1 old) (specs.UnbatchLayer a b old) known.record_expanded.result
+      (λ fault bad. inr (at_bound old.values a one, (left.now, one, inr (at_bound old.values b two, (right.now, two,
+        inr (told-ok (specs.UnbatchShapes left.now.shape right.now.shape) known.batch_shapes.result shapes
+          known.batch_shapes.ensures.told known.in-Ok.is, (shapes.0, shapes.1,
+            known.batch_shapes.ensures.shapes shapes known.in-Ok.is, bad)))))))
+      known.record_expanded.ensures.told

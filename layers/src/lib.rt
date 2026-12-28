@@ -403,6 +403,40 @@ pub fn matmul_broadcast(left: &Tensor, right: &Tensor, threads: usize) -> Result
     ensures products { (it : _) → result ≡ Ok it → specs.BatchProduct left.now right.now it }
     ensures told { tensor_specs.Told (specs.UnbatchProduct left.now.shape right.now.shape) result }
 {
+    let (first, second) = match batch_shapes(left, right) { Ok(it) => it, Err(error) => return Err(error) };
+    expanded_product(left, right, first, second, threads)
+}
+
+/// Record two broadcasts followed by a matched matrix product. The reverse
+/// walk reduces each change to its input shape with `sum_to`.
+pub fn matmul_broadcast_on_tape(tape: &mut Tape, a: usize, b: usize, threads: usize) -> Result<usize, Error>
+    ensures recorded { (at : _) → result ≡ Ok at → specs.BatchLayer a b tape.old tape.new at }
+    ensures told { tensor_specs.Told (specs.UnbatchLayer a b tape.old) result }
+    ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
+{
+    let left = match tape.value(a) { Some(it) => it, None => return Err(Error::Mismatch) };
+    let right = match tape.value(b) { Some(it) => it, None => return Err(Error::Mismatch) };
+    let (first, second) = match batch_shapes(left, right) { Ok(it) => it, Err(error) => return Err(error) };
+    record_expanded(tape, a, b, first, second, threads)
+}
+
+fn record_expanded(tape: &mut Tape, a: usize, b: usize, first: Vec<usize>, second: Vec<usize>, threads: usize) -> Result<usize, Error>
+    ensures recorded {
+        (at : _) → result ≡ Ok at → specs.ExpandedLayer a b «first» «second» tape.old tape.new at
+    }
+    ensures told { tensor_specs.Told (specs.UnexpandedLayer a b «first» «second» tape.old) result }
+    ensures kept { (error : _) → result ≡ Err error → specs.Longer tape.old tape.new }
+{
+    let lhs = match tape.broadcast_to(a, first) { Ok(it) => it, Err(error) => return Err(error) };
+    let rhs = match tape.broadcast_to(b, second) { Ok(it) => it, Err(error) => return Err(error) };
+    tape.matmul_each(lhs, rhs, threads)
+}
+
+// Resolve the same batch axes and size errors with or without a tape.
+fn batch_shapes(left: &Tensor, right: &Tensor) -> Result<(Vec<usize>, Vec<usize>), Error>
+    ensures shapes { (it : _) → result ≡ Ok it → specs.BatchShapes left.now.shape right.now.shape it.0 it.1 }
+    ensures told { tensor_specs.Told (specs.UnbatchShapes left.now.shape right.now.shape) result }
+{
     let a = left.shape();
     let b = right.shape();
     if a.len() < 2 || b.len() < 2 { return Err(Error::Mismatch); }
@@ -420,7 +454,10 @@ pub fn matmul_broadcast(left: &Tensor, right: &Tensor, threads: usize) -> Result
     let mut second = batch;
     second.extend_from_slice(y);
     if shapes::count(&output).is_none() { return Err(Error::Shape); }
-    expanded_product(left, right, first, second, threads)
+    if shapes::count(&first).is_none() { return Err(Error::Shape); }
+    if shapes::count(&second).is_none() { return Err(Error::Shape); }
+
+    Ok((first, second))
 }
 
 fn expanded_product(left: &Tensor, right: &Tensor, first: Vec<usize>, second: Vec<usize>, threads: usize) -> Result<Tensor, Error>
@@ -431,9 +468,6 @@ fn expanded_product(left: &Tensor, right: &Tensor, first: Vec<usize>, second: Ve
         tensor_specs.Told (specs.UnexpandedProduct left.now.shape right.now.shape «first» «second») result
     }
 {
-    if shapes::count(&first).is_none() { return Err(Error::Shape); }
-    if shapes::count(&second).is_none() { return Err(Error::Shape); }
-
     let lhs = match left.broadcast_to(first) { Ok(it) => it, Err(error) => return Err(error) };
     let rhs = match right.broadcast_to(second) { Ok(it) => it, Err(error) => return Err(error) };
     lhs.matmul_each(&rhs, threads)

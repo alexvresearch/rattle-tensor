@@ -10,10 +10,10 @@ from Rattle.solving.specs use
     Balanced, Determined, EigenvectorGradient, Inverted, LogAbsDet, Parted, Rising, Solved,
     Unbalanced, Undetermined, Undifferentiated, Uninverted, UnlogAbsDet, Unsolved, Unsplit
 from Rattle.tapes.types use
-    Along, Cells, Cuts, Determines, Eigenvectors, Fixed, Input, Inverts, Joins, Logs, Matrices, Pads, Pairs, Peaks, Product, Shaped, Solves, Step, Turned, Values, Views
+    Along, Cells, Cuts, Determines, Eigenvectors, Fixed, Input, Inverts, Joins, Logs, Matrices, Pads, Pairs, Peaks, Product, Repeated, Shaped, Solves, Step, Turned, Values, Views
 from Rattle.tensors.specs use
-    After, Combined, Folded, Joined, Overlaid, Passes as Succeeds, Products, Restored, Sliced, Spread, Swapped, Uncombined, Unfolded, Unjoined,
-    Unless, Unmade, Unmultiplied, UnmultipliedEach, Unoverlaid, Unrestored, Unsliced, Unspread, Unswapped, Unwindowed, Windowed
+    After, Combined, Folded, Joined, Overlaid, Passes as Succeeds, Products, Restored, Sliced, Spread, Summed, Swapped, Uncombined, Unfolded, Unjoined,
+    Unless, Unmade, Unmultiplied, UnmultipliedEach, Unoverlaid, Unrestored, Unsliced, Unspread, Unsummed, Unswapped, Unwindowed, Windowed
 from Rattle.tensors.types use Error, Mismatch, Singular, Tensor
 from RattleGenerated.Prelude use None, Option, Some
 from RattleIeee.Float use Float
@@ -78,6 +78,10 @@ ToSum steps values a g found =
 abbrev pub ToShaped : (steps : List Step) (values : List Tensor) (a : ℕ) (g : Tensor) (found : Option Tensor) → Type 0
 ToShaped steps values a g found =
     (x : Tensor) × (get_elem? values a ≡ Some x) × Wanted steps a (λ it. (it.shape ≡ x.shape) × (it.values ≡ g.values)) found
+
+abbrev pub ToRepeated : (steps : List Step) (values : List Tensor) (a : ℕ) (g : Tensor) (found : Option Tensor) → Type 0
+ToRepeated steps values a g found =
+    (x : Tensor) × (get_elem? values a ≡ Some x) × Wanted steps a (λ it. (it.shape ≡ x.shape) × Summed g.shape g.values it.shape it.values) found
 
 abbrev pub ToTurned : (steps : List Step) (first second a : ℕ) (g : Tensor) (found : Option Tensor) → Type 0
 ToTurned steps first second a g found = Wanted steps a (λ it. Swapped first second g.shape g.values it.shape it.values) found
@@ -168,6 +172,8 @@ Passes cofactors steps (Along axis a) values y g old new =
     (change : Option Tensor) × ToSum steps values a g change × Passed a change old new
 Passes cofactors steps (Shaped a) values y g old new =
     (change : Option Tensor) × ToShaped steps values a g change × Passed a change old new
+Passes cofactors steps (Repeated a) values y g old new =
+    (change : Option Tensor) × ToRepeated steps values a g change × Passed a change old new
 Passes cofactors steps (Turned first second a) values y g old new =
     (change : Option Tensor) × ToTurned steps first second a g change × Passed a change old new
 Passes cofactors steps (Joins axis a b) values y g old new =
@@ -249,6 +255,10 @@ Picks op axis a values made =
 abbrev pub Reshapes : (a : ℕ) (shape : List ℕ) (values : List Tensor) (made : Tensor) → Type 0
 Reshapes a shape values made =
     (x : Tensor) × (get_elem? values a ≡ Some x) × (made.shape ≡ shape) × (made.values ≡ x.values)
+
+abbrev pub Repeats : (a : ℕ) (shape : List ℕ) (values : List Tensor) (made : Tensor) → Type 0
+Repeats a shape values made =
+    (x : Tensor) × (get_elem? values a ≡ Some x) × (made.shape ≡ shape) × Spread x.shape x.values made.shape made.values
 
 abbrev pub Turns : (first second a : ℕ) (values : List Tensor) (made : Tensor) → Type 0
 Turns first second a values made =
@@ -338,6 +348,9 @@ Unadds axis a values = Reads a values (λ x. Unfolded axis x.shape)
 abbrev pub Unreshapes : (a : ℕ) (shape : List ℕ) (values : List Tensor) → Option Error → Type 0
 Unreshapes a shape values = Reads a values (λ x. Unmade shape (length x.values))
 
+abbrev pub Unrepeats : (a : ℕ) (shape : List ℕ) (values : List Tensor) → Option Error → Type 0
+Unrepeats a shape values = Reads a values (λ x. Unspread x.shape shape)
+
 abbrev pub Unturns : (first second a : ℕ) (values : List Tensor) → Option Error → Type 0
 Unturns first second a values = Reads a values (λ x. Unswapped first second x.shape)
 
@@ -423,6 +436,11 @@ abbrev pub UntoShaped : (steps : List Step) (values : List Tensor) (a : ℕ) (g 
 UntoShaped steps values a g =
     Unless ((a < length values) × (a < length steps)) Mismatch
       (Unwanted steps a (λ fault. (x : Tensor) × (get_elem? values a ≡ Some x) × Unmade x.shape (length g.values) fault))
+
+abbrev pub UntoRepeated : (steps : List Step) (values : List Tensor) (a : ℕ) (g : Tensor) → Option Error → Type 0
+UntoRepeated steps values a g =
+    Unless ((a < length values) × (a < length steps)) Mismatch
+      (Unwanted steps a (λ fault. (x : Tensor) × (get_elem? values a ≡ Some x) × Unsummed g.shape x.shape fault))
 
 abbrev pub UntoTurned : (steps : List Step) (first second a : ℕ) (g : Tensor) → Option Error → Type 0
 UntoTurned steps first second a g =
@@ -519,6 +537,8 @@ Unpasses cofactors steps (Along axis a) values y g old =
     With (UntoSum steps values a g) (ToSum steps values a g) (λ change. Unpassed a change old)
 Unpasses cofactors steps (Shaped a) values y g old =
     With (UntoShaped steps values a g) (ToShaped steps values a g) (λ change. Unpassed a change old)
+Unpasses cofactors steps (Repeated a) values y g old =
+    With (UntoRepeated steps values a g) (ToRepeated steps values a g) (λ change. Unpassed a change old)
 Unpasses cofactors steps (Turned first second a) values y g old =
     With (UntoTurned steps first second a g) (ToTurned steps first second a g) (λ change. Unpassed a change old)
 Unpasses cofactors steps (Joins axis a b) values y g old =

@@ -11,7 +11,7 @@ ghost { use Rattle.tapes.specs as specs };
 ghost { use Rattle.tensors.specs as tensor_specs };
 ghost { use Rattle.tensors.types as tensor_types };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
-ghost { from Rattle.tapes.types use Along, Cells, Cuts, Determines, Eigenvectors, Fixed, Input, Inverts, Joins, Logs, Matrices, Pads, Pairs, Peaks, Product, Shaped, Solves, Turned, Values, Views };
+ghost { from Rattle.tapes.types use Along, Cells, Cuts, Determines, Eigenvectors, Fixed, Input, Inverts, Joins, Logs, Matrices, Pads, Pairs, Peaks, Product, Repeated, Shaped, Solves, Turned, Values, Views };
 ghost { from Rattle.kernels.types use Largest, Smallest };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from native.List use get_elem?, length, replicate, set };
@@ -59,6 +59,8 @@ pub enum Step {
     Logs(usize),
     /// The eigenvector columns of a symmetric matrix.
     Eigenvectors(usize),
+    /// The array repeated to fill a broadcast shape.
+    Repeated(usize),
 }
 
 /// Arrays in the order that they were made, and how.
@@ -205,6 +207,20 @@ impl Tape {
         let Some(x_value) = self.values.get(x) else { return Err(Error::Mismatch); };
         let made = match Tensor::new(shape, x_value.data().to_vec()) { Ok(it) => it, Err(error) => return Err(error) };
         Ok(self.record(Step::Shaped(x), made))
+    }
+
+    /// The array at `x` repeated to fill `shape`. Backward sums over the repeated axes.
+    pub fn broadcast_to(&mut self, x: usize, shape: Vec<usize>) -> Result<usize, Error>
+        ensures repeated {
+            (at : _) → result ≡ Ok at → specs.Recorded (Repeated x)
+              (specs.Repeats x «shape» self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
+        }
+        ensures told { tensor_specs.Told (specs.Unrepeats x «shape» self.old.values) result }
+        ensures kept { (error : _) → result ≡ Err error → (self.new.steps ≡ self.old.steps) × (self.new.values ≡ self.old.values) }
+    {
+        let Some(x_value) = self.values.get(x) else { return Err(Error::Mismatch); };
+        let made = match x_value.broadcast_to(shape) { Ok(it) => it, Err(error) => return Err(error) };
+        Ok(self.record(Step::Repeated(x), made))
     }
 
     /// The array at `x` with two axes exchanged.
@@ -556,6 +572,10 @@ fn send(steps: &[Step], values: &[Tensor], k: usize, grads: Vec<Option<Tensor>>,
             let change = match to_eigenvectors(steps, values, x, g) { Ok(it) => it, Err(error) => return Err(error) };
             return pass(grads, x, change);
         }
+        Step::Repeated(x) => {
+            let change = match to_repeated(steps, values, x, g) { Ok(it) => it, Err(error) => return Err(error) };
+            return pass(grads, x, change);
+        }
     }
 }
 
@@ -585,6 +605,7 @@ fn fixed(step: Step) -> bool
         Step::Values(_, _, _) => return false,
         Step::Logs(_) => return false,
         Step::Eigenvectors(_) => return false,
+        Step::Repeated(_) => return false,
     }
 }
 
@@ -674,6 +695,19 @@ fn to_shaped(steps: &[Step], values: &[Tensor], x: usize, g: &Tensor) -> Result<
     if x >= values.len() || x >= steps.len() { return Err(Error::Mismatch); }
     if fixed(steps[x]) { return Ok(None); }
     match Tensor::new(values[x].shape().to_vec(), g.data().to_vec()) {
+        Ok(it) => return Ok(Some(it)),
+        Err(error) => return Err(error),
+    }
+}
+
+/// The change of an array repeated by broadcasting.
+fn to_repeated(steps: &[Step], values: &[Tensor], x: usize, g: &Tensor) -> Result<Option<Tensor>, Error>
+    ensures found { (it : _) → result ≡ Ok it → specs.ToRepeated steps.now values.now x g.now it }
+    ensures told { tensor_specs.Told (specs.UntoRepeated steps.now values.now x g.now) result }
+{
+    if x >= values.len() || x >= steps.len() { return Err(Error::Mismatch); }
+    if fixed(steps[x]) { return Ok(None); }
+    match g.sum_to(values[x].shape().to_vec()) {
         Ok(it) => return Ok(Some(it)),
         Err(error) => return Err(error),
     }

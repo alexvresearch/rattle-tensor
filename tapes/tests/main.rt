@@ -498,6 +498,7 @@ fn cofactor_errors() {
 }
 
 fn main() {
+    repeated_changes();
     cofactor_gradients();
     missing_pivots();
     invertible_determinants();
@@ -591,4 +592,31 @@ fn main() {
     assert_eq!(tape.reshape(9, vec![3]), Err(Error::Mismatch));
     assert!(tape.value(9).is_none());
     println!("tapes ok");
+}
+
+fn repeated_changes() {
+    let mut tape = Tape::new();
+    let x = tape.input(Tensor::new(vec![1, 2], vec![1.0, 2.0]).unwrap());
+    assert_eq!(tape.broadcast_to(x + 1, vec![1, 2]), Err(Error::Mismatch));
+    assert_eq!(tape.broadcast_to(x, vec![3, 1]), Err(Error::Mismatch));
+    assert_eq!(tape.broadcast_to(x, vec![usize::MAX, 2]), Err(Error::Shape));
+    let repeated = tape.broadcast_to(x, vec![2, 2, 2]).unwrap();
+    assert_eq!(repeated, x + 1);
+    assert_eq!(tape.value(repeated).unwrap().data(), &[1.0, 2.0, 1.0, 2.0, 1.0, 2.0, 1.0, 2.0]);
+    let w = tape.constant(Tensor::new(vec![2, 2, 2], vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]).unwrap());
+    let mut loss = tape.combine(Binary::Mul, repeated, w).unwrap();
+    for axis in 0..3 { loss = tape.sum(loss, axis).unwrap(); }
+    let gradients = tape.backward(loss, 1).unwrap();
+    assert_eq!(gradients[x], Some(Tensor::new(vec![1, 2], vec![16.0, 20.0]).unwrap()));
+    assert_eq!(gradients[w], None);
+
+    let constant = tape.constant(Tensor::new(vec![], vec![2.0]).unwrap());
+    let pair = tape.broadcast_to(constant, vec![2]).unwrap();
+    let total = tape.sum(pair, 0).unwrap();
+    assert_eq!(tape.backward(total, 1).unwrap()[constant], None);
+
+    let empty = tape.broadcast_to(x, vec![0, 2]).unwrap();
+    let reduced = tape.sum(empty, 0).unwrap();
+    let total = tape.sum(reduced, 1).unwrap();
+    assert_eq!(tape.backward(total, 1).unwrap()[x], Some(Tensor::new(vec![1, 2], vec![0.0, 0.0]).unwrap()));
 }

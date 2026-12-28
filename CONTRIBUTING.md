@@ -31,6 +31,8 @@ and `./run prove` checks those as well.
 | `same_shape` | It says yes exactly when the two shapes are equal. |
 | `get` | The cell at the index's row-major place, and `None` exactly when the index is outside the shape. |
 | `matmul`, `matmul_on` | Both shapes fit, and each cell is its row times its column, summed from the first term to the last. Each step multiplies and adds with one rounding. The number of threads never changes a result. |
+| `Tape::broadcast_to` | Record a copy at the requested shape. During the reverse walk, `sum_to` reduces the incoming change to the original shape, skipping constant inputs. |
+| `matmul_broadcast_on_tape` | The tape records an expansion of each input to the common batch axes and then a matched product. The reverse walk multiplies by the transposed matrices before reducing each change. |
 | `matmul_broadcast` | Only the leading axes broadcast. Both stacks repeat their source cells at the broadcast indices, then `matmul_each` gives the ordered products. The output and both expanded counts are checked before copying. |
 | `matmul_shared` | The rank and inner lengths are checked first. The weight matrix repeats across the input batch axes as in `broadcast_to`, then each pair gives the ordered product of `matmul_each`. |
 | `matmul_each` | Both shapes have the same first axes, and each matrix of the result is the product, as `matmul` defines it, of the two matrices at its place. |
@@ -80,7 +82,7 @@ for `join`.
 
 After an error, `combine_in_place` and the optimizers leave the array and what
 they remember as they were. An operation on a `Tape` leaves the tape as it was.
-`dense` and the two losses record several operations, so after an error the tape
+`matmul_broadcast_on_tape`, `dense` and the two losses record several operations, so after an error the tape
 may have more arrays, but those from before don't change.
 
 ### The threads

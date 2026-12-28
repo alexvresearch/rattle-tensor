@@ -61,7 +61,19 @@ The function checks the output and both expanded sizes before copying the
 inputs. A size check that overflows returns `Error::Shape`. For `n` products
 of `[m, k]` by `[k, p]`, the copies take `8 × n × (m × k + k × p)` bytes of
 cell storage in addition to the output. Use `matmul_each` for matching
-batches to avoid both copies. Tape operations still require matched batches.
+batches to avoid both copies. The strict `Tape::matmul_each` also takes matched batches.
+
+For training, use `matmul_broadcast_on_tape(&mut tape, a, b, threads)` with
+two tape positions. It checks both positions and the same three sizes as
+`matmul_broadcast`, then records two `broadcast_to` steps and one `matmul_each`.
+If the final product fails, both expansions remain on the tape.
+
+For an incoming change `G` and expanded inputs `A`, `B`, the reverse pass
+forms `G Bᵀ` and `Aᵀ G` for each pair of matrices. It then uses `sum_to`
+to reduce repeated axes to each original input shape, from first to last.
+For the example above, the left gradient sums over five matrices and the
+right over two. The [training example](examples/batch_training.rt) checks
+both gradients and uses one of them to reduce a squared loss.
 
 ## Shared weights (main)
 
@@ -189,6 +201,7 @@ operations take and return places.
 | `matmul(a, b, threads)` | The place of a matrix product |
 | `sum(x, axis)` | The place of a sum along an axis. The axis stays, with length one |
 | `largest(x, axis)`, `smallest(x, axis)` | The place of the largest or smallest number along an axis. The axis stays, with length one. Cells that are equally large share the gradient equally |
+| `broadcast_to(x, shape)` (main) | Repeat the array at `x` to fill `shape`. The reverse pass sums repeated contributions back to the original shape. |
 | `reshape(x, shape)` | The place of the same cells in another shape |
 | `swap_axes(x, a, b)` | The place of a copy with two axes exchanged |
 | `join(a, b, axis)` | The place of one array and then another along an axis |
@@ -258,8 +271,8 @@ and the vectors, call `eigenvalues(x)` and `eigenvectors(x)` separately
 on the same input.
 
 On main, code matching the public `tapes::Step` enum exhaustively must
-also handle `Step::Eigenvectors(x)`. The `tensor` crate exports `Tape` alone
-from `tapes`.
+also handle `Step::Eigenvectors(x)` and `Step::Repeated(x)`. The `tensor` crate
+exports `Tape` alone from `tapes`.
 
 A zero singular value contributes zero when its incoming gradient is finite.
 For example, taking the square root of that value gives an infinite slope.
@@ -268,11 +281,12 @@ the input gradient.
 
 ## Layers and losses
 
-The first four record operations on a tape and return the place of the result.
+Calls taking `&mut tape` record operations and return the place of the result.
 After an error, the tape may hold some arrays that the result didn't get to use.
 
 | Call | Result |
 | --- | --- |
+| `matmul_broadcast_on_tape(&mut tape, a, b, threads)` (main) | The place of a [broadcast matrix product](#broadcast-matrix-products-main) |
 | `dense(&mut tape, x, weights, start, threads)` | `x` times `weights`, plus `start` |
 | `layer_norm(&mut tape, x, gain, start, small)` | `x` less its mean along the last axis, over the square root of its variance there plus `small`, usually 0.00001. Then that times `gain`, plus `start`. `Error::Mismatch` if `x` has no axes |
 | `conv2d(&mut tape, x, weights, start, step, edge, threads)` | A convolution. `x` has the axes image, channel, row and column, and `weights` has filter, channel, row and column. The filters move by `step` cells over the images with `edge` zeros on each side. The result has the axes image, filter, row and column. `start` is added to it, so `[filters, 1, 1]` is one number for each filter |

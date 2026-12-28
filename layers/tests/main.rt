@@ -1,4 +1,4 @@
-use layers::{conv2d, cross_entropy, dense, flatten, layer_norm, matmul_broadcast, matmul_shared, max_pool2d, mean_pool2d, mean_squares, pad, random, softmax};
+use layers::{conv2d, cross_entropy, dense, flatten, layer_norm, matmul_broadcast, matmul_broadcast_on_tape, matmul_shared, max_pool2d, mean_pool2d, mean_squares, pad, random, softmax};
 use tapes::Tape;
 use tensors::{Binary, Error, Tensor, Unary};
 
@@ -217,6 +217,7 @@ fn pools() {
 fn main() {
     shared_weights();
     batch_products();
+    batch_training();
     layer_norms();
     convolutions();
     pools();
@@ -378,4 +379,52 @@ fn batch_products() {
     assert_eq!(matmul_broadcast(&empty(vec![usize::MAX, 0, 4]), &weights, 1), Err(Error::Shape));
     let pair = table(2, 4, vec![1.0; 8]);
     assert_eq!(matmul_broadcast(&pair, &empty(vec![usize::MAX / 4, 4, 0]), 1), Err(Error::Shape));
+}
+
+fn batch_training() {
+    let mut tape = Tape::new();
+    let a = tape.input(Tensor::new(vec![2, 1, 3, 4], vec![1.0; 24]).unwrap());
+    let b = tape.input(Tensor::new(vec![5, 4, 6], vec![1.0; 120]).unwrap());
+    let scores = matmul_broadcast_on_tape(&mut tape, a, b, 2).unwrap();
+    assert_eq!(tape.value(scores).unwrap(), &Tensor::new(vec![2, 5, 3, 6], vec![4.0; 180]).unwrap());
+    let mut loss = scores;
+    for axis in 0..4 { loss = tape.sum(loss, axis).unwrap(); }
+    // Each left cell was used by five matrices with six columns each.
+    // Each right cell was used by two matrices with three rows each.
+    for threads in [1, 3] {
+        let gradients = tape.backward(loss, threads).unwrap();
+        assert_eq!(gradients[a], Some(Tensor::new(vec![2, 1, 3, 4], vec![30.0; 24]).unwrap()));
+        assert_eq!(gradients[b], Some(Tensor::new(vec![5, 4, 6], vec![6.0; 120]).unwrap()));
+    }
+
+    let mut tape = Tape::new();
+    let x = tape.input(table(1, 1, vec![3.0]));
+    let square = matmul_broadcast_on_tape(&mut tape, x, x, 1).unwrap();
+    assert_eq!(tape.backward(square, 1).unwrap()[x], Some(table(1, 1, vec![6.0])));
+    let empty = tape.constant(Tensor::new(vec![0, 1, 1], vec![]).unwrap());
+    let product = matmul_broadcast_on_tape(&mut tape, empty, x, 1).unwrap();
+    let total = tape.sum(product, 0).unwrap();
+    let changes = tape.backward(total, 1).unwrap();
+    assert_eq!(changes[x], Some(table(1, 1, vec![0.0])));
+    assert_eq!(changes[empty], None);
+
+    let mut tape = Tape::new();
+    let a = tape.input(Tensor::new(vec![2, 0, 1], vec![]).unwrap());
+    let b = tape.input(Tensor::new(vec![3, 1, 0], vec![]).unwrap());
+    let v = tape.input(Tensor::new(vec![1], vec![1.0]).unwrap());
+    let huge = tape.input(Tensor::new(vec![usize::MAX, 1, 0], vec![]).unwrap());
+    let wide = tape.input(table(0, 2, vec![]));
+    for (x, y) in [(a, b), (v, b), (a, v), (a, wide), (a, wide + 1), (wide + 1, b)] {
+        assert_eq!(matmul_broadcast_on_tape(&mut tape, x, y, 1), Err(Error::Mismatch));
+    }
+    assert_eq!(matmul_broadcast_on_tape(&mut tape, huge, wide, 1), Err(Error::Shape));
+    assert!(tape.value(wide + 1).is_none());
+
+    // The whole batch is empty, but the product of the two matrix lengths overflows.
+    let left = tape.input(Tensor::new(vec![0, usize::MAX, 0], vec![]).unwrap());
+    let right = tape.input(Tensor::new(vec![0, 0, 2], vec![]).unwrap());
+    assert_eq!(matmul_broadcast_on_tape(&mut tape, left, right, 1), Err(Error::Shape));
+    assert_eq!(tape.value(right + 1), tape.value(left));
+    assert_eq!(tape.value(right + 2), tape.value(right));
+    assert!(tape.value(right + 3).is_none());
 }

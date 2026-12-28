@@ -1,9 +1,9 @@
 from Prim.Native.Nat use bit_or, bit_xor, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.kernels.types use Add, Binary, Div, Exp, Largest, Ln, Mul, Sqrt, Sub, Sum, Unary
 from Rattle.tapes.specs use
-    Adds, Combines, Maps, Multiplies, Picks, Reads, Recorded, Reshapes, Turns, Unadds, Uncombines, Unmapped, Unmultiplies, Unreshapes, Unslices,
+    Adds, Combines, Maps, Multiplies, MultipliesEach, Picks, Reads, Recorded, Repeats, Reshapes, Turns, Unadds, Uncombines, Unmapped, Unmultiplies, UnmultipliesEach, Unrepeats, Unreshapes, Unslices,
     Unturns, Ununslices, Unwindows, Windows
-from Rattle.tapes.types use Along, Cells, Fixed, Pads, Pairs, Peaks, Product, Shaped, Step, Tape, Turned, Views
+from Rattle.tapes.types use Along, Cells, Fixed, Matrices, Pads, Pairs, Peaks, Product, Repeated, Shaped, Step, Tape, Turned, Views
 from Rattle.tensors.specs use Products, Spread, UnmultipliedEach, Unspread, After, Combined, Counts, Folded, Folds, Passes, Steps, Unfolded, Unless
 from Rattle.shapes.specs use Broadcast, cells, place
 from Rattle.tensors.types use Error, Mismatch, Shape, Tensor
@@ -492,20 +492,57 @@ ExpandedProduct left right first second out =
 
 abbrev pub UnexpandedProduct : (a b first second : List ℕ) → Option Error → Type 0
 UnexpandedProduct a b first second =
-    Unless (Counts first) Shape
-      (Unless (Counts second) Shape
-        (After (Unspread a first) (After (Unspread b second) (UnmultipliedEach first second))))
+    After (Unspread a first) (After (Unspread b second) (UnmultipliedEach first second))
+
+abbrev pub BatchShapes : (a b first second : List ℕ) → Type 0
+BatchShapes a b first second =
+    (batch : List ℕ) × Batches a b batch × (first ≡ batch ++ matrix a) × (second ≡ batch ++ matrix b)
 
 abbrev pub BatchProduct : (left right out : Tensor) → Type 0
 BatchProduct left right out =
     (batch : List ℕ) × Batches left.shape right.shape batch
       × ExpandedProduct left right (batch ++ matrix left.shape) (batch ++ matrix right.shape) out
 
-abbrev pub UnbatchProduct : (a b : List ℕ) → Option Error → Type 0
-UnbatchProduct a b =
+abbrev pub UnbatchShapes : (a b : List ℕ) → Option Error → Type 0
+UnbatchShapes a b =
     Unless ((2 ≤ length a) × (2 ≤ length b)) Mismatch
       (Unless (get_elem? a (length a - 1) ≡ get_elem? b (length b - 2)) Mismatch
         (Unless ((batch : List ℕ) × Batches a b batch) Mismatch
           (λ fault. (batch : List ℕ) × Batches a b batch
             × Unless (Counts ((batch ++ take 1 (matrix a)) ++ drop 1 (matrix b))) Shape
-              (UnexpandedProduct a b (batch ++ matrix a) (batch ++ matrix b)) fault)))
+              (Unless (Counts (batch ++ matrix a)) Shape
+                (Unless (Counts (batch ++ matrix b)) Shape Passes)) fault)))
+
+abbrev pub UnbatchProduct : (a b : List ℕ) → Option Error → Type 0
+UnbatchProduct a b =
+    After (UnbatchShapes a b) (λ fault. (first : List ℕ) × (second : List ℕ) × BatchShapes a b first second
+      × UnexpandedProduct a b first second fault)
+
+abbrev pub RepeatedAt : (x : ℕ) (shape : List ℕ) (old new : Tape) (at : ℕ) → Type 0
+RepeatedAt x shape old new at =
+    Recorded (Repeated x) (Repeats x shape old.values) old.steps old.values new.steps new.values at
+
+abbrev pub ExpandedLayer : (a b : ℕ) (first second : List ℕ) (old new : Tape) (at : ℕ) → Type 0
+ExpandedLayer a b first second old new at =
+    (one : Tape) × (two : Tape) × (lhs : ℕ) × (rhs : ℕ)
+      × RepeatedAt a first old one lhs × RepeatedAt b second one two rhs
+      × Recorded (Matrices lhs rhs) (MultipliesEach lhs rhs two.values) two.steps two.values new.steps new.values at
+
+abbrev pub UnexpandedLayer : (a b : ℕ) (first second : List ℕ) (old : Tape) → Option Error → Type 0
+UnexpandedLayer a b first second old =
+    Then (Unrepeats a first old.values) (RepeatedAt a first old) (λ one lhs.
+      Then (Unrepeats b second one.values) (RepeatedAt b second one) (λ two rhs.
+        UnmultipliesEach lhs rhs two.values))
+
+abbrev pub BatchLayer : (a b : ℕ) (old new : Tape) (at : ℕ) → Type 0
+BatchLayer a b old new at =
+    (left : Tensor) × (right : Tensor) × (first : List ℕ) × (second : List ℕ)
+      × (get_elem? old.values a ≡ Some left) × (get_elem? old.values b ≡ Some right)
+      × BatchShapes left.shape right.shape first second × ExpandedLayer a b first second old new at
+
+abbrev pub UnbatchLayer : (a b : ℕ) (old : Tape) → Option Error → Type 0
+UnbatchLayer a b old =
+    Reads a old.values (λ left. Reads b old.values (λ right.
+      After (UnbatchShapes left.shape right.shape) (λ fault.
+        (first : List ℕ) × (second : List ℕ) × BatchShapes left.shape right.shape first second
+          × UnexpandedLayer a b first second old fault)))
