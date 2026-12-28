@@ -31,6 +31,7 @@ and `./run prove` checks those as well.
 | `same_shape` | It says yes exactly when the two shapes are equal. |
 | `get` | The cell at the index's row-major place, and `None` exactly when the index is outside the shape. |
 | `matmul`, `matmul_on` | Both shapes fit, and each cell is its row times its column, summed from the first term to the last. Each step multiplies and adds with one rounding. The number of threads never changes a result. |
+| `matmul_shared` | The rank and inner lengths are checked first. The weight matrix repeats across the input batch axes as in `broadcast_to`, then each pair gives the ordered product of `matmul_each`. |
 | `matmul_each` | Both shapes have the same first axes, and each matrix of the result is the product, as `matmul` defines it, of the two matrices at its place. |
 | `combine` | The shape is what both shapes broadcast to. At each index, the cell is one rounded operation on the source cells: the last axes of the index, with zero on each axis of length one. |
 | `swap_axes` | The two lengths are exchanged. The cell at each index is the cell at that index with the two places exchanged. |

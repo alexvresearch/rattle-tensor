@@ -1,4 +1,4 @@
-use layers::{conv2d, cross_entropy, dense, flatten, layer_norm, max_pool2d, mean_pool2d, mean_squares, pad, random, softmax};
+use layers::{conv2d, cross_entropy, dense, flatten, layer_norm, matmul_shared, max_pool2d, mean_pool2d, mean_squares, pad, random, softmax};
 use tapes::Tape;
 use tensors::{Binary, Error, Tensor, Unary};
 
@@ -215,6 +215,7 @@ fn pools() {
 }
 
 fn main() {
+    shared_weights();
     layer_norms();
     convolutions();
     pools();
@@ -304,4 +305,31 @@ fn main() {
     let loss = mean_squares(&mut tape, column, same).unwrap();
     assert_eq!(tape.value(loss).unwrap().data(), [1.25]);
     println!("layers ok");
+}
+
+fn shared_weights() {
+    let a = Tensor::new(vec![2, 1, 2, 2], vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]).unwrap();
+    let b = table(2, 1, vec![10.0, -1.0]);
+    let expected = Tensor::new(vec![2, 1, 2, 1], vec![8.0, 26.0, 44.0, 62.0]).unwrap();
+    for threads in [0, 1, 3] {
+        assert_eq!(matmul_shared(&a, &b, threads).unwrap(), expected);
+    }
+    assert_eq!(a.matmul_each(&b, 1), Err(Error::Mismatch));
+    assert_eq!(matmul_shared(&b, &table(1, 1, vec![2.0]), 1).unwrap(), table(2, 1, vec![20.0, -2.0]));
+    let vector = Tensor::new(vec![2], vec![1.0, 2.0]).unwrap();
+    assert_eq!(matmul_shared(&vector, &b, 1), Err(Error::Mismatch));
+    assert_eq!(matmul_shared(&a, &vector, 1), Err(Error::Mismatch));
+    assert_eq!(matmul_shared(&a, &a, 1), Err(Error::Mismatch));
+    assert_eq!(matmul_shared(&a, &table(1, 1, vec![1.0]), 1), Err(Error::Mismatch));
+
+    let empty = |shape| Tensor::new(shape, vec![]).unwrap();
+    assert_eq!(matmul_shared(&empty(vec![0, 3, 2]), &b, 1).unwrap(), empty(vec![0, 3, 1]));
+    assert_eq!(matmul_shared(&empty(vec![2, 1, 0]), &empty(vec![0, 2]), 1).unwrap(),
+        Tensor::new(vec![2, 1, 2], vec![0.0; 4]).unwrap());
+    let huge = empty(vec![usize::MAX, 0, 2]);
+    assert_eq!(matmul_shared(&huge, &b, 1), Err(Error::Shape));
+    assert_eq!(matmul_shared(&huge, &table(3, 1, vec![1.0; 3]), 1), Err(Error::Mismatch));
+    // Each output matrix fits, but the entire batch would overflow.
+    assert_eq!(matmul_shared(&empty(vec![usize::MAX, 1, 0]), &empty(vec![0, 2]), 1), Err(Error::Shape));
+    assert_eq!(matmul_shared(&empty(vec![usize::MAX, 0]), &empty(vec![0, 2]), 1), Err(Error::Shape));
 }

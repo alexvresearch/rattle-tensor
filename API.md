@@ -44,6 +44,21 @@ says where the exact rules are.
 Dividing by zero gives an infinity or
 a NaN, as for any 64-bit float.
 
+## Shared weights (main)
+
+Use `matmul_shared(&input, &weights, threads)` to multiply every matrix in
+`[..., rows, inner]` by one `[inner, cols]` matrix. The result has shape
+`[..., rows, cols]`. For example, a batch of two rows with two features each
+can share a [projection to three features](examples/shared.rt).
+
+The function returns `Error::Mismatch` if the input has fewer than two axes,
+the weights have anything other than two axes, or the inner lengths differ.
+It checks these first, then counts the output cells, even when `inner` is zero.
+It uses `broadcast_to` to copy the weights before calling `matmul_each`. For
+`n` matrices, these copies take `8 × n × inner × cols` bytes of cell storage
+in addition to the output. A failed size check returns `Error::Shape`.
+This call runs outside the tape.
+
 ## Solving equations
 
 These take arrays with two axes. `b` can also be a vector, an array with one axis.

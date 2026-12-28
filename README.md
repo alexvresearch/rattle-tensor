@@ -27,7 +27,7 @@ operation is proved as it is added.
 | Make an array and read a cell | `Tensor::new`, `get`, `shape`, `data` |
 | Keep the cells and change the shape | `reshape` |
 | Multiply two matrices | `matmul`, `matmul_on` |
-| Multiply stacks of matrices | `matmul_each` |
+| Multiply stacks of matrices | `matmul_each` for matched stacks, [`matmul_shared`](examples/shared.rt) for one weight matrix (main) |
 | Add, subtract, multiply or divide two arrays, with broadcasting | `combine` |
 | Take the larger or smaller cell, or compare two arrays | `combine` |
 | Apply `exp`, `ln`, `tanh`, `sqrt`, `sigmoid` or `relu` to each cell | `map` |

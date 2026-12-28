@@ -4,7 +4,7 @@ from Rattle.tapes.specs use
     Adds, Combines, Maps, Multiplies, Picks, Reads, Recorded, Reshapes, Turns, Unadds, Uncombines, Unmapped, Unmultiplies, Unreshapes, Unslices,
     Unturns, Ununslices, Unwindows, Windows
 from Rattle.tapes.types use Along, Cells, Fixed, Pads, Pairs, Peaks, Product, Shaped, Step, Tape, Turned, Views
-from Rattle.tensors.specs use After, Combined, Counts, Folded, Folds, Passes, Steps, Unfolded, Unless
+from Rattle.tensors.specs use Products, Spread, UnmultipliedEach, Unspread, After, Combined, Counts, Folded, Folds, Passes, Steps, Unfolded, Unless
 from Rattle.shapes.specs use cells, place
 from Rattle.tensors.types use Error, Mismatch, Shape, Tensor
 from RattleIeee.Arithmetic use div, mul, sub
@@ -458,3 +458,20 @@ scaled bits limit =
 
 abbrev pub cell : (seed : ℕ) (limit : Float) (k : ℕ) → Float
 cell seed limit k = scaled (mixed (stepped seed (suc k))) limit
+
+-- The weight matrix is repeated once for each matrix of the input.
+abbrev pub shared-shape : (a b : List ℕ) → List ℕ
+shared-shape a b = take (length a - 2) a ++ b
+
+abbrev pub SharedProduct : (input weights out : Tensor) → Type 0
+SharedProduct input weights out =
+    (repeated : Tensor) × (repeated.shape ≡ shared-shape input.shape weights.shape)
+      × Spread weights.shape weights.values repeated.shape repeated.values
+      × Products input.shape input.values repeated.shape repeated.values out.shape out.values
+
+abbrev pub UnsharedProduct : (a b : List ℕ) → Option Error → Type 0
+UnsharedProduct a b =
+    Unless ((2 ≤ length a) × (length b ≡ 2)) Mismatch
+      (Unless (get_elem? a (length a - 1) ≡ get_elem? b 0) Mismatch
+        (Unless (Counts (take (length a - 1) a ++ drop 1 b)) Shape
+          (After (Unspread b (shared-shape a b)) (UnmultipliedEach a (shared-shape a b)))))

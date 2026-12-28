@@ -377,3 +377,23 @@ pub fn random(shape: Vec<usize>, limit: f64, seed: u64) -> Result<Tensor, Error>
     }
     Tensor::new(shape, cells)
 }
+
+/// Multiply every matrix of `input` by the same two-dimensional `weights`.
+/// The repeated weights are materialized before the products are computed.
+pub fn matmul_shared(input: &Tensor, weights: &Tensor, threads: usize) -> Result<Tensor, Error>
+    ensures products { (it : _) → result ≡ Ok it → specs.SharedProduct input.now weights.now it }
+    ensures told { tensor_specs.Told (specs.UnsharedProduct input.now.shape weights.now.shape) result }
+{
+    let a = input.shape();
+    let b = weights.shape();
+    if a.len() < 2 || b.len() != 2 { return Err(Error::Mismatch); }
+    if a[a.len() - 1] != b[0] { return Err(Error::Mismatch); }
+    // Even two empty inputs can give a nonempty output when the inner length is zero.
+    let mut output = a.split_at(a.len() - 1).0.to_vec();
+    output.extend_from_slice(b.split_at(1).1);
+    if shapes::count(&output).is_none() { return Err(Error::Shape); }
+    let mut shape = a.split_at(a.len() - 2).0.to_vec();
+    shape.extend_from_slice(b);
+    let repeated = match weights.broadcast_to(shape) { Ok(it) => it, Err(error) => return Err(error) };
+    input.matmul_each(&repeated, threads)
+}

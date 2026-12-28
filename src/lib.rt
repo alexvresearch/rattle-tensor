@@ -4,7 +4,7 @@
 #![never_panics]
 
 pub use layers::{
-    conv2d, cross_entropy, dense, flatten, layer_norm, max_pool2d, mean_pool2d, mean_squares, pad, random, softmax,
+    conv2d, cross_entropy, dense, flatten, layer_norm, matmul_shared, max_pool2d, mean_pool2d, mean_squares, pad, random, softmax,
 };
 pub use optimizers::{descent, descent_in_place, Adam, Momentum};
 pub use shapes::broadcast;
