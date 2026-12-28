@@ -62,3 +62,11 @@ tilts = record {
     done : specs.Entries (specs.Tilt now.values.now now.cells.now) now.k now.out;
   };
 }
+
+abbrev pub extend_columns : goal.extend_columns-given {0}
+extend_columns = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ length now.cells.now;
+    done : specs.Entries (specs.Extended now.values.now now.cells.now now.g.now now.back.now) now.k now.out;
+  };
+}

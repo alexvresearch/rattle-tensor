@@ -1,0 +1,16 @@
+//! How much does a third observation change the leading sample direction?
+use tensor::{left_singular_vector_gradient, svd, Error, Tensor};
+
+fn main() -> Result<(), Error> {
+    let a = Tensor::new(vec![3, 2], vec![4.0, 0.0, 0.0, 2.0, 0.0, 0.0])?;
+    let (u, _, _) = svd(&a)?;
+    // Squared projection onto the unit direction that weights rows 0 and 2 equally.
+    let sum = u.data()[0] + u.data()[4];
+    let g = Tensor::new(vec![3, 2], vec![sum, 0.0, 0.0, 0.0, sum, 0.0])?;
+    let change = left_singular_vector_gradient(&a, &g)?;
+    assert_eq!(change.shape(), &[3, 2]);
+    assert!((change.data()[4] - 0.25).abs() < 1e-14);
+    println!("squared projection = {:.6}", sum * sum * 0.5);
+    println!("change per unit of a[2,0] = {:.6}", change.data()[4]);
+    Ok(())
+}

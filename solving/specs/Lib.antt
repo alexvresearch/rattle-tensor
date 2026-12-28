@@ -345,29 +345,42 @@ LeftBasis a g svd b =
     Split a svd × Falling svd.values
       × (change ut : Matrix) × Table g change × Transposed svd.left ut × Multiplied ut change b
 
-abbrev pub FromBases : Svd → Matrix → Matrix → Type 0
-FromBases svd b out =
-    (h left vt : Matrix) × Tilts svd.values b.values h × Multiplied svd.left h left
+abbrev pub Tall : List ℕ → Type 0
+Tall shape = (length shape ≡ 2) × (get_or shape 1 1 ≤ get_or shape 0 0)
+
+abbrev pub Extended : List Float → List Float → List Float → List Float → ℕ → Float → Type 0
+Extended values cells g back k x =
+    number x ≡ add binary64 (number (item cells k))
+      (div binary64 (minus (item g k) (item back k)) (number (item values (k % length values))))
+
+abbrev pub LeftColumns : Matrix → Matrix → Matrix → List Float → List Float → Matrix → Type 0
+LeftColumns u b h g values out =
+    (out.height ≡ u.height) × (out.width ≡ u.width)
+      × (within : Matrix) × Multiplied u h within
+      × (((u.height ≡ u.width) × (out ≡ within))
+        ⊎ (((u.height ≡ u.width) → ⊥) × (back : Matrix) × Multiplied u b back
+          × Entries (Extended values within.values g back.values) (length within.values) out.values))
+
+abbrev pub FromBases : Tensor → Svd → Matrix → Matrix → Type 0
+FromBases g svd b out =
+    (h left vt : Matrix) × Tilts svd.values b.values h × LeftColumns svd.left b h g.values svd.values left
       × Transposed svd.right vt × Multiplied left vt out
 
 abbrev pub LeftGradient : Tensor → Tensor → Tensor → Type 0
 LeftGradient a g out =
-    Square a.shape × (g.shape ≡ a.shape) × Finite g.values (length g.values) × (out.shape ≡ a.shape)
+    Tall a.shape × (g.shape ≡ a.shape) × Finite g.values (length g.values) × (out.shape ≡ a.shape)
       × (svd : Svd) × (b answer : Matrix) × LeftBasis a g svd b
-      × FromBases svd b answer × Finite answer.values (length answer.values) × Wide out answer
+      × FromBases g svd b answer × Finite answer.values (length answer.values) × Wide out answer
 
 abbrev pub NoLeftGradient : Tensor → Tensor → Option Error → Type 0
 NoLeftGradient a g =
-    Unless (Square a.shape × (g.shape ≡ a.shape)) Mismatch
+    Unless (Tall a.shape × (g.shape ≡ a.shape)) Mismatch
       (Unless (Finite g.values (length g.values)) Endless (λ fault.
         Unsplit a fault
           ⊎ ((svd : Svd) × (b : Matrix) × LeftBasis a g svd b
               × (((error : Error) × Blocked svd.values b.values error × (fault ≡ Some error))
-                ⊎ ((answer : Matrix) × FromBases svd b answer
+                ⊎ ((answer : Matrix) × FromBases g svd b answer
                     × (Finite answer.values (length answer.values) → ⊥) × (fault ≡ Some Endless))))))
-
-abbrev pub Tall : List ℕ → Type 0
-Tall shape = (length shape ≡ 2) × (get_or shape 1 1 ≤ get_or shape 0 0)
 
 abbrev pub RightShapes : List ℕ → List ℕ → Type 0
 RightShapes a g = Tall a × (length g ≡ 2) × (get_or g 0 0 ≡ get_or a 1 1) × (get_or g 1 1 ≡ get_or a 1 1)

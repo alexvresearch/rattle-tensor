@@ -36,6 +36,7 @@ operation is proved as it is added.
 | Differentiate a determinant even at a singular matrix | [`determinant_gradient`](examples/determinant_gradient.rt) (main) |
 | Find the sign and log magnitude of a determinant | [`slogdet`](examples/slogdet.rt) (main) |
 | Differentiate the leading left direction of a square matrix | [`left_singular_vector_gradient`](examples/left_singular_vector_gradient.rt) (main) |
+| Measure how a new observation changes a leading left direction | [`left_singular_vector_gradient` on a tall matrix](examples/observation_direction.rt) (main) |
 | Measure how an observation changes a leading feature direction | [`right_singular_vector_gradient`](examples/right_singular_vector_gradient.rt) (main) |
 | Split a matrix into singular values or eigenvalues and their vectors | `svd`, `eigen` |
 | Differentiate the eigenvectors of a symmetric matrix | [`eigenvector_gradient`](examples/eigenvector_gradient.rt) (main) |

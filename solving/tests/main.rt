@@ -176,12 +176,12 @@ fn determinant_gradients() {
 // A linear objective on all the columns. A solver may negate a column even
 // for a tiny perturbation. Keep each one pointing toward the base column.
 fn aligned_loss(q: &Tensor, base: &Tensor, g: &Tensor) -> f64 {
-    let n = q.shape()[0];
+    let n = q.shape()[1];
     let mut loss = 0.0;
     for j in 0..n {
         let mut alignment = 0.0;
         let mut score = 0.0;
-        for i in 0..n {
+        for i in 0..q.shape()[0] {
             let k = i * n + j;
             alignment += q.data()[k] * base.data()[k];
             score += q.data()[k] * g.data()[k];
@@ -267,21 +267,43 @@ fn left_gradient() {
     assert!(apart(&left_singular_vector_gradient(&a, &g).unwrap(), &expected) < 1e-14);
 
     // Unlike a symmetric eigensystem, every input entry varies independently.
-    let a = array(&[3, 3], &[4.0, 0.3, -0.5, 1.3, 2.0, 0.6, -0.8, 0.2, 7.0]);
-    let g = noise(&[3, 3], 7);
-    let (base, _, _) = svd(&a).unwrap();
-    let gradient = left_singular_vector_gradient(&a, &g).unwrap();
-    assert_eq!(gradient.shape(), a.shape());
-    let h = 1e-5;
-    for k in 0..9 {
-        let mut plus = a.clone();
-        let mut minus = a.clone();
-        plus.data_mut()[k] += h;
-        minus.data_mut()[k] -= h;
-        let up = aligned_loss(&svd(&plus).unwrap().0, &base, &g);
-        let down = aligned_loss(&svd(&minus).unwrap().0, &base, &g);
-        assert!((gradient.data()[k] - (up - down) / (2.0 * h)).abs() < 1e-8);
+    for a in [
+        array(&[3, 3], &[4.0, 0.3, -0.5, 1.3, 2.0, 0.6, -0.8, 0.2, 7.0]),
+        array(&[4, 3], &[4.0, 0.3, -0.5, 1.3, 2.0, 0.6, -0.8, 0.2, 7.0, 0.5, -1.0, 1.2]),
+        array(&[3, 1], &[3.0, -1.0, 2.0]),
+    ] {
+        let g = noise(a.shape(), 7);
+        let (base, _, _) = svd(&a).unwrap();
+        let gradient = left_singular_vector_gradient(&a, &g).unwrap();
+        assert_eq!(gradient.shape(), a.shape());
+        let h = 1e-5;
+        for k in 0..a.data().len() {
+            let mut plus = a.clone();
+            let mut minus = a.clone();
+            plus.data_mut()[k] += h;
+            minus.data_mut()[k] -= h;
+            let up = aligned_loss(&svd(&plus).unwrap().0, &base, &g);
+            let down = aligned_loss(&svd(&minus).unwrap().0, &base, &g);
+            assert!((gradient.data()[k] - (up - down) / (2.0 * h)).abs() < 1e-8);
+        }
     }
+
+    // A change perpendicular to every column only contributes through the residual.
+    let tall = array(&[3, 2], &[4.0, 0.0, 0.0, 2.0, 0.0, 0.0]);
+    let (u, _, _) = svd(&tall).unwrap();
+    let g = array(&[3, 2], &[0.0, 0.0, 0.0, 0.0, u.data()[0], u.data()[3]]);
+    let expected = array(&[3, 2], &[0.0, 0.0, 0.0, 0.0, 0.25, 0.5]);
+    assert!(apart(&left_singular_vector_gradient(&tall, &g).unwrap(), &expected) < 1e-14);
+    let empty = array(&[3, 0], &[]);
+    assert_eq!(left_singular_vector_gradient(&empty, &empty).unwrap(), empty);
+    assert_eq!(left_singular_vector_gradient(&tall, &unit(2)), Err(Error::Mismatch));
+    let repeated = array(&[3, 2], &[2.0, 0.0, 0.0, 2.0, 0.0, 0.0]);
+    let missing = array(&[3, 2], &[2.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    assert_eq!(left_singular_vector_gradient(&repeated, &g), Err(Error::Singular));
+    assert_eq!(left_singular_vector_gradient(&missing, &g), Err(Error::Singular));
+    let small = array(&[2, 1], &[0.5, 0.0]);
+    let huge = array(&[2, 1], &[0.0, 1e308]);
+    assert_eq!(left_singular_vector_gradient(&small, &huge), Err(Error::NonFinite));
 
     let zero = array(&[2, 2], &[0.0, 0.0, 0.0, 0.0]);
     let deficient = array(&[2, 2], &[2.0, 0.0, 0.0, 0.0]);

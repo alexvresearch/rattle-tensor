@@ -482,35 +482,87 @@ fn tilts(values: &[f64], cells: &[f64]) -> Result<Matrix, Error>
     Ok(it)
 }
 
-/// Split a square matrix into two square bases and their shared values.
-fn square_split(a: &Tensor) -> Result<Svd, Error>
-    requires square { specs.Square a.now.shape }
-    ensures split { (it : _) → result ≡ Ok it → specs.Split a.now it }
-    ensures sorted { (it : _) → result ≡ Ok it → specs.Falling it.values }
-    ensures size { (it : _) → result ≡ Ok it → specs.Sized a.now it }
-    ensures told { tensor_specs.Told (specs.Unsplit a.now) result }
-{ split(a) }
+fn tall(shape: &[usize]) -> bool
+    ensures value { result ≡ true → specs.Tall shape.now }
+    ensures told { result ≡ false → specs.Tall shape.now → ⊥ }
+{
+    if shape.len() != 2 { return false; }
+    shape[0] >= shape[1]
+}
+
+// Add the part of g outside the column space, scaled by the singular
+// value of each column. Dividing directly avoids an overflowing reciprocal.
+fn extend_entry(values: &[f64], cells: &[f64], g: &[f64], back: &[f64], k: usize) -> f64
+    requires inside { k < length cells.now }
+    requires nonempty { 0 < length values.now }
+    requires change { length g.now ≡ length cells.now }
+    requires projection { length back.now ≡ length cells.now }
+    ensures value { specs.Extended values.now cells.now g.now back.now k result }
+{
+    let j = k % values.len();
+    let residual = MaybeNan::new(g[k]) - MaybeNan::new(back[k]);
+    plain(MaybeNan::new(cells[k]) + residual / MaybeNan::new(values[j]))
+}
+
+fn extend_columns(rows: usize, values: &[f64], cells: &[f64], g: &[f64], back: &[f64]) -> Matrix
+    requires full { length cells.now ≡ rows * length values.now }
+    requires change { length g.now ≡ length cells.now }
+    requires projection { length back.now ≡ length cells.now }
+    ensures height { result.height ≡ rows }
+    ensures width { result.width ≡ length values.now }
+    ensures done { specs.Entries (specs.Extended values.now cells.now g.now back.now) (length cells.now) result.values }
+{
+    let mut out = Vec::with_capacity(cells.len());
+    let mut k = 0usize;
+    while k < cells.len() {
+        let x = extend_entry(values, cells, g, back, k);
+        out.push(x);
+        k += 1;
+    }
+    let Ok(it) = Matrix::new(rows, values.len(), out) else { unreachable!() };
+    it
+}
+
+fn left_columns(u: &Matrix, b: &Matrix, h: &Matrix, g: &Matrix, values: &[f64]) -> Matrix
+    requires width { u.now.width ≡ length values.now }
+    requires brow { b.now.height ≡ u.now.width }
+    requires bcol { b.now.width ≡ u.now.width }
+    requires hrow { h.now.height ≡ u.now.width }
+    requires hcol { h.now.width ≡ u.now.width }
+    requires grow { g.now.height ≡ u.now.height }
+    requires gcol { g.now.width ≡ u.now.width }
+    ensures value { specs.LeftColumns u.now b.now h.now g.now.values values.now result }
+{
+    let within = change_basis(u, h);
+    if u.rows() == u.cols() { return within; }
+    let back = change_basis(u, b);
+    extend_columns(u.rows(), values, within.data(), g.data(), back.data())
+}
 
 /// Pass `g` back through the left columns of `svd(a)`, keeping their local
-/// signs. Both inputs must be square and of the same shape. Zero or repeated
+/// signs. Both inputs must have the same square or tall shape. Zero or repeated
 /// computed singular values give `Singular`. Small gaps can amplify rounding.
 pub fn left_singular_vector_gradient(a: &Tensor, g: &Tensor) -> Result<Tensor, Error>
     ensures value { (it : _) → result ≡ Ok it → specs.LeftGradient a.now g.now it }
     ensures told { tensor_specs.Told (specs.NoLeftGradient a.now g.now) result }
 {
-    if !square(a.shape()) || !a.same_shape(g) { return Err(Error::Mismatch); }
+    if !tall(a.shape()) || !a.same_shape(g) { return Err(Error::Mismatch); }
     if !finite(g.data()) { return Err(Error::NonFinite); }
-    let parts = match square_split(a) { Ok(it) => it, Err(error) => return Err(error) };
+    let parts = match tall_split(a) { Ok(it) => it, Err(error) => return Err(error) };
     let u = parts.left();
     let ut = u.transpose();
-    let Ok(b) = ut.multiply(&table(g)) else { unreachable!() };
-    let h = match tilts(parts.values(), b.data()) {
+    let vt = parts.right().transpose();
+    // The projection has as many cells as the square right basis.
+    let _ = vt.data().len();
+    let change = table(g);
+    let Ok(b) = ut.multiply(&change) else { unreachable!() };
+    let values = parts.values();
+    let h = match tilts(values, b.data()) {
         Ok(it) => it,
         Err(error) => return Err(error),
     };
-    let vt = parts.right().transpose();
-    let Ok(left) = u.multiply(&h) else { unreachable!() };
-    let Ok(out) = left.multiply(&vt) else { unreachable!() };
+    let left = left_columns(u, &b, &h, &change, values);
+    let out = change_basis(&left, &vt);
     if !finite(out.data()) { return Err(Error::NonFinite); }
     Ok(array(&out, false))
 }
