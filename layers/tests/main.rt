@@ -1,4 +1,4 @@
-use layers::{conv2d, cross_entropy, dense, flatten, layer_norm, matmul_shared, max_pool2d, mean_pool2d, mean_squares, pad, random, softmax};
+use layers::{conv2d, cross_entropy, dense, flatten, layer_norm, matmul_broadcast, matmul_shared, max_pool2d, mean_pool2d, mean_squares, pad, random, softmax};
 use tapes::Tape;
 use tensors::{Binary, Error, Tensor, Unary};
 
@@ -216,6 +216,7 @@ fn pools() {
 
 fn main() {
     shared_weights();
+    batch_products();
     layer_norms();
     convolutions();
     pools();
@@ -332,4 +333,49 @@ fn shared_weights() {
     // Each output matrix fits, but the entire batch would overflow.
     assert_eq!(matmul_shared(&empty(vec![usize::MAX, 1, 0]), &empty(vec![0, 2]), 1), Err(Error::Shape));
     assert_eq!(matmul_shared(&empty(vec![usize::MAX, 0]), &empty(vec![0, 2]), 1), Err(Error::Shape));
+}
+
+fn batch_products() {
+    // Each of two inputs meets every one of five weight matrices.
+    let a = Tensor::new(vec![2, 1, 3, 4], (1..25).map(|i| i as f64).collect()).unwrap();
+    let b = Tensor::new(vec![5, 4, 6], (0..120).map(|i| i as f64 - 60.0).collect()).unwrap();
+    let mut expected = Vec::new();
+    for i in 0..2 {
+        for j in 0..5 {
+            for row in 0..3 {
+                for col in 0..6 {
+                    let mut value = 0.0;
+                    for k in 0..4 {
+                        value += a.data()[i * 12 + row * 4 + k] * b.data()[j * 24 + k * 6 + col];
+                    }
+                    expected.push(value);
+                }
+            }
+        }
+    }
+    let expected = Tensor::new(vec![2, 5, 3, 6], expected).unwrap();
+    for threads in [0, 1, 3] {
+        assert_eq!(matmul_broadcast(&a, &b, threads).unwrap(), expected);
+    }
+    assert_eq!(a.matmul_each(&b, 1), Err(Error::Mismatch));
+    let weights = table(4, 1, vec![1.0, -2.0, 3.0, -4.0]);
+    assert_eq!(matmul_broadcast(&a, &weights, 1), matmul_shared(&a, &weights, 1));
+    let single = table(1, 4, vec![1.0, 2.0, 3.0, 4.0]);
+    assert_eq!(matmul_broadcast(&single, &weights, 1), single.matmul(&weights));
+
+    let empty = |shape| Tensor::new(shape, vec![]).unwrap();
+    assert_eq!(matmul_broadcast(&empty(vec![0, 3, 4]), &weights, 1).unwrap(), empty(vec![0, 3, 1]));
+    assert_eq!(matmul_broadcast(&empty(vec![2, 1, 0]), &empty(vec![0, 2]), 1).unwrap(),
+        Tensor::new(vec![2, 1, 2], vec![0.0; 4]).unwrap());
+    assert_eq!(matmul_broadcast(&empty(vec![0]), &weights, 1), Err(Error::Mismatch));
+    assert_eq!(matmul_broadcast(&a, &empty(vec![0]), 1), Err(Error::Mismatch));
+    assert_eq!(matmul_broadcast(&a, &single, 1), Err(Error::Mismatch));
+    assert_eq!(matmul_broadcast(&empty(vec![2, 0, 4]), &b, 1), Err(Error::Mismatch));
+
+    // The output or either expanded stack can overflow independently.
+    let huge = empty(vec![usize::MAX, 1, 0]);
+    assert_eq!(matmul_broadcast(&huge, &empty(vec![0, 2]), 1), Err(Error::Shape));
+    assert_eq!(matmul_broadcast(&empty(vec![usize::MAX, 0, 4]), &weights, 1), Err(Error::Shape));
+    let pair = table(2, 4, vec![1.0; 8]);
+    assert_eq!(matmul_broadcast(&pair, &empty(vec![usize::MAX / 4, 4, 0]), 1), Err(Error::Shape));
 }

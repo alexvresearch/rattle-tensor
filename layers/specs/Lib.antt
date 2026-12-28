@@ -5,7 +5,7 @@ from Rattle.tapes.specs use
     Unturns, Ununslices, Unwindows, Windows
 from Rattle.tapes.types use Along, Cells, Fixed, Pads, Pairs, Peaks, Product, Shaped, Step, Tape, Turned, Views
 from Rattle.tensors.specs use Products, Spread, UnmultipliedEach, Unspread, After, Combined, Counts, Folded, Folds, Passes, Steps, Unfolded, Unless
-from Rattle.shapes.specs use cells, place
+from Rattle.shapes.specs use Broadcast, cells, place
 from Rattle.tensors.types use Error, Mismatch, Shape, Tensor
 from RattleIeee.Arithmetic use div, mul, sub
 from RattleIeee.Bits use of_bits
@@ -475,3 +475,37 @@ UnsharedProduct a b =
       (Unless (get_elem? a (length a - 1) ≡ get_elem? b 0) Mismatch
         (Unless (Counts (take (length a - 1) a ++ drop 1 b)) Shape
           (After (Unspread b (shared-shape a b)) (UnmultipliedEach a (shared-shape a b)))))
+
+-- Only the axes before each matrix participate in broadcasting.
+abbrev pub Batches : (a b batch : List ℕ) → Type 0
+Batches a b batch = Broadcast (take (length a - 2) a) (take (length b - 2) b) batch
+
+abbrev pub matrix : (a : List ℕ) → List ℕ
+matrix a = drop (length a - 2) a
+
+abbrev pub ExpandedProduct : (left right : Tensor) (first second : List ℕ) (out : Tensor) → Type 0
+ExpandedProduct left right first second out =
+    (lhs : Tensor) × (rhs : Tensor)
+      × (lhs.shape ≡ first) × Spread left.shape left.values lhs.shape lhs.values
+      × (rhs.shape ≡ second) × Spread right.shape right.values rhs.shape rhs.values
+      × Products lhs.shape lhs.values rhs.shape rhs.values out.shape out.values
+
+abbrev pub UnexpandedProduct : (a b first second : List ℕ) → Option Error → Type 0
+UnexpandedProduct a b first second =
+    Unless (Counts first) Shape
+      (Unless (Counts second) Shape
+        (After (Unspread a first) (After (Unspread b second) (UnmultipliedEach first second))))
+
+abbrev pub BatchProduct : (left right out : Tensor) → Type 0
+BatchProduct left right out =
+    (batch : List ℕ) × Batches left.shape right.shape batch
+      × ExpandedProduct left right (batch ++ matrix left.shape) (batch ++ matrix right.shape) out
+
+abbrev pub UnbatchProduct : (a b : List ℕ) → Option Error → Type 0
+UnbatchProduct a b =
+    Unless ((2 ≤ length a) × (2 ≤ length b)) Mismatch
+      (Unless (get_elem? a (length a - 1) ≡ get_elem? b (length b - 2)) Mismatch
+        (Unless ((batch : List ℕ) × Batches a b batch) Mismatch
+          (λ fault. (batch : List ℕ) × Batches a b batch
+            × Unless (Counts ((batch ++ take 1 (matrix a)) ++ drop 1 (matrix b))) Shape
+              (UnexpandedProduct a b (batch ++ matrix a) (batch ++ matrix b)) fault)))

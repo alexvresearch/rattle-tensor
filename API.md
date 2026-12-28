@@ -44,6 +44,25 @@ says where the exact rules are.
 Dividing by zero gives an infinity or
 a NaN, as for any 64-bit float.
 
+## Broadcast matrix products (main)
+
+`matmul_broadcast(&left, &right, threads)` pairs stacks of matrices by
+broadcasting their leading axes. For example, `[2, 1, 3, 4]` times `[5, 4, 6]`
+gives `[2, 5, 3, 6]`. Each of two matrices on the left meets all five on the
+right. Try [a smaller example](examples/batches.rt) with `./run examples/batches.rt`.
+
+Each input needs at least two axes. The last length on the left must equal
+the second to last on the right. Align the remaining batch axes from the
+right, treating a missing axis as length one. Equal lengths fit, and a
+length of one can expand to any length, including zero. Any other pairing
+returns `Error::Mismatch`, as do rank and inner length errors.
+
+The function checks the output and both expanded sizes before copying the
+inputs. A size check that overflows returns `Error::Shape`. For `n` products
+of `[m, k]` by `[k, p]`, the copies take `8 × n × (m × k + k × p)` bytes of
+cell storage in addition to the output. Use `matmul_each` for matching
+batches to avoid both copies. Tape operations still require matched batches.
+
 ## Shared weights (main)
 
 Use `matmul_shared(&input, &weights, threads)` to multiply every matrix in
