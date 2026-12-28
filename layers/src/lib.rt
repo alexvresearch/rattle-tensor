@@ -23,6 +23,7 @@ ghost { from std.Bool use false, true };
 ghost { from RattleIeee.Convert use of_int };
 ghost { from RattleIeee.Float use binary64 };
 ghost { from std.List use [], ◌∷◌ };
+ghost { from std.Logic use ◌⊎◌ };
 ghost { from std.Path use ◌≡◌ };
 
 /// A number as an array without axes.
@@ -564,6 +565,27 @@ impl<'a> Epoch<'a> {
         Ok(())
     }
 
+    /// Call `step(state, first_row, inputs, targets)` once per remaining batch.
+    /// Return the batch mean and whether to continue. A pause returns None
+    /// unless this was the last batch. The state belongs to the caller.
+    pub fn run<S, F>(&mut self, state: &mut S, step: &F) -> Result<Option<f64>, Error>
+    where
+        F: Fn<0>(&mut S, usize, Tensor, Tensor) -> Result<(f64, bool), Error>,
+        requires accepts { (args : _) → F-Fn.pre step.now args }
+        requires never_panics { (call : _) (it : _) (args : _) → F-Fn.call-allows call it args panic → ⊥ }
+        ensures ran { specs.Ran (F-Fn.post step.now) self.old self.new state.old state.new result }
+    {
+        while self.seen < self.rows {
+            let again = match visit(self, state, step) {
+                Ok(it) => it,
+                Err(error) => return Err(error),
+            };
+            if pause(again, self.seen, self.rows) { return Ok(None); }
+        }
+        let Ok(mean) = self.mean() else { unreachable!() };
+        Ok(Some(mean))
+    }
+
     /// Return the row-weighted mean only after the last batch.
     pub fn mean(&self) -> Result<f64, Error>
         ensures value { (it : _) → result ≡ Ok it → kernel_specs.number it ≡ specs.epoch_mean self.now.total self.now.rows }
@@ -591,3 +613,24 @@ fn weighted(total: f64, mean: f64, count: usize) -> f64
     let next = MaybeNan::new(total) + term;
     f64::from_bits(next.to_bits())
 }
+
+fn visit<S, F>(epoch: &mut Epoch<'_>, state: &mut S, step: &F) -> Result<bool, Error>
+where
+    F: Fn<0>(&mut S, usize, Tensor, Tensor) -> Result<(f64, bool), Error>,
+    requires pending { epoch.old.seen < epoch.old.rows }
+    requires accepts { (args : _) → F-Fn.pre step.now args }
+    requires never_panics { (call : _) (it : _) (args : _) → F-Fn.call-allows call it args panic → ⊥ }
+    ensures visited { specs.Visit (F-Fn.post step.now) epoch.old epoch.new state.old state.new result }
+{
+    let pair = match epoch.batch() { Ok(it) => it, Err(error) => return Err(error) };
+    let Some((x, y)) = pair else { unreachable!() };
+    let (mean, again) = match step(state, epoch.seen, x, y) { Ok(it) => it, Err(error) => return Err(error) };
+    if let Err(error) = epoch.record(mean) { return Err(error); }
+    Ok(again)
+}
+
+fn pause(again: bool, seen: usize, rows: usize) -> bool
+    requires inside { seen ≤ rows }
+    ensures yes { result ≡ true → (again ≡ false) × (seen < rows) }
+    ensures no { result ≡ false → (again ≡ true) ⊎ (seen ≡ rows) }
+{ !again && seen < rows }

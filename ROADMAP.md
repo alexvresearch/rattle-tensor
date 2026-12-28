@@ -9,7 +9,7 @@ proofs.
 2. Proofs that the slopes of the functions are their true derivatives.
 3. Avoid storing both expanded stacks for [broadcast matrix products](API.md#broadcast-matrix-products-main). The tape now records both expansions and sums repeated gradients back to each input shape.
 4. Compose [read-only views](API.md#read-only-views-main) and let products consume strided inputs directly.
-5. Build on [ordered batches](API.md#ordered-batches-main) to manage named parameters and call user code after each update or epoch.
+5. Build on [ordered batches](API.md#ordered-batches-main) to manage named parameters across passes and report validation results after each epoch.
 
 Where something can only be tested, the
 [proof coverage](CONTRIBUTING.md#proof-coverage) says so.

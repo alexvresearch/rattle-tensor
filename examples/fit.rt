@@ -3,7 +3,7 @@ use tensor::{descent, mean_squares, Epoch, Error, Tape, Tensor};
 
 fn epoch(x: &Tensor, y: &Tensor, slope: &mut Tensor, train: bool) -> Result<f64, Error> {
     let mut batches = Epoch::new(x, y, 2)?;
-    while let Some((features, targets)) = batches.batch()? {
+    let result = batches.run(slope, &|slope: &mut Tensor, _start: usize, features: Tensor, targets: Tensor| {
         let mut tape = Tape::new();
         let a = tape.constant(features);
         let b = tape.input(slope.clone());
@@ -13,14 +13,11 @@ fn epoch(x: &Tensor, y: &Tensor, slope: &mut Tensor, train: bool) -> Result<f64,
         let mean = tape.value(loss).unwrap().data()[0];
         if train {
             let grads = tape.backward(loss, 1)?;
-            let next = descent(slope, grads[b].as_ref().unwrap(), 0.1)?;
-            batches.record(mean)?;
-            *slope = next;
-        } else {
-            batches.record(mean)?;
+            *slope = descent(slope, grads[b].as_ref().unwrap(), 0.1)?;
         }
-    }
-    batches.mean()
+        Ok((mean, true))
+    })?;
+    result.ok_or(Error::Mismatch)
 }
 
 fn main() -> Result<(), Error> {

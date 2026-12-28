@@ -217,6 +217,7 @@ fn pools() {
 fn main() {
     epochs();
     replay_epochs();
+    callback_epochs();
     shared_weights();
     batch_products();
     batch_training();
@@ -486,17 +487,18 @@ fn replay_epochs() {
     let x = random(vec![5, 2], 1.0, 7).unwrap();
     let y = random(vec![5, 1], 1.0, 9).unwrap();
     for use_adam in [false, true] {
-        let mut w = random(vec![2, 1], 0.5, 3).unwrap();
+        let w = random(vec![2, 1], 0.5, 3).unwrap();
         let mut expected = w.clone();
-        let mut state = if use_adam { Some(optimizers::Adam::new(&w, 0.02)) } else { None };
+        let optimizer = if use_adam { Some(optimizers::Adam::new(&w, 0.02)) } else { None };
         let mut manual = if use_adam { Some(optimizers::Adam::new(&w, 0.02)) } else { None };
+        let mut model = (w, optimizer);
         for _ in 0..2 {
             let mut epoch = Epoch::new(&x, &y, 2).unwrap();
-            while let Some((a, b)) = epoch.batch().unwrap() {
-                let (next, loss) = regression_step(a, b, &w, &mut state);
-                epoch.record(loss).unwrap();
-                w = next;
-            }
+            let mean = epoch.run(&mut model, &|state: &mut (Tensor, Option<optimizers::Adam>), _, a, b| {
+                let (next, loss) = regression_step(a, b, &state.0, &mut state.1);
+                state.0 = next;
+                Ok((loss, true))
+            }).unwrap();
             let mut total = 0.0;
             for (start, end) in [(0, 2), (2, 4), (4, 5)] {
                 let a = x.slice(0, start, end, 1).unwrap();
@@ -505,8 +507,52 @@ fn replay_epochs() {
                 expected = next;
                 total += loss * (end - start) as f64;
             }
-            assert_eq!(w, expected);
+            assert_eq!(model.0, expected);
+            assert_eq!(mean, Some(total / 5.0));
             assert_eq!(epoch.mean(), Ok(total / 5.0));
         }
     }
+}
+
+fn callback_epochs() {
+    let x = table(5, 1, vec![1.0, 2.0, 3.0, 4.0, 5.0]);
+    let y = table(5, 1, vec![2.0, 4.0, 6.0, 8.0, 10.0]);
+    let mut epoch = Epoch::new(&x, &y, 2).unwrap();
+    let mut calls = Vec::new();
+    let step = |calls: &mut Vec<usize>, start: usize, a: Tensor, b: Tensor| {
+        calls.push(start);
+        assert_eq!(a.data()[0], (start + 1) as f64);
+        assert_eq!(b.data()[0], 2.0 * a.data()[0]);
+        Ok((a.data()[0], start == 0))
+    };
+    assert_eq!(epoch.run(&mut calls, &step), Ok(None));
+    assert_eq!(calls, [0, 2]);
+    assert_eq!(epoch.seen(), 4);
+    assert_eq!(epoch.mean(), Err(Error::Mismatch));
+    // Requesting a stop on the final row still finishes the epoch.
+    assert_eq!(epoch.run(&mut calls, &step), Ok(Some(13.0 / 5.0)));
+    assert_eq!(calls, [0, 2, 4]);
+    assert_eq!(epoch.run(&mut calls, &step), Ok(Some(13.0 / 5.0)));
+    assert_eq!(calls, [0, 2, 4]);
+
+    let mut epoch = Epoch::new(&x, &y, 2).unwrap();
+    let mut calls = Vec::new();
+    let fail = |calls: &mut Vec<usize>, start: usize, _: Tensor, _: Tensor| {
+        calls.push(start);
+        if start == 2 { return Err(Error::Shape); }
+        Ok((1.0, true))
+    };
+    assert_eq!(epoch.run(&mut calls, &fail), Err(Error::Shape));
+    assert_eq!(epoch.seen(), 2);
+    assert_eq!(calls, [0, 2]);
+    let invalid = |calls: &mut Vec<usize>, start: usize, _: Tensor, _: Tensor| {
+        calls.push(start);
+        Ok((f64::NAN, true))
+    };
+    assert_eq!(epoch.run(&mut calls, &invalid), Err(Error::NonFinite));
+    assert_eq!(epoch.seen(), 2);
+    assert_eq!(calls, [0, 2, 2]);
+    assert_eq!(epoch.run(&mut calls, &step), Ok(None));
+    assert_eq!(epoch.run(&mut calls, &step), Ok(Some(13.0 / 5.0)));
+    assert_eq!(calls, [0, 2, 2, 2, 4]);
 }

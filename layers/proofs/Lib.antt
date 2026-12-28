@@ -23,7 +23,7 @@ from Rattle.tensors.types use Error, Shape, Tensor
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
-from RattleGenerated.Prelude use None, Option, Some
+from RattleGenerated.Prelude use Err, None, Ok, Option, Some
 from RattleOwnership.References use RefValue
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64
@@ -2754,3 +2754,89 @@ matmul_broadcast_on_tape-returns-clause-told known =
           known.batch_shapes.ensures.told known.in-Ok.is, (shapes.0, shapes.1,
             known.batch_shapes.ensures.shapes shapes known.in-Ok.is, bad)))))))
       known.record_expanded.ensures.told
+
+-- Count the callbacks whose batches have been recorded in this call.
+pub impl-Epoch-a-run-loop-self-init : goal.impl-Epoch-a-run-loop-self-init-goal
+impl-Epoch-a-run-loop-self-init g known = record { history = (zero, (refl, refl)); }
+
+pub impl-Epoch-a-run-loop-self-preserved : goal.impl-Epoch-a-run-loop-self-preserved-goal
+impl-Epoch-a-run-loop-self-preserved g known =
+    let old = known.loop-self in
+    let before = old.invariant.history in
+    let post = g.F-Fn.post known.args.step.now in
+    let done = subst (specs.Visit post old.self known.borrow-visit-2.new old.state known.borrow-visit.new)
+      known.in-Ok.is known.visit.ensures.visited in
+    record {
+      history = (suc before.0, (old.self, old.state, known.in-Ok.field-0, before.1, done,
+        known.pause.ensures.no known.if-pause.is));
+    }
+
+pub impl-Epoch-a-run-returns-in-Err-clause-ran : goal.impl-Epoch-a-run-returns-in-Err-clause-ran-goal
+impl-Epoch-a-run-returns-in-Err-clause-ran g known =
+    let args = known.args in
+    let post = g.F-Fn.post args.step.now in
+    let old = known.loop-self in
+    let before = old.invariant.history in
+    let error = known.in-Err.field-0 in
+    let done = subst (specs.Visit post old.self known.borrow-visit-2.new old.state known.borrow-visit.new)
+      known.in-Err.is known.visit.ensures.visited in
+    subst (λ it. specs.Ran post args.self.old it args.state.old args.state.new (Err error)) (sym known.end-self)
+      (subst (λ it. specs.Ran post args.self.old known.borrow-visit-2.new args.state.old it (Err error)) (sym known.end-state)
+        (before.0, inr (old.self, old.state, before.1, inr (error, done, refl))))
+
+pub impl-Epoch-a-run-returns-then-pause-clause-ran : goal.impl-Epoch-a-run-returns-then-pause-clause-ran-goal
+impl-Epoch-a-run-returns-then-pause-clause-ran g known =
+    let args = known.args in
+    let post = g.F-Fn.post args.step.now in
+    let old = known.loop-self in
+    let before = old.invariant.history in
+    let stop = known.pause.ensures.yes known.if-pause.is in
+    let done = subst (specs.Visit post old.self known.borrow-visit-2.new old.state known.borrow-visit.new)
+      (known.in-Ok.is ∙ ap Ok stop.0) known.visit.ensures.visited in
+    subst (λ it. specs.Ran post args.self.old it args.state.old args.state.new (Ok None)) (sym known.end-self)
+      (subst (λ it. specs.Ran post args.self.old known.borrow-visit-2.new args.state.old it (Ok None)) (sym known.end-state)
+        (before.0, inr (old.self, old.state, before.1, inl (done, stop.1, refl))))
+
+pub impl-Epoch-a-run-returns-clause-ran : goal.impl-Epoch-a-run-returns-clause-ran-goal
+impl-Epoch-a-run-returns-clause-ran g known =
+    let args = known.args in
+    let post = g.F-Fn.post args.step.now in
+    let end = known.loop-self in
+    let before = end.invariant.history in
+    let mean = known.in-Ok-mean.field-0 in
+    let value = known.mean-mean.ensures.value mean known.in-Ok-mean.is in
+    let complete : end.self.seen ≡ end.self.rows = grind_qf in
+    subst (λ it. specs.Ran post args.self.old it args.state.old args.state.new (Ok (Some mean))) (sym known.end-self)
+      (subst (λ it. specs.Ran post args.self.old end.self args.state.old it (Ok (Some mean))) (sym known.end-state)
+        (before.0, inl (before.1, complete, mean, value, refl)))
+
+pub visit-returns-clause-visited : goal.visit-returns-clause-visited-goal
+visit-returns-clause-visited g known =
+    let args = known.args in
+    let old = args.epoch.old in
+    let pair = known.in-Some.field-0 in
+    let slices = known.batch.ensures.taken pair (known.in-Ok.is ∙ ap Ok known.in-Some.is) in
+    let answer = known.in-Ok-step.field-0 in
+    let called = subst (g.F-Fn.post args.step.now (args.state, old.seen, pair.0, pair.1))
+      known.in-Ok-step.is known.step.ensures.value in
+    let same = known.record.ensures.fixed in
+    let moved = known.record.ensures.moved known.in-Ok-record.field-0 known.in-Ok-record.is in
+    (known.requires.pending, inr (pair.0, pair.1, slices,
+      inr (answer.0, answer.1, called, inl ((same.0, same.1, same.2, same.3, moved.0, moved.1, moved.2, moved.3, moved.4), refl))))
+
+pub visit-returns-in-Err-3-clause-visited : goal.visit-returns-in-Err-3-clause-visited-goal
+visit-returns-in-Err-3-clause-visited g known =
+    let args = known.args in
+    let old = args.epoch.old in
+    let pair = known.in-Some.field-0 in
+    let slices = known.batch.ensures.taken pair (known.in-Ok.is ∙ ap Ok known.in-Some.is) in
+    let answer = known.in-Ok-step.field-0 in
+    let called = subst (g.F-Fn.post args.step.now (args.state, old.seen, pair.0, pair.1))
+      known.in-Ok-step.is known.step.ensures.value in
+    let same = known.record.ensures.fixed in
+    let error = known.in-Err-record.field-0 in
+    let kept = known.record.ensures.kept error known.in-Err-record.is in
+    let why = told-err (specs.Unrecorded old.seen old.rows old.size old.total answer.0)
+      known.record.result error known.record.ensures.told known.in-Err-record.is in
+    (known.requires.pending, inr (pair.0, pair.1, slices,
+      inr (answer.0, answer.1, called, inr (error, why, same.0, same.1, same.2, same.3, kept.0, kept.1, refl))))

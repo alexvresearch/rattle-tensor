@@ -385,6 +385,7 @@ and evaluation, skipping the optimizer step during evaluation.
 | Call | Result |
 | --- | --- |
 | `Epoch::new(&inputs, &targets, size)` | Start at row zero. A zero batch size, a scalar, an empty first axis or different first-axis lengths give `Error::Mismatch`. The other axes can differ. |
+| [`epoch.run(&mut state, &step)`](examples/fit.rt) | Run the remaining batches in order until a pause, an error or completion. Returns `Ok(Some(mean))` for a complete pass and `Ok(None)` for a pause. |
 | `epoch.batch()` | Copy the next matching pair of first-axis slices in input order, up to `size` rows. Returns `Ok(None)` at the end. Slice errors pass through. |
 | `epoch.record(mean)` | Supply the current batch's mean loss as an `f64`. Add the mean times the actual number of rows to the running total and advance by that many rows. |
 | `epoch.seen()` | Number of rows covered by successful calls to `record`. |
@@ -397,6 +398,28 @@ gives `Error::Mismatch`. Both errors leave the epoch unchanged. The caller
 supplies one mean per batch and owns any model or optimizer updates.
 For example, means of 1, 2 and 9 on batches of 2, 2 and 1 rows give
 `(2 × 1 + 2 × 2 + 1 × 9) / 5 = 3`.
+
+### Training and evaluation callbacks
+
+`run` calls `step(&mut state, first_row, inputs, targets)` with a zero-based
+starting row and two owned batch tensors. Put the model and any optimizer
+in `state`. Use the same state across passes to retain Adam or momentum
+history. The [fit example](examples/fit.rt) updates a slope during training
+and skips that update during evaluation.
+
+Return `Ok((mean, true))` to record a batch mean and continue. Returning
+`Ok((mean, false))` records the mean and pauses if rows remain. Call
+`run` again to resume at the next row. A pause request on the last batch
+returns the completed mean. Running a completed epoch returns that same
+mean without calling `step`.
+
+A slice error prevents the callback. A callback error or a nonfinite
+weighted total leaves that batch pending. All previous batches stay
+recorded. **Callback changes to your state are retained even on error.**
+Before retrying, restore any changes that should happen only once.
+Use `batch` and `record` directly when an update needs to wait for loss
+validation. For proved callers, the callback must accept all arguments
+and exclude panics. Its postcondition describes the changes to its state.
 
 ## Optimizers
 

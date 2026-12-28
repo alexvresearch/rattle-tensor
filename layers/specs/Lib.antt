@@ -3,6 +3,8 @@ from Rattle.kernels.types use Add, Binary, Div, Exp, Largest, Ln, Mul, Sqrt, Sub
 from Rattle.tapes.specs use
     Adds, Combines, Maps, Multiplies, MultipliesEach, Picks, Reads, Recorded, Repeats, Reshapes, Turns, Unadds, Uncombines, Unmapped, Unmultiplies, UnmultipliesEach, Unrepeats, Unreshapes, Unslices,
     Unturns, Ununslices, Unwindows, Windows
+from Rattle.layers.types use Epoch
+from RattleOwnership.References use MutValue
 from Rattle.tapes.types use Along, Cells, Fixed, Matrices, Pads, Pairs, Peaks, Product, Repeated, Shaped, Step, Tape, Turned, Views
 from Rattle.tensors.specs use Products, Spread, UnmultipliedEach, Unspread, After, Sliced, Unsliced, Combined, Counts, Folded, Folds, Passes, Steps, Unfolded, Unless
 from Rattle.shapes.specs use Broadcast, cells, place
@@ -11,7 +13,7 @@ from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from RattleIeee.Arithmetic use add, div, mul, sub
 from RattleIeee.Bits use of_bits
 from Rattle.kernels.specs use Mapped, chain, item, listed, number, total
-from RattleGenerated.Prelude use None, Option, Some
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64, neg
 from RattleIntegers.Integer use pos
@@ -585,3 +587,47 @@ Unrecorded seen rows size total mean =
 
 abbrev pub epoch_mean : Float → ℕ → Float
 epoch_mean total rows = div binary64 (number total) (number (of_int binary64 (pos rows)))
+
+-- A callback receives the current starting row and the paired slices.
+-- Its own state may change even if it or the loss check returns an error.
+abbrev pub Callback : Type 0 → Type 1
+Callback S = (MutValue S × ℕ × Tensor × Tensor) → Result (Float × Bool) Error → Type 0
+
+abbrev pub RecordedLoss : Epoch → Epoch → Float → Type 0
+RecordedLoss old new mean =
+    (new.inputs.now ≡ old.inputs.now) × (new.targets.now ≡ old.targets.now)
+      × (new.rows ≡ old.rows) × (new.size ≡ old.size)
+      × (old.seen < new.seen) × (new.seen ≤ old.rows)
+      × (new.seen ≡ batch_end old.seen old.rows old.size)
+      × (number new.total ≡ weighted old.total mean (new.seen - old.seen))
+      × (valid new.total ≡ true)
+
+abbrev pub Visit : {S : Type 0} → Callback S → Epoch → Epoch → S → S → Result Bool Error → Type 0
+Visit {S} post old new before after result =
+    (old.seen < old.rows)
+      × (((error : Error) × NoBatch old.inputs.now.shape old.targets.now.shape old.seen old.rows old.size (Some error)
+           × (new ≡ old) × (after ≡ before) × (result ≡ Err error))
+        ⊎ ((x y : Tensor) × BatchPair old.inputs.now old.targets.now old.seen old.rows old.size x y
+          × (let args : MutValue S × ℕ × Tensor × Tensor = (record { old = before; new = after }, old.seen, x, y) in
+             ((error : Error) × post args (Err error) × (new ≡ old) × (result ≡ Err error))
+             ⊎ ((mean : Float) × (again : Bool) × post args (Ok (mean, again))
+                × ((RecordedLoss old new mean × (result ≡ Ok again))
+                  ⊎ ((error : Error) × Unrecorded old.seen old.rows old.size old.total mean (Some error)
+                    × (new.inputs.now ≡ old.inputs.now) × (new.targets.now ≡ old.targets.now)
+                    × (new.rows ≡ old.rows) × (new.size ≡ old.size)
+                    × (new.total ≡ old.total) × (new.seen ≡ old.seen) × (result ≡ Err error)))))))
+
+-- A prefix of successful calls. No call follows a pause or an error.
+abbrev pub Visits : {S : Type 0} → Callback S → ℕ → Epoch → Epoch → S → S → Type 0
+Visits post zero start end before after = (end ≡ start) × (after ≡ before)
+Visits {S} post (suc n) start end before after =
+    (mid : Epoch) × (state : S) × (again : Bool) × Visits post n start mid before state
+      × Visit post mid end state after (Ok again) × ((again ≡ true) ⊎ (end.seen ≡ end.rows))
+
+abbrev pub Ran : {S : Type 0} → Callback S → Epoch → Epoch → S → S → Result (Option Float) Error → Type 0
+Ran {S} post start end before after result =
+    (n : ℕ) × ((Visits post n start end before after × (end.seen ≡ end.rows)
+               × (mean : Float) × (number mean ≡ epoch_mean end.total end.rows) × (result ≡ Ok (Some mean)))
+      ⊎ ((mid : Epoch) × (state : S) × Visits post n start mid before state
+         × ((Visit post mid end state after (Ok false) × (end.seen < end.rows) × (result ≡ Ok None))
+           ⊎ ((error : Error) × Visit post mid end state after (Err error) × (result ≡ Err error)))))

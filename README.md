@@ -62,7 +62,7 @@ operation is proved as it is added.
 | Record singular values or eigenvalues | `singular_values` and `eigenvalues` of `Tape` |
 | Differentiate a loss using both singular vector bases and the values | [`Tape::svd`](examples/svd_loss.rt) (main) |
 | Record eigenvectors and differentiate through them | [`Tape::eigenvectors`](examples/eigenvector_gradient.rt) (main) |
-| Train or evaluate in ordered batches | [`Epoch`](examples/fit.rt) (main) |
+| Train or evaluate in ordered batches | [`Epoch::run`](examples/fit.rt) (main) |
 | Record a dense layer, layer normalization or a loss | `dense`, `layer_norm`, `mean_squares`, `cross_entropy` |
 | Record a convolution or pooling over images | `conv2d`, `max_pool2d`, `mean_pool2d`, `pad`, `flatten` |
 | Turn scores into shares, or make random weights | `softmax`, `random` |
@@ -132,6 +132,7 @@ y = 2.000x + 1.000
 
 On main, [`./run examples/fit.rt`](examples/fit.rt) uses [`Epoch`](API.md#ordered-batches-main)
 to fit a slope and then measure the loss with the slope held fixed.
+The callback can pause after any batch and resume on the next call.
 With five rows and a batch size of two, the final row counts once in
 the mean, just like each earlier row.
 

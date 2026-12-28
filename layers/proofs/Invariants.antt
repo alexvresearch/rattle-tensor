@@ -17,3 +17,11 @@ random = record {
     small : specs.finite now.limit ≡ true → (k : ℕ) → k < length now.cells → specs.Inside_limit now.limit (kernel_specs.item now.cells k);
   };
 }
+
+abbrev pub impl-Epoch-a-run : (generics : _) → goal.impl-Epoch-a-run-given {0} generics
+impl-Epoch-a-run generics = record {
+  loop-self = λ now. record {
+    history : (n : ℕ) × specs.Visits (generics.F-Fn.post now.args.step.now) n
+      now.args.self.old now.self.old now.args.state.old now.state.old;
+  };
+}
