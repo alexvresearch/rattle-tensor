@@ -3,7 +3,7 @@
 The aim is a complete tensor library in plain Rattle. Each step comes with its
 proofs.
 
-1. Extend [left singular vector gradients](API.md#gradients-through-left-singular-vectors) (square matrices on main) to right vectors, rectangular matrices and the tape. Eigenvector gradients for distinct eigenvalues are on main, both [standalone](API.md#gradients-through-eigenvectors) and [on the tape](API.md#tape).
+1. Extend [left singular vector gradients](API.md#gradients-through-left-singular-vectors) to rectangular matrices and [right singular vector gradients](API.md#gradients-through-right-singular-vectors) to wide matrices. Bring both to the tape. Eigenvector gradients for distinct eigenvalues are on main, both [standalone](API.md#gradients-through-eigenvectors) and [on the tape](API.md#tape).
 2. Faster gradients of convolution and pooling.
 3. Proofs that the slopes of the functions are their true derivatives.
 4. Avoid storing both expanded stacks for [broadcast matrix products](API.md#broadcast-matrix-products-main). The tape now records both expansions and sums repeated gradients back to each input shape.

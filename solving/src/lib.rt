@@ -442,7 +442,7 @@ pub fn eigenvector_gradient(a: &Tensor, g: &Tensor) -> Result<Tensor, Error>
     Ok(array(&out, false))
 }
 
-/// In the left basis B = Uᵀ G. Factor the difference of squares to avoid
+/// In either basis, factor the difference of squares to avoid
 /// squaring either singular value. The column factor differs across a pair.
 fn tilt(values: &[f64], cells: &[f64], at: usize) -> Result<f64, Error>
     requires full { length cells.now ≡ length values.now * length values.now }
@@ -511,6 +511,62 @@ pub fn left_singular_vector_gradient(a: &Tensor, g: &Tensor) -> Result<Tensor, E
     let vt = parts.right().transpose();
     let Ok(left) = u.multiply(&h) else { unreachable!() };
     let Ok(out) = left.multiply(&vt) else { unreachable!() };
+    if !finite(out.data()) { return Err(Error::NonFinite); }
+    Ok(array(&out, false))
+}
+
+/// A tall or square matrix has a full basis of right singular vectors.
+fn right_shapes(a: &[usize], g: &[usize]) -> bool
+    ensures value { result ≡ true → specs.RightShapes a.now g.now }
+    ensures told { result ≡ false → specs.RightShapes a.now g.now → ⊥ }
+{
+    if a.len() != 2 || g.len() != 2 { return false; }
+    if a[0] < a[1] || g[0] != a[1] { return false; }
+    g[1] == a[1]
+}
+
+fn tall_split(a: &Tensor) -> Result<Svd, Error>
+    requires tall { specs.Tall a.now.shape }
+    ensures split { (it : _) → result ≡ Ok it → specs.Split a.now it }
+    ensures sorted { (it : _) → result ≡ Ok it → specs.Falling it.values }
+    ensures size { (it : _) → result ≡ Ok it → specs.Sized a.now it }
+    ensures told { tensor_specs.Told (specs.Unsplit a.now) result }
+{ split(a) }
+
+/// Changing a basis on the right preserves the input dimensions.
+fn change_basis(a: &Matrix, basis: &Matrix) -> Matrix
+    requires aligned { a.now.width ≡ basis.now.height }
+    requires square { basis.now.height ≡ basis.now.width }
+    ensures value { specs.Multiplied a.now basis.now result }
+{
+    // Witness that the unchanged cell count fits in usize.
+    let _ = a.data().len();
+    let Ok(out) = a.multiply(basis) else { unreachable!() };
+    out
+}
+
+/// Pass `g` back through the right columns of `svd(a)` for an [m, n] input
+/// with m >= n. Keep the signs and order of those columns. Zero or repeated
+/// computed values give `Singular`. Small gaps can amplify rounding.
+pub fn right_singular_vector_gradient(a: &Tensor, g: &Tensor) -> Result<Tensor, Error>
+    ensures value { (it : _) → result ≡ Ok it → specs.RightGradient a.now g.now it }
+    ensures told { tensor_specs.Told (specs.NoRightGradient a.now g.now) result }
+{
+    if !right_shapes(a.shape(), g.shape()) { return Err(Error::Mismatch); }
+    if !finite(g.data()) { return Err(Error::NonFinite); }
+    let parts = match tall_split(a) { Ok(it) => it, Err(error) => return Err(error) };
+    let v = parts.right();
+    let vt = v.transpose();
+    let Ok(b) = vt.multiply(&table(g)) else { unreachable!() };
+    let h = match tilts(parts.values(), b.data()) {
+        Ok(it) => it,
+        Err(error) => return Err(error),
+    };
+    // Projecting the right basis puts the singular-value factor on rows.
+    let ht = h.transpose();
+    let u = parts.left();
+    let left = change_basis(u, &ht);
+    let out = change_basis(&left, &vt);
     if !finite(out.data()) { return Err(Error::NonFinite); }
     Ok(array(&out, false))
 }

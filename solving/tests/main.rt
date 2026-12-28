@@ -1,5 +1,5 @@
 use solving::{determinant, eigen, inverse, least_squares, logabsdet, pseudo_inverse, rank, slogdet, solve, svd};
-use tensor::{determinant_gradient, eigenvector_gradient, left_singular_vector_gradient};
+use tensor::{determinant_gradient, eigenvector_gradient, left_singular_vector_gradient, right_singular_vector_gradient};
 use tensors::{Binary, Error, Tensor};
 
 fn array(shape: &[usize], values: &[f64]) -> Tensor {
@@ -306,6 +306,7 @@ fn left_gradient() {
 
 fn main() {
     left_gradient();
+    right_gradient();
     eigenvector_gradients();
     determinant_gradients();
     parts();
@@ -397,4 +398,56 @@ fn main() {
         assert_eq!(rank(&bad), Err(Error::NonFinite));
         assert_eq!(least_squares(&bad, &array(&[2], &[1.0, 1.0])), Err(Error::NonFinite));
     }
+}
+
+fn right_gradient() {
+    let a = array(&[2, 2], &[3.0, 0.0, 0.0, 1.0]);
+    let (_, _, v) = svd(&a).unwrap();
+    let g = array(&[2, 2], &[0.0, 0.0, v.data()[0], 0.0]);
+    let expected = array(&[2, 2], &[0.0, 0.375, 0.125, 0.0]);
+    assert!(apart(&right_singular_vector_gradient(&a, &g).unwrap(), &expected) < 1e-14);
+
+    for a in [
+        array(&[3, 3], &[4.0, 0.3, -0.5, 1.3, 2.0, 0.6, -0.8, 0.2, 7.0]),
+        array(&[4, 3], &[4.0, 0.3, -0.5, 1.3, 2.0, 0.6, -0.8, 0.2, 7.0, 0.5, -1.0, 1.2]),
+    ] {
+        let (_, _, base) = svd(&a).unwrap();
+        let g = noise(base.shape(), 19);
+        let gradient = right_singular_vector_gradient(&a, &g).unwrap();
+        assert_eq!(gradient.shape(), a.shape());
+        let h = 1e-5;
+        for k in 0..a.data().len() {
+            let mut plus = a.clone();
+            let mut minus = a.clone();
+            plus.data_mut()[k] += h;
+            minus.data_mut()[k] -= h;
+            let up = aligned_loss(&svd(&plus).unwrap().2, &base, &g);
+            let down = aligned_loss(&svd(&minus).unwrap().2, &base, &g);
+            assert!((gradient.data()[k] - (up - down) / (2.0 * h)).abs() < 1e-8);
+        }
+    }
+
+    let zero = array(&[2, 2], &[0.0; 4]);
+    let deficient = array(&[3, 2], &[2.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    assert_eq!(right_singular_vector_gradient(&unit(2), &zero), Err(Error::Singular));
+    assert_eq!(right_singular_vector_gradient(&deficient, &zero), Err(Error::Singular));
+    for rows in [0, 3] {
+        let empty = array(&[rows, 0], &[]);
+        assert_eq!(right_singular_vector_gradient(&empty, &unit(0)).unwrap(), empty);
+    }
+    assert_eq!(right_singular_vector_gradient(&array(&[2, 1], &[3.0, 4.0]), &unit(1)),
+        Ok(array(&[2, 1], &[0.0, 0.0])));
+    let bad = array(&[1, 1], &[f64::NAN]);
+    assert_eq!(right_singular_vector_gradient(&bad, &unit(1)), Err(Error::NonFinite));
+    assert_eq!(right_singular_vector_gradient(&unit(1), &bad), Err(Error::NonFinite));
+    assert_eq!(right_singular_vector_gradient(&unit(2), &bad), Err(Error::Mismatch));
+    assert_eq!(right_singular_vector_gradient(&noise(&[2, 3], 1), &noise(&[3, 2], 1)), Err(Error::Mismatch));
+    assert_eq!(right_singular_vector_gradient(&noise(&[3, 2], 1), &noise(&[2, 3], 1)), Err(Error::Mismatch));
+    assert_eq!(right_singular_vector_gradient(&noise(&[2], 1), &unit(2)), Err(Error::Mismatch));
+    let close = array(&[2, 2], &[1.0, 0.0, 0.0, 1.0 + f64::EPSILON]);
+    let (_, _, v) = svd(&close).unwrap();
+    let huge = v.matmul(&array(&[2, 2], &[0.0, 1e308, 0.0, 0.0])).unwrap();
+    assert_eq!(right_singular_vector_gradient(&close, &huge), Err(Error::NonFinite));
+    let large = array(&[2, 2], &[1.2e308, 0.0, 0.0, 1.0e308]);
+    assert_eq!(right_singular_vector_gradient(&large, &zero), Err(Error::NonFinite));
 }

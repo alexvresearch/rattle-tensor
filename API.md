@@ -127,6 +127,7 @@ These take arrays with two axes. `b` can also be a vector, an array with one axi
 | `pseudo_inverse(&a)` | The Moore-Penrose inverse. Its product with a matrix solves least squares for each column |
 | `svd(&a)` | For shape `[m, n]`, returns `(left, values, right)` with shapes `[m, k]`, `[k]` and `[n, k]`, where `k = min(m, n)`. Values are largest first. Column `j` of each matrix belongs to value `j` |
 | [`left_singular_vector_gradient(&a, &g)`](examples/left_singular_vector_gradient.rt) (main) | Pass a gradient on the left columns of `svd` back to a square matrix with distinct nonzero singular values. Both inputs and the result have shape `[n, n]` |
+| [`right_singular_vector_gradient(&a, &g)`](examples/right_singular_vector_gradient.rt) (main) | Pass a gradient on the right columns of `svd` back to a square or tall matrix with distinct nonzero singular values. For `a` of shape `[m, n]` with `m >= n`, give `g` of shape `[n, n]` and get a result of shape `[m, n]` |
 | `eigen(&a)` | For a symmetric matrix of shape `[n, n]`, returns `(values, vectors)` with shapes `[n]` and `[n, n]`. Values are smallest first. Column `j` belongs to value `j`. Only the lower triangle is read |
 | [`eigenvector_gradient(&a, &g)`](examples/eigenvector_gradient.rt) (main) | For a symmetric matrix with distinct eigenvalues, pass a gradient on its eigenvector columns back to the matrix. Both inputs and the result have shape `[n, n]` |
 | `rank(&a)` | How many columns are not combinations of others, to within rounding |
@@ -134,7 +135,7 @@ These take arrays with two axes. `b` can also be a vector, an array with one axi
 | Error | When |
 | --- | --- |
 | `Error::Mismatch` | The shapes don't fit, or `a` isn't square where it has to be |
-| `Error::Singular` | In `solve` and `inverse`, some columns are combinations of others, or are to within rounding. In `eigenvector_gradient`, two computed eigenvalues are equal. In `left_singular_vector_gradient`, a computed singular value is zero or repeated |
+| `Error::Singular` | In `solve` and `inverse`, some columns are combinations of others, or are to within rounding. In `eigenvector_gradient`, two computed eigenvalues are equal. In either singular vector gradient, a computed singular value is zero or repeated |
 | `Error::NonFinite` | A number on the way to the answer is infinite or NaN |
 | `Error::NoConvergence` | The singular value or eigenvalue algorithm reached its iteration limit |
 
@@ -173,7 +174,23 @@ zero diagonal and off-diagonal entries
 Each input cell varies independently. Shape `[0, 0]` gives an empty gradient.
 A single nonzero entry gives a zero gradient.
 
-After checking the shapes and finiteness of `g`, errors from `svd` pass
+### Gradients through right singular vectors
+
+On main, `right_singular_vector_gradient(&a, &g)` takes the derivative
+of a scalar loss with respect to `V` from `svd(&a)`. Keep the signs and
+column order returned by that call. The [feature direction example](examples/right_singular_vector_gradient.rt)
+measures how one observation changes a squared projection.
+
+For a square or tall input `[m, n]`, the right basis spans all `n` features.
+Supply `g` of shape `[n, n]`. The function computes `B = Vᵀ g`, builds
+`H` with the [same formula](#gradients-through-left-singular-vectors)
+and returns `(U Hᵀ) Vᵀ` of shape `[m, n]`. A matrix with no columns gives
+an empty gradient. A single nonzero column gives a zero gradient.
+A wide input or a wrong shape gives `Error::Mismatch`.
+
+### Singular vector gradient errors
+
+Both functions check the shapes and finiteness of `g` first. Errors from `svd` pass
 through. In row-major order, a zero value on the diagonal or an equal
 pair off the diagonal gives `Error::Singular`, even for zero `g`. An
 overflowing pair sum or a nonfinite output gives `Error::NonFinite`.
