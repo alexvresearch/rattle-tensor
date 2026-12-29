@@ -80,3 +80,27 @@ impl-AdamModel-load = record {
     told : specs.next_entries (now.count - now.i) now.model now.from.old.left.now ≡ specs.next_model now.args.from.old.left.now;
   };
 }
+
+abbrev pub impl-Parameters-agrees : goal.impl-Parameters-agrees-given {0}
+impl-Parameters-agrees = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.self.now.entries;
+    agrees : specs.AgreesTo now.i now.self.now.entries now.changes.now;
+  };
+}
+
+abbrev pub impl-Parameters-descend : goal.impl-Parameters-descend-given {0}
+impl-Parameters-descend = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.self.old.entries;
+    moved : specs.DescendedTo now.i now.args.changes.now now.args.rate now.args.self.old.entries now.self.old.entries;
+  };
+}
+
+abbrev pub impl-AdamModel-follow : goal.impl-AdamModel-follow-given {0}
+impl-AdamModel-follow = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.self.old.slots;
+    moved : specs.FollowedTo now.i now.args.changes.now now.args.self.old now.self.old;
+  };
+}

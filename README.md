@@ -65,6 +65,9 @@ operation is proved as it is added.
 | Restore trained weights and bias by name | [`Parameters`](examples/restore.rt) (main) |
 | Resume Adam at a batch boundary | [`AdamModel` and `Epoch::resume`](examples/resume.rt) (main) |
 | Keep training state in a file | [`AdamCheckpoint::to_bytes` and `from_bytes`](examples/save_file.rt) (main) |
+| Train over shuffled epochs, with a score after each and an early stop | [`Fit`, `learn`, `evaluate`](examples/training_loop.rt) (main) |
+| Predict in batches | [`predict`](examples/training_loop.rt) (main) |
+| Stop such a training and go on from a file | [`Snapshot`](examples/training_loop.rt) (main) |
 | Train or evaluate in ordered batches | [`Epoch::run`](examples/fit.rt) (main) |
 | Record a dense layer, layer normalization or a loss | `dense`, `layer_norm`, `mean_squares`, `cross_entropy` |
 | Record a convolution or pooling over images | `conv2d`, `max_pool2d`, `mean_pool2d`, `pad`, `flatten` |
@@ -138,6 +141,16 @@ to fit a slope and then measure the loss with the slope held fixed.
 The callback can pause after any batch and resume on the next call.
 With five rows and a batch size of two, the final row counts once in
 the mean, just like each earlier row.
+
+Also on main, [`./run examples/training_loop.rt`](examples/training_loop.rt) learns
+to square numbers with [`Fit`](API.md#training-loops-main). It shuffles the rows for
+each epoch, saves to a file after three, goes on from the file and stops once the
+loss on held-out rows is small enough:
+
+```text
+Stopped after 247 epochs, held-out loss 0.00019
+0.5 squared is about 0.26, -0.8 squared about 0.65
+```
 
 The [network example](examples/network.rt) trains two dense layers with `Adam`
 to tell whether two bits differ:

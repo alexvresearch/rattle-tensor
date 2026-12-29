@@ -7,7 +7,7 @@ use kernels::{Binary, Fold, Unary};
 use std::num::casts::FloatCast;
 use std::num::MaybeNan;
 use tapes::Tape;
-use optimizers::Adam;
+use optimizers::{Adam, descent_in_place};
 use saves::{put_counts, put_float, put_size, put_tensor, put_text, Reader};
 use tensors::{Error, Tensor};
 
@@ -18,7 +18,7 @@ ghost { use Rattle.shapes.specs as shape_specs };
 ghost { use Rattle.tensors.specs as tensor_specs };
 ghost { use Rattle.tensors.types as tensor_types };
 ghost { from Prim.Native.Nat use ◌-◌, ◌<◌, ◌≤◌ };
-ghost { from native.List use get_or, length };
+ghost { from native.List use get_elem?, get_or, length };
 ghost { from RattleIntegers.Integer use pos };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from Rattle.kernels.types use Largest };
@@ -342,7 +342,7 @@ pub fn softmax(scores: &Tensor) -> Result<Tensor, Error>
 }
 
 /// The bits of a state, stirred.
-fn mix(state: u64) -> u64
+pub fn mix(state: u64) -> u64
     ensures { result ≡ specs.mixed state }
 {
     let first = (state ^ (state >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -518,6 +518,29 @@ impl<'a> Epoch<'a> {
         Ok(Self { inputs, targets, size, rows, seen: 0, total: 0.0 })
     }
 
+    /// An epoch that already recorded `seen` rows with the weighted loss `total`.
+    pub fn at(inputs: &'a Tensor, targets: &'a Tensor, size: usize, seen: usize, total: f64) -> Result<Self, Error>
+        ensures start {
+            (it : _) → result ≡ Ok it → (it.inputs.now ≡ inputs.now) × (it.targets.now ≡ targets.now)
+              × (it.size ≡ size) × (it.rows ≡ get_or inputs.now.shape 0 0) × (it.seen ≡ seen) × (it.total ≡ total)
+        }
+        ensures told {
+            tensor_specs.Told (tensor_specs.Unless (specs.PairedRows inputs.now.shape targets.now.shape size)
+              tensor_types.Mismatch (tensor_specs.Unless (seen ≤ get_or inputs.now.shape 0 0) tensor_types.Mismatch tensor_specs.Passes)) result
+        }
+    {
+        let mut it = match Epoch::new(inputs, targets, size) { Ok(it) => it, Err(error) => return Err(error) };
+        if seen > it.rows { return Err(Error::Mismatch); }
+        it.seen = seen;
+        it.total = total;
+        Ok(it)
+    }
+
+    /// The weighted sum of the recorded losses.
+    pub fn total(&self) -> f64
+        ensures { result ≡ self.now.total }
+    { self.total }
+
     /// Number of rows whose losses have been recorded.
     pub fn seen(&self) -> usize
         ensures { result ≡ self.now.seen }
@@ -600,7 +623,8 @@ impl<'a> Epoch<'a> {
     }
 }
 
-fn batch_end(seen: usize, rows: usize, size: usize) -> usize
+/// Where the batch that starts at `seen` ends.
+pub fn batch_end(seen: usize, rows: usize, size: usize) -> usize
     requires pending { seen < rows }
     requires positive { 0 < size }
     ensures value { result ≡ specs.batch_end seen rows size }
@@ -651,7 +675,8 @@ impl Parameters {
         ensures { result.entries ≡ [] }
     { Self { entries: Vec::new() } }
 
-    fn index(&self, name: &[u8]) -> Option<usize>
+    /// Where the parameter of this name stands, in the order of registration.
+    pub fn index(&self, name: &[u8]) -> Option<usize>
         ensures found { (i : _) → result ≡ Some i → specs.AtName self.now.entries name.now i }
         ensures missing { result ≡ None → specs.Absent self.now.entries name.now }
     {
@@ -698,6 +723,56 @@ impl Parameters {
         let Some(i) = self.index(name) else { return Err(Error::Mismatch); };
         if !self.entries[i].1.same_shape(&value) { return Err(Error::Mismatch); }
         self.entries[i] = (name.to_vec(), value);
+        Ok(())
+    }
+
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.entries }
+    { self.entries.len() }
+
+    /// The name and the tensor at a place in the order of registration.
+    pub fn entry(&self, i: usize) -> Option<(&[u8], &Tensor)>
+        ensures found { (it : _) → result ≡ Some it → get_elem? self.now.entries i ≡ Some (it.0.now, it.1.now) }
+        ensures missing { result ≡ None → length self.now.entries ≤ i }
+    {
+        if i >= self.entries.len() { return None; }
+        let entry = &self.entries[i];
+        Some((&entry.0, &entry.1))
+    }
+
+    // Whether there is a place for each parameter, and every change there has
+    // the parameter's shape.
+    fn agrees(&self, changes: &[Option<Tensor>]) -> bool
+        ensures yes { result ≡ true → specs.Agrees self.now.entries changes.now }
+        ensures no { result ≡ false → specs.Agrees self.now.entries changes.now → ⊥ }
+    {
+        if changes.len() < self.entries.len() { return false; }
+        let mut i = 0usize;
+        while i < self.entries.len() {
+            if let Some(change) = &changes[i] {
+                if !self.entries[i].1.same_shape(change) { return false; }
+            }
+            i += 1;
+        }
+        true
+    }
+
+    /// Take `rate` times the gradient off each parameter that has one at its
+    /// own place in the list. The others stay as they are. On error nothing
+    /// changes.
+    pub fn descend(&mut self, changes: &[Option<Tensor>], rate: f64, threads: usize) -> Result<(), Error>
+        ensures moved { (it : _) → result ≡ Ok it → specs.Descended changes.now rate self.old.entries self.new.entries }
+        ensures told { tensor_specs.Told (specs.Unagreed self.old.entries changes.now) result }
+        ensures kept { (error : _) → result ≡ Err error → self.new ≡ self.old }
+    {
+        if !self.agrees(changes) { return Err(Error::Mismatch); }
+        let mut i = 0usize;
+        while i < self.entries.len() {
+            if let Some(change) = &changes[i] {
+                if let Err(_) = descent_in_place(&mut self.entries[i].1, change, rate, threads) { unreachable!() }
+            }
+            i += 1;
+        }
         Ok(())
     }
 
@@ -791,6 +866,26 @@ impl AdamModel {
         self.slots[i].step_in_place(weight, gradient, threads)
     }
 
+    /// Step each parameter that has a gradient at its own place in the list,
+    /// in the order of registration. The others stay as they are. On error
+    /// nothing changes.
+    pub fn follow(&mut self, changes: &[Option<Tensor>], threads: usize) -> Result<(), Error>
+        ensures moved { (it : _) → result ≡ Ok it → specs.Followed changes.now self.old self.new }
+        ensures told { tensor_specs.Told (specs.Unagreed self.old.parameters.entries changes.now) result }
+        ensures kept { (error : _) → result ≡ Err error → self.new ≡ self.old }
+    {
+        if !self.parameters.agrees(changes) { return Err(Error::Mismatch); }
+        let mut i = 0usize;
+        while i < self.slots.len() {
+            if let Some(change) = &changes[i] {
+                let weight = &mut self.parameters.entries[i].1;
+                if let Err(_) = self.slots[i].step_in_place(weight, change, threads) { unreachable!() }
+            }
+            i += 1;
+        }
+        Ok(())
+    }
+
     /// Add a parameter whose history already began. Nothing changes when the
     /// name is empty or taken, or when the history belongs to another size.
     fn adopt(&mut self, name: &[u8], value: Tensor, slot: Adam) -> bool
@@ -803,9 +898,14 @@ impl AdamModel {
         true
     }
 
-    fn save(&self, bytes: &mut Vec<u8>)
+    /// Append the names, the values and the histories.
+    pub fn save(&self, bytes: &mut Vec<u8>)
         ensures written { bytes.new ≡ bytes.old ++ specs.model_bytes self.now }
         ensures whole { specs.Loadable self.now }
+        /// `load` gives the same back, whatever follows.
+        ensures again {
+            specs.Counted self.now → (rest : List ℕ) → specs.next_model (specs.model_bytes self.now ++ rest) ≡ Some (self.now, rest)
+        }
     {
         put_size(bytes, self.slots.len());
         let mut i = 0usize;
@@ -815,7 +915,8 @@ impl AdamModel {
         }
     }
 
-    fn load(from: &mut Reader<'_>) -> Option<Self>
+    /// Read what `save` appended.
+    pub fn load(from: &mut Reader<'_>) -> Option<Self>
         ensures told { saves.Reads result (specs.next_model from.old.left.now) from.new.left.now }
     {
         let Some(count) = from.size() else { return None; };

@@ -1,0 +1,61 @@
+//! Shuffled epochs with a score on held-out rows, an early stop and a restart from a file.
+use std::fs;
+use tensor::{AdamModel, Error, Fit, Outcome, Places, Snapshot, Tape, Tensor, Unary, dense, evaluate, learn, mean_squares, predict, random};
+
+fn network(tape: &mut Tape, places: Places<'_>, x: usize) -> Result<usize, Error> {
+    let hidden = dense(tape, x, places.of(b"in")?, places.of(b"in.bias")?, 1)?;
+    let hidden = tape.map(Unary::Tanh, hidden)?;
+    dense(tape, hidden, places.of(b"out")?, places.of(b"out.bias")?, 1)
+}
+
+// The model, and the best score so far with the weights that gave it.
+#[derive(Drop)]
+struct State {
+    model: AdamModel,
+    best: f64,
+    kept: AdamModel,
+}
+
+fn squares(rows: usize, from: f64) -> Result<(Tensor, Tensor), Error> {
+    let x: Vec<f64> = (0..rows).map(|i| from + i as f64 / rows as f64 * 2.0).collect();
+    let y = x.iter().map(|it| it * it).collect();
+    Ok((Tensor::new(vec![rows, 1], x)?, Tensor::new(vec![rows, 1], y)?))
+}
+
+fn main() -> Result<(), Error> {
+    let (x, y) = squares(64, -1.0)?;
+    let (held_x, held_y) = squares(16, -0.95)?;
+    let step = |it: &mut State, _: usize, a: Tensor, b: Tensor| Ok((learn(&mut it.model, a, b, &network, &mean_squares, 1)?, true));
+    // Stop once the held-out score is good enough.
+    let after = |it: &mut State, _: usize, _: f64| {
+        let score = evaluate(it.model.parameters(), &held_x, &held_y, 8, &network, &mean_squares)?;
+        if score < it.best { it.best = score; it.kept = it.model.clone(); }
+        Ok(score > 0.0002)
+    };
+
+    let mut model = AdamModel::new();
+    model.insert(b"in", random(vec![1, 8], 1.0, 1)?, 0.02)?;
+    model.insert(b"in.bias", random(vec![1, 8], 1.0, 2)?, 0.02)?;
+    model.insert(b"out", random(vec![8, 1], 1.0, 3)?, 0.02)?;
+    model.insert(b"out.bias", random(vec![1, 1], 1.0, 4)?, 0.02)?;
+    let mut state = State { kept: model.clone(), model, best: f64::INFINITY };
+    let mut fit = Fit::new(&x, &y, 16, Some(7))?;
+
+    // Three epochs, then keep everything in a file. The note holds the best score.
+    fit.run(&mut state, &x, &y, 3, &step, &after)?;
+    let path = std::env::temp_dir().join("squares.training");
+    let saved = Snapshot { model: state.model, fit, note: state.best.to_le_bytes().to_vec() };
+    fs::write(&path, saved.to_bytes()).expect("the file can be written");
+
+    // A later program goes on from there.
+    let Snapshot { model, mut fit, note } = Snapshot::from_bytes(&fs::read(&path).expect("the file can be read"))?;
+    let best = f64::from_le_bytes(note.try_into().expect("the note has eight bytes"));
+    let mut state = State { kept: model.clone(), model, best };
+    let outcome = fit.run(&mut state, &x, &y, 500, &step, &after)?;
+    println!("{outcome:?} after {} epochs, held-out loss {:.5}", fit.means().len(), state.best);
+    let answer = predict(state.kept.parameters(), &Tensor::new(vec![2, 1], vec![0.5, -0.8])?, 2, &network)?;
+    println!("0.5 squared is about {:.2}, -0.8 squared about {:.2}", answer.data()[0], answer.data()[1]);
+    assert_eq!(outcome, Outcome::Stopped);
+    fs::remove_file(path).expect("the file can be removed");
+    Ok(())
+}

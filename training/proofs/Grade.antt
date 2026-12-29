@@ -1,0 +1,424 @@
+-- Networks on batches, without learning.
+from RattleGenerated.Prelude use ThisTarget
+mod Grade {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.training.crate.needs {𝓁} as goal
+use Rattle.kernels.specs as kernel_specs
+use Rattle.layers.specs as layer_specs
+use Rattle.layers.types as layer_types
+use Rattle.tapes.specs as tape_specs
+use Rattle.tensors.contracts {𝓁} as tensor-copies
+use Rattle.tensors.specs as tensor_specs
+from Rattle.tensors.specs.Faults use told-err, told-ok
+use Rattle.training.specs as specs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Traits.Clone use all_equal, IsEquality, same as same-number
+from Rattle.layers.types use Parameters
+from Rattle.tapes.types use Fixed, Input, Step, Tape
+from Rattle.tensors.types use Error, Mismatch, Tensor
+from Rattle.training.crate.proofs.Again use visits-rows
+from Rattle.training.crate.proofs.Orders use got, replicate-next, some-is, take-all, tensors-long, tensors-next
+from Rattle.training.types use Places
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, ⊤
+from RattleLanguage.Options use is_some
+from RattleIeee.Float use Float
+from RattleOwnership.References use MutValue, RefValue
+from native.Bool use ltb
+from native.List use drop, get_elem?, get_or, length, replicate, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+law : {A : Type 0} {R : A → A → Type 0} (exact : Option (IsEquality R)) → is_some exact ≡ true → IsEquality R
+law (Some it) is = it
+law None is = absurd (grind only is)
+
+place-kept : {A : Type 0} {list other : List A} {i : ℕ} {x : A} → list ≡ other → get_elem? list i ≡ Some x → get_elem? other i ≡ Some x
+place-kept {i = i} same at = ap (λ it. get_elem? it i) (sym same) ∙ at
+
+tape-is : (tape : Tape) (steps : List Step) (values : List Tensor) → tape.steps ≡ steps → tape.values ≡ values
+    → tape ≡ record { steps = steps; values = values; }
+tape-is tape steps values one two = ap₂ (λ (a : List Step) (b : List Tensor). record { steps = a; values = b; }) one two
+
+-- One more parameter on the tape.
+grown : (entries : layer_specs.Entries) (i : ℕ) (name : List ℕ) (it : Tensor) (step : Step) (old new : Tape) (copy : Tensor)
+    → get_elem? entries i ≡ Some (name, it) → copy ≡ it → old.steps ≡ replicate i step → old.values ≡ specs.tensors (take i entries)
+    → new.steps ≡ old.steps ++ step ∷ [] → new.values ≡ old.values ++ copy ∷ []
+    → (new.steps ≡ replicate (suc i) step) × (new.values ≡ specs.tensors (take (suc i) entries))
+grown entries i name it step old new copy at same steps values one two =
+    ( one ∙ ap (λ list. list ++ step ∷ []) steps ∙ sym (replicate-next i step)
+    , two ∙ ap₂ (λ (list : List Tensor) (x : Tensor). list ++ x ∷ []) values same ∙ sym (tensors-next entries i (name, it) at) )
+
+pub started-loop-i-preserved : goal.started-loop-i-preserved-goal
+started-loop-i-preserved known =
+    let entries = known.args.parameters.now.entries in
+    let i = known.loop-i.i in
+    let learns = known.args.learns in
+    let pair = known.in-Some.field-0 in
+    let at = known.entry-it.ensures.found pair known.in-Some.is in
+    let next : known.i.result ≡ suc i = omega only known.i.is in
+    let was = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let more : (known.if-learns.tape.steps ≡ replicate (suc i) (cond learns Input Fixed)) × (known.if-learns.tape.values ≡ specs.tensors (take (suc i) entries)) =
+      elim known.if-learns.branch [
+      | inl way ↦
+          let kind = ap (λ b. cond b Input Fixed) way.if-learns.is in
+          let put = way.input.ensures.value in
+          let made = grown entries i pair.0.now pair.1.now Input known.loop-i.tape way.borrow-input.new way.clone.result at
+            (law tensor-copies.Tensor-impl-Clone-members.exact refl _ _ way.clone.ensures.value)
+            (was.steps ∙ ap (replicate i) kind) was.values put.1 put.2 in
+          (ap (λ it. it.steps) way.tape-is ∙ made.0 ∙ ap (replicate (suc i)) (sym kind), ap (λ it. it.values) way.tape-is ∙ made.1)
+      | inr way ↦
+          let kind = ap (λ b. cond b Input Fixed) way.if-learns.is in
+          let put = way.constant.ensures.value in
+          let made = grown entries i pair.0.now pair.1.now Fixed known.loop-i.tape way.borrow-constant.new way.clone-else-learns.result at
+            (law tensor-copies.Tensor-impl-Clone-members.exact refl _ _ way.clone-else-learns.ensures.value)
+            (was.steps ∙ ap (replicate i) kind) was.values put.1 put.2 in
+          (ap (λ it. it.steps) way.tape-is ∙ made.0 ∙ ap (replicate (suc i)) (sym kind), ap (λ it. it.values) way.tape-is ∙ made.1)
+      ] in
+    record {
+      inside = omega only (next, test, long);
+      steps = more.0 ∙ ap (λ n. replicate n (cond learns Input Fixed)) (sym next);
+      values = more.1 ∙ ap (λ n. specs.tensors (take n entries)) (sym next);
+    }
+
+pub started-returns : goal.started-returns-goal
+started-returns known =
+    let entries = known.args.parameters.now.entries in
+    let i = known.loop-i.i in
+    let was = known.loop-i.invariant in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let inside = was.inside in
+    let end : i ≡ length entries = omega only (test, long, inside) in
+    tape-is known.loop-i.tape (replicate (length entries) (cond known.args.learns Input Fixed)) (specs.tensors entries)
+      (was.steps ∙ ap (λ n. replicate n (cond known.args.learns Input Fixed)) end)
+      (was.values ∙ ap specs.tensors (take-all entries i (omega only end)))
+
+-- The tape after an array of data.
+fed : (old new : Tape) (it : Tensor) → new.steps ≡ old.steps ++ Fixed ∷ [] → new.values ≡ old.values ++ it ∷ [] → new ≡ specs.with_data old it
+fed old new it one two = tape-is new (old.steps ++ Fixed ∷ []) (old.values ++ it ∷ []) one two
+
+-- The network is called on the parameters and the input.
+ran-on : (network : specs.Network) (parameters : Parameters) (learns : Bool) (x : Tensor) (begin fed-tape after : Tape) (at : ℕ) (result : Result ℕ Error)
+    → begin ≡ specs.begun parameters learns → fed-tape ≡ specs.with_data begin x → at ≡ length begin.values
+    → (let args : MutValue Tape × Places × ℕ = (record { old = fed-tape; new = after; }, record { parameters = record { now = parameters; }; }, at) in network args result)
+    → specs.Runs network parameters learns x after result
+ran-on network parameters learns x begin fed-tape after at result one two three called =
+    let place : at ≡ length parameters.entries = three ∙ ap (λ it. length it.values) one ∙ tensors-long parameters.entries in
+    let tape = two ∙ ap (λ it. specs.with_data it x) one in
+    subst (λ (n : ℕ). let args : MutValue Tape × Places × ℕ =
+        (record { old = specs.with_data (specs.begun parameters learns) x; new = after; }, record { parameters = record { now = parameters; }; }, n) in network args result) place
+      (subst (λ (it : Tape). let args : MutValue Tape × Places × ℕ =
+        (record { old = it; new = after; }, record { parameters = record { now = parameters; }; }, at) in network args result) tape called)
+
+one-cell : (list : List Float) (mean : Float) → length list ≡ 1 → get_elem? list 0 ≡ Some mean → list ≡ mean ∷ []
+one-cell [] mean long at = absurd (omega only long)
+one-cell (x ∷ []) mean long at = ap (λ it. it ∷ []) (some-is at)
+one-cell (_ ∷ (_ ∷ _)) mean long at = absurd (omega only long)
+
+pub graded-returns-clause-graded : goal.graded-returns-clause-graded-goal
+graded-returns-clause-graded g known =
+    let args = known.args in
+    let out = known.in-Ok.field-0 in
+    let at = known.in-Ok-loss.field-0 in
+    let input = known.constant-input.ensures.value in
+    let want = known.constant-want.ensures.value in
+    let network = g.N-Fn.post args.network.now in
+    let loss = g.L-Fn.post args.loss.now in
+    let ran = ran-on network args.parameters.now args.learns args.x known.started-tape.result known.borrow-constant.new known.borrow-network.new
+      known.constant-input.result known.network.result known.started-tape.ensures.value (fed known.started-tape.result known.borrow-constant.new args.x input.1 input.2) input.0
+      known.network.ensures.value in
+    let found = subst (λ (it : Option _). elim it as (λ _. Type 0) [ | Some it ↦ get_elem? known.borrow-loss.new.values at ≡ Some it.now | None ↦ length known.borrow-loss.new.values ≤ at ])
+      known.in-Some.is known.value.ensures.value in
+    let cell = one-cell known.in-Some.field-0.now.values known.element-value.value
+      (ap length (sym known.«data».ensures.value) ∙ sym known.len.ensures.value ∙ known.if-len-eq1.is)
+      (ap (λ list. get_elem? list 0) (sym known.data-mean.ensures.value) ∙ known.element-value.is) in
+    let called = subst (λ (it : Tape). let args : MutValue Tape × ℕ × ℕ = (record { old = it; new = known.borrow-loss.new; }, out, known.constant-want.result) in loss args known.loss.result)
+      (fed known.borrow-network.new known.borrow-constant-2.new args.y want.1 want.2) known.loss.ensures.value in
+    let placed = subst (λ (n : ℕ). let args : MutValue Tape × ℕ × ℕ = (record { old = specs.with_data known.borrow-network.new args.y; new = known.borrow-loss.new; }, out, n) in loss args known.loss.result)
+      want.0 called in
+    ( known.borrow-network.new, Ok out, subst (specs.Runs network args.parameters.now args.learns args.x known.borrow-network.new) known.in-Ok.is ran
+    , (known.borrow-loss.new, Ok at
+      , subst (λ (it : Result ℕ Error). let args : MutValue Tape × ℕ × ℕ = (record { old = specs.with_data known.borrow-network.new args.y; new = known.borrow-loss.new; }, out, length known.borrow-network.new.values) in loss args it)
+          known.in-Ok-loss.is placed
+      , inl (known.element-value.value, (known.in-Some.field-0.now, found, cell), refl)) )
+
+-- ---- The mean loss of a data set
+
+unless-ok : {A : Type 0} (P : Type 0) (error : Error) (result : Result A Error) (value : A) → tensor_specs.Told (tensor_specs.Unless P error tensor_specs.Passes) result
+    → result ≡ Ok value → P
+unless-ok P error result value told is = elim (told-ok (tensor_specs.Unless P error tensor_specs.Passes) result value told is) [
+    | inl (_, bad) ↦ absurd (grind only bad)
+    | inr (fine, _) ↦ fine
+    ]
+
+-- All rows of the epoch are those of the inputs.
+first-row : (shape borrowed : List ℕ) (rows : ℕ) → borrowed ≡ shape → get_elem? borrowed 0 ≡ Some rows → 0 < length shape → rows ≡ get_or shape 0 0
+first-row shape borrowed rows same at inside = some-is (sym at ∙ ap (λ list. get_elem? list 0) same ∙ got shape 0 inside)
+
+pub evaluate-grade_batch-requires-clause-pending : goal.evaluate-grade_batch-requires-clause-pending-goal
+evaluate-grade_batch-requires-clause-pending g known =
+    let args = known.args in
+    let start = known.new.ensures.start known.in-Ok.field-0 known.in-Ok.is in
+    let paired = unless-ok (layer_specs.PairedRows args.inputs.now.shape args.targets.now.shape args.size) Mismatch known.new.result known.in-Ok.field-0 known.new.ensures.told known.in-Ok.is in
+    let history = known.loop-epoch.invariant.history in
+    let same = visits-rows (specs.Grading (g.N-Fn.post args.network.now) (g.L-Fn.post args.loss.now) args.parameters.now) history.0 known.in-Ok.field-0 known.loop-epoch.epoch tt tt history.1 in
+    let rows = first-row args.inputs.now.shape known.shape-rows.result.now known.element-value.value known.shape-rows.ensures.value known.element-value.is paired.1 in
+    let test = known.loop-epoch-test.is in
+    let seen = known.seen.ensures.value in
+    omega only (test, seen, same, rows, start.3)
+
+pub evaluate-loop-epoch-preserved : goal.evaluate-loop-epoch-preserved-goal
+evaluate-loop-epoch-preserved g known =
+    let history = known.loop-epoch.invariant.history in
+    let args = known.args in
+    let visit = subst (λ result. specs.GradesBatch (g.N-Fn.post args.network.now) (g.L-Fn.post args.loss.now) args.parameters.now known.loop-epoch.epoch known.borrow-grade_batch.new result)
+      known.in-Ok-grade_batch.is known.grade_batch.ensures.visited in
+    record { history = (suc history.0, (known.loop-epoch.epoch, tt, true, history.1, visit, inl refl)); }
+
+pub evaluate-returns-in-Err-2-clause-evaluated : goal.evaluate-returns-in-Err-2-clause-evaluated-goal
+evaluate-returns-in-Err-2-clause-evaluated g known =
+    let args = known.args in
+    let start = known.new.ensures.start known.in-Ok.field-0 known.in-Ok.is in
+    let paired = unless-ok (layer_specs.PairedRows args.inputs.now.shape args.targets.now.shape args.size) Mismatch known.new.result known.in-Ok.field-0 known.new.ensures.told known.in-Ok.is in
+    let history = known.loop-epoch.invariant.history in
+    let error = known.in-Err-grade_batch.field-0 in
+    let visit = subst (λ result. specs.GradesBatch (g.N-Fn.post args.network.now) (g.L-Fn.post args.loss.now) args.parameters.now known.loop-epoch.epoch known.borrow-grade_batch.new result)
+      known.in-Err-grade_batch.is known.grade_batch.ensures.visited in
+    inr (paired, known.in-Ok.field-0, known.borrow-grade_batch.new, start,
+      (history.0, inr (known.loop-epoch.epoch, tt, history.1, inr (error, visit, refl))))
+
+pub evaluate-unreachable!abort-allowed : goal.evaluate-unreachable!abort-allowed-goal
+evaluate-unreachable!abort-allowed g known =
+    let args = known.args in
+    let epoch = known.loop-epoch.epoch in
+    let start = known.new.ensures.start known.in-Ok.field-0 known.in-Ok.is in
+    let paired = unless-ok (layer_specs.PairedRows args.inputs.now.shape args.targets.now.shape args.size) Mismatch known.new.result known.in-Ok.field-0 known.new.ensures.told known.in-Ok.is in
+    let history = known.loop-epoch.invariant.history in
+    let same = visits-rows (specs.Grading (g.N-Fn.post args.network.now) (g.L-Fn.post args.loss.now) args.parameters.now) history.0 known.in-Ok.field-0 epoch tt tt history.1 in
+    let rows = first-row args.inputs.now.shape known.shape-rows.result.now known.element-value.value known.shape-rows.ensures.value known.element-value.is paired.1 in
+    let test = known.loop-epoch-test.is in
+    let seen = known.seen.ensures.value in
+    let inside = known.ranges-loop-epoch.epoch-invariant.inside in
+    let end : epoch.seen ≡ epoch.rows = omega only (test, seen, same, rows, start.3, inside) in
+    elim (told-err (tensor_specs.Unless (epoch.seen ≡ epoch.rows) Mismatch tensor_specs.Passes) known.mean-mean.result known.in-Err-mean.field-0 known.mean-mean.ensures.told known.in-Err-mean.is) [
+      | inl (bad, _) ↦ absurd (bad end)
+      | inr (_, bad) ↦ absurd (grind only bad)
+      ]
+
+graded-as : (network : specs.Network) (loss : specs.Loss) (parameters : Parameters) (seen : ℕ) (x y : Tensor) (made : Result (Tape × ℕ × Float) Error)
+    → specs.Grades network loss parameters false x y made
+    → (let args : MutValue ⊤ × ℕ × Tensor × Tensor = (record { old = tt; new = tt; }, seen, x, y) in specs.Grading network loss parameters args (specs.marked made))
+graded-as network loss parameters seen x y made grades = (made, grades, refl)
+
+pub grade_batch-returns-in-Err-2-clause-visited : goal.grade_batch-returns-in-Err-2-clause-visited-goal
+grade_batch-returns-in-Err-2-clause-visited g known =
+    let args = known.args in
+    let old = args.epoch.old in
+    let pair = known.in-Some.field-0 in
+    let error = known.in-Err-graded.field-0 in
+    let slices = known.batch.ensures.taken pair (known.in-Ok.is ∙ ap Ok known.in-Some.is) in
+    let grades = subst (specs.Grades (g.N-Fn.post args.network.now) (g.L-Fn.post args.loss.now) args.parameters.now false pair.0 pair.1) known.in-Err-graded.is known.graded.ensures.graded in
+    (known.requires.pending, inr (pair.0, pair.1, slices,
+      inl (error, graded-as (g.N-Fn.post args.network.now) (g.L-Fn.post args.loss.now) args.parameters.now old.seen pair.0 pair.1 (Err error) grades, known.end-epoch, refl)))
+
+-- What `record` says of its result, for both kinds of it.
+recorded : (network : specs.Network) (loss : specs.Loss) (parameters : Parameters) (old new : layer_types.Epoch) (x y : Tensor) (tape : Tape) (at : ℕ) (mean : Float)
+    (result : Result ⊤ Error) → old.seen < old.rows → layer_specs.BatchPair old.inputs.now old.targets.now old.seen old.rows old.size x y
+    → specs.Grades network loss parameters false x y (Ok (tape, at, mean))
+    → (new.inputs.now ≡ old.inputs.now) × (new.targets.now ≡ old.targets.now) × (new.rows ≡ old.rows) × (new.size ≡ old.size)
+    → ((it : ⊤) → result ≡ Ok it → (old.seen < new.seen) × (new.seen ≤ old.rows) × (new.seen ≡ layer_specs.batch_end old.seen old.rows old.size)
+        × (kernel_specs.number new.total ≡ layer_specs.weighted old.total mean (new.seen - old.seen)) × (layer_specs.valid new.total ≡ true))
+    → ((error : Error) → result ≡ Err error → (new.total ≡ old.total) × (new.seen ≡ old.seen))
+    → tensor_specs.Told (layer_specs.Unrecorded old.seen old.rows old.size old.total mean) result
+    → specs.GradesBatch network loss parameters old new result
+recorded network loss parameters old new x y tape at mean (Ok it) pending slices grades same moved kept told =
+    let went = moved it refl in
+    (pending, inr (x, y, slices, inr (mean, true, graded-as network loss parameters old.seen x y (Ok (tape, at, mean)) grades,
+      inl ((same.0, same.1, same.2, same.3, went.0, went.1, went.2, went.3, went.4), refl))))
+recorded network loss parameters old new x y tape at mean (Err error) pending slices grades same moved kept told =
+    let stayed = kept error refl in
+    (pending, inr (x, y, slices, inr (mean, true, graded-as network loss parameters old.seen x y (Ok (tape, at, mean)) grades,
+      inr (error, told, same.0, same.1, same.2, same.3, stayed.0, stayed.1, refl))))
+
+pub grade_batch-returns-clause-visited : goal.grade_batch-returns-clause-visited-goal
+grade_batch-returns-clause-visited g known =
+    let args = known.args in
+    let pair = known.in-Some.field-0 in
+    let out = known.in-Ok-graded.field-0 in
+    let network = g.N-Fn.post args.network.now in
+    let loss = g.L-Fn.post args.loss.now in
+    let grades = subst (specs.Grades network loss args.parameters.now false pair.0 pair.1) known.in-Ok-graded.is known.graded.ensures.graded in
+    let record-says = known.«record».ensures in
+    recorded network loss args.parameters.now args.epoch.old args.epoch.new pair.0 pair.1 out.0 out.1 out.2 known.«record».result known.requires.pending
+      (known.batch.ensures.taken pair (known.in-Ok.is ∙ ap Ok known.in-Some.is)) grades record-says.fixed record-says.moved record-says.kept record-says.told
+
+-- ---- The network's output
+
+-- What `value` says of its result.
+Shown : Tape → ℕ → Option (RefValue Tensor) → Type 0
+Shown tape at (Some it) = get_elem? tape.values at ≡ Some it.now
+Shown tape at None = length tape.values ≤ at
+
+headed : (shape : List ℕ) (count : ℕ) → get_elem? shape 0 ≡ Some count → shape ≡ count ∷ drop 1 shape
+headed [] count at = absurd (grind only at)
+headed (_ ∷ shape) count at = ap (λ n. n ∷ shape) (some-is at)
+
+pub output-returns-clause-given : goal.output-returns-clause-given-goal
+unfolding Shown
+output-returns-clause-given g known =
+    let args = known.args in
+    let x = known.in-Ok.field-0 in
+    let network = g.N-Fn.post args.network.now in
+    let input = known.constant-input.ensures.value in
+    let ran = ran-on network args.parameters.now false x known.started-tape.result known.borrow-constant.new known.borrow-network.new
+      known.constant-input.result known.network.result known.started-tape.ensures.value (fed known.started-tape.result known.borrow-constant.new x input.1 input.2) input.0
+      known.network.ensures.value in
+    let at = known.in-Ok-network.field-0 in
+    let it = known.in-Some.field-0.now in
+    let found = subst (Shown known.borrow-network.new at) known.in-Some.is known.value-it.ensures.value in
+    let first = ap (λ list. get_elem? list 0) (sym known.shape-else-len-eq0.ensures.value) ∙ known.element-value.is ∙ ap Some known.if-shape-end.is in
+    let copy = law tensor-copies.Tensor-impl-Clone-members.exact refl _ _ known.clone.ensures.value in
+    inr (x, known.slice.ensures.sliced x known.in-Ok.is, known.borrow-network.new, Ok at,
+      subst (specs.Runs network args.parameters.now false x known.borrow-network.new) known.in-Ok-network.is ran,
+      inl (it, (found, headed it.shape (args.end - args.start) first), ap Ok copy))
+
+pub output-returns-then-shape-end-clause-given : goal.output-returns-then-shape-end-clause-given-goal
+unfolding Shown
+output-returns-then-shape-end-clause-given g known =
+    let args = known.args in
+    let x = known.in-Ok.field-0 in
+    let network = g.N-Fn.post args.network.now in
+    let input = known.constant-input.ensures.value in
+    let ran = ran-on network args.parameters.now false x known.started-tape.result known.borrow-constant.new known.borrow-network.new
+      known.constant-input.result known.network.result known.started-tape.ensures.value (fed known.started-tape.result known.borrow-constant.new x input.1 input.2) input.0
+      known.network.ensures.value in
+    let at = known.in-Ok-network.field-0 in
+    let it = known.in-Some.field-0.now in
+    let found = subst (Shown known.borrow-network.new at) known.in-Some.is known.value-it.ensures.value in
+    let count = args.end - args.start in
+    let bad : (other : Tensor) → specs.Rowed known.borrow-network.new at count other → ⊥ = λ other rowed.
+      let same : it ≡ other = some-is (sym found ∙ rowed.0) in
+      let shape : it.shape ≡ count ∷ drop 1 other.shape = ap (λ it. it.shape) same ∙ rowed.1 in
+      elim known.after-if-len-eq0-2.branch [
+        | inl way ↦
+            let none = way.if-len-eq0.is in
+            let long = known.len.ensures.value ∙ ap length (known.shape.ensures.value ∙ shape) in
+            absurd (omega only (none, long))
+        | inr way ↦
+            let first = some-is (sym way.element-value.is ∙ ap (λ list. get_elem? list 0) (way.shape-else-len-eq0.ensures.value ∙ shape)) in
+            absurd (way.if-shape-end.is first)
+        ] in
+    inr (x, known.slice.ensures.sliced x known.in-Ok.is, known.borrow-network.new, Ok at,
+      subst (specs.Runs network args.parameters.now false x known.borrow-network.new) known.in-Ok-network.is ran, inr (bad, refl))
+
+-- ---- All rows
+
+ends-inside : (seen rows size : ℕ) → seen ≤ rows → layer_specs.batch_end seen rows size ≤ rows
+ends-inside seen rows size inside = go (ltb size (rows - seen)) refl
+  where
+    go : (b : Bool) → ltb size (rows - seen) ≡ b → cond b (seen + size) rows ≤ rows
+    go true is = let less : size < rows - seen = grind only is in omega only (less, inside)
+    go false is = omega
+
+-- The facts that stand before the loop: rows and a positive size.
+pub predict-loop-seen-init : goal.predict-loop-seen-init-goal
+predict-loop-seen-init g known =
+    let args = known.args in
+    let rows = known.element-value.value in
+    let piece = known.in-Ok.field-0 in
+    let some : 0 < length args.inputs.now.shape =
+      let test = known.if-len-eq0.is in let long = known.len.ensures.value ∙ ap length known.shape.ensures.value in omega only (test, long) in
+    let first = first-row args.inputs.now.shape known.shape-rows.result.now rows known.shape-rows.ensures.value known.element-value.is some in
+    let end = known.batch_end-seen.ensures.value in
+    record {
+      inside = subst (λ n. n ≤ rows) (sym end) (ends-inside 0 rows args.size omega);
+      pieces = (0, (piece, subst (specs.Outputs (g.N-Fn.post args.network.now) args.parameters.now args.inputs.now 0 known.batch_end-seen.result) known.in-Ok.is known.output.ensures.given
+        , end ∙ ap (λ n. layer_specs.batch_end 0 n args.size) first
+        , sym (all_equal same-number _ _ known.to_vec-tail.ensures.value ∙ known.index.ensures.value ∙ ap (drop 1) known.shape-2.ensures.value)
+        , all_equal same-number _ _ known.to_vec-values.ensures.value ∙ known.«data».ensures.value));
+    }
+
+pub predict-loop-seen-preserved : goal.predict-loop-seen-preserved-goal
+predict-loop-seen-preserved g known =
+    let args = known.args in
+    let rows = known.element-value.value in
+    let piece = known.in-Ok-output.field-0 in
+    let some : 0 < length args.inputs.now.shape =
+      let test = known.if-len-eq0.is in let long = known.len.ensures.value ∙ ap length known.shape.ensures.value in omega only (test, long) in
+    let first = first-row args.inputs.now.shape known.shape-rows.result.now rows known.shape-rows.ensures.value known.element-value.is some in
+    let end = known.batch_end-end.ensures.value in
+    let was = known.loop-seen.invariant.pieces in
+    let test = known.loop-seen-test.is in
+    let grown = known.extend_from_slice.ensures.value in
+    record {
+      inside = subst (λ n. n ≤ rows) (sym end) (ends-inside known.loop-seen.seen rows args.size (omega only test));
+      pieces = (suc was.0, (known.loop-seen.seen, known.loop-seen.values, piece, was.1, subst (λ n. known.loop-seen.seen < n) first test
+        , end ∙ ap (λ n. layer_specs.batch_end known.loop-seen.seen n args.size) first
+        , subst (specs.Outputs (g.N-Fn.post args.network.now) args.parameters.now args.inputs.now known.loop-seen.seen known.batch_end-end.result) known.in-Ok-output.is known.output-2.ensures.given
+        , sym (known.index-2.ensures.value ∙ ap (drop 1) known.shape-3.ensures.value) ∙ known.same.ensures.yes known.if-not-same.is ∙ known.deref.ensures.value
+        , grown.2 ∙ ap (λ list. known.loop-seen.values ++ list) (all_equal same-number _ _ grown.1 ∙ known.data-2.ensures.value)));
+    }
+
+pub predict-returns-in-Err-2-clause-predicted : goal.predict-returns-in-Err-2-clause-predicted-goal
+predict-returns-in-Err-2-clause-predicted g known =
+    let args = known.args in
+    let rows = known.element-value.value in
+    let some : 0 < length args.inputs.now.shape =
+      let test = known.if-len-eq0.is in let long = known.len.ensures.value ∙ ap length known.shape.ensures.value in omega only (test, long) in
+    let first = first-row args.inputs.now.shape known.shape-rows.result.now rows known.shape-rows.ensures.value known.element-value.is some in
+    let count = get_or args.inputs.now.shape 0 0 in
+    let big = known.if-size-eq0.is in
+    let more = known.if-rows-eq0.is in
+    let was = known.loop-seen.invariant.pieces in
+    let error = known.in-Err-output.field-0 in
+    let failed = subst (specs.Outputs (g.N-Fn.post args.network.now) args.parameters.now args.inputs.now known.loop-seen.seen known.batch_end-end.result) known.in-Err-output.is known.output-2.ensures.given in
+    inr (omega only big, omega only (more, first), inr (was.0, known.loop-seen.seen, known.to_vec-tail.result, known.loop-seen.values, was.1,
+      inl (subst (λ n. known.loop-seen.seen < n) first known.loop-seen-test.is, error
+        , subst (λ n. specs.Outputs (g.N-Fn.post args.network.now) args.parameters.now args.inputs.now known.loop-seen.seen n (Err error))
+            (known.batch_end-end.ensures.value ∙ ap (λ n. layer_specs.batch_end known.loop-seen.seen n args.size) first) failed
+        , refl)))
+
+pub predict-returns-then-not-same-clause-predicted : goal.predict-returns-then-not-same-clause-predicted-goal
+predict-returns-then-not-same-clause-predicted g known =
+    let args = known.args in
+    let rows = known.element-value.value in
+    let piece = known.in-Ok-output.field-0 in
+    let some : 0 < length args.inputs.now.shape =
+      let test = known.if-len-eq0.is in let long = known.len.ensures.value ∙ ap length known.shape.ensures.value in omega only (test, long) in
+    let first = first-row args.inputs.now.shape known.shape-rows.result.now rows known.shape-rows.ensures.value known.element-value.is some in
+    let big = known.if-size-eq0.is in
+    let more = known.if-rows-eq0.is in
+    let was = known.loop-seen.invariant.pieces in
+    let made = subst (specs.Outputs (g.N-Fn.post args.network.now) args.parameters.now args.inputs.now known.loop-seen.seen known.batch_end-end.result) known.in-Ok-output.is known.output-2.ensures.given in
+    inr (omega only big, omega only (more, first), inr (was.0, known.loop-seen.seen, known.to_vec-tail.result, known.loop-seen.values, was.1,
+      inr (inl (subst (λ n. known.loop-seen.seen < n) first known.loop-seen-test.is, piece
+        , subst (λ n. specs.Outputs (g.N-Fn.post args.network.now) args.parameters.now args.inputs.now known.loop-seen.seen n (Ok piece))
+            (known.batch_end-end.ensures.value ∙ ap (λ n. layer_specs.batch_end known.loop-seen.seen n args.size) first) made
+        , (λ same. known.same.ensures.no known.if-not-same.is
+            (known.index-2.ensures.value ∙ ap (drop 1) known.shape-3.ensures.value ∙ same ∙ sym known.deref.ensures.value))
+        , refl))))
+
+pub predict-returns-clause-predicted : goal.predict-returns-clause-predicted-goal
+predict-returns-clause-predicted g known =
+    let args = known.args in
+    let rows = known.element-value.value in
+    let tail = known.to_vec-tail.result in
+    let some : 0 < length args.inputs.now.shape =
+      let test = known.if-len-eq0.is in let long = known.len.ensures.value ∙ ap length known.shape.ensures.value in omega only (test, long) in
+    let first = first-row args.inputs.now.shape known.shape-rows.result.now rows known.shape-rows.ensures.value known.element-value.is some in
+    let big = known.if-size-eq0.is in
+    let more = known.if-rows-eq0.is in
+    let was = known.loop-seen.invariant.pieces in
+    let test = known.loop-seen-test.is in
+    let inside = known.loop-seen.invariant.inside in
+    let grown = known.extend_from_slice-2.ensures.value in
+    let shape : known.borrow-extend_from_slice-2.new ≡ get_or args.inputs.now.shape 0 0 ∷ tail =
+      grown.2 ∙ ap₂ (λ a b. a ++ b) (known.push.ensures.value ∙ ap₂ (λ (list : List ℕ) (n : ℕ). list ++ n ∷ []) known.new-shape.ensures.value first)
+        (all_equal same-number _ _ grown.1 ∙ known.deref-2.ensures.value) in
+    inr (omega only big, omega only (more, first), inr (was.0, known.loop-seen.seen, tail, known.loop-seen.values, was.1,
+      inr (inr (omega only (test, inside, first)
+        , subst (λ shape. tensor_specs.Told (tensor_specs.Unmade shape (length known.loop-seen.values)) known.new.result) shape known.new.ensures.told
+        , λ it is. let made = known.new.ensures.kept it is in (made.0 ∙ shape, made.1)))))

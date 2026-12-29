@@ -1,0 +1,492 @@
+//! Fits named parameters over shuffled epochs that can stop and start again.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use layers::{batch_end, mix, AdamModel, Epoch, Parameters};
+use saves::{put_counts, put_float, put_floats, put_size, put_text, Reader};
+use tapes::Tape;
+use tensors::{Error, Tensor};
+
+ghost { use Rattle.layers.specs as layer_specs };
+ghost { use Rattle.saves.specs as saves };
+ghost { use Rattle.saves.specs.Again as again };
+ghost { use Rattle.kernels.specs as kernel_specs };
+ghost { use Rattle.tensors.specs as tensor_specs };
+ghost { use Rattle.tensors.types as tensor_types };
+ghost { use Rattle.training.specs as specs };
+ghost { from Prim.Native.Nat use ◌-◌, ◌<◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from native.List use get_elem?, get_or, length };
+ghost { from std.Bool use false, true };
+ghost { from std.List use [], ◌∷◌, ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// The numbers below `count`, each one once, in an order that the seed gives.
+pub fn shuffled(count: usize, seed: u64) -> Vec<usize>
+    ensures value { result ≡ specs.shuffle count seed }
+    ensures once { specs.Once count result }
+{
+    let mut order = Vec::new();
+    while order.len() < count { order.push(order.len()); }
+    let mut state = seed;
+    let mut left = count;
+    while left > 1 {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let other = (mix(state) % left as u64) as usize;
+        left -= 1;
+        order.swap(left, other);
+    }
+    order
+}
+
+/// A tensor with these parts of the first axis, in this order. A part may be
+/// taken more than once.
+pub fn take_rows(table: &Tensor, rows: &[usize]) -> Result<Tensor, Error>
+    ensures taken { (it : _) → result ≡ Ok it → specs.Taken table.now rows.now it }
+    ensures told { tensor_specs.Told (specs.Untaken table.now.shape rows.now) result }
+{
+    let shape = table.shape();
+    if shape.len() == 0 { return Err(Error::Mismatch); }
+    let Some(width) = shapes::count(&shape[1..]) else { return Err(Error::Shape); };
+    let data = table.data();
+    let mut values: Vec<f64> = Vec::new();
+    let mut i = 0usize;
+    while i < rows.len() {
+        if rows[i] >= shape[0] { return Err(Error::Mismatch); }
+        let start = rows[i] * width;
+        values.extend_from_slice(&data[start..start + width]);
+        i += 1;
+    }
+    let mut out = Vec::new();
+    out.push(rows.len());
+    out.extend_from_slice(&shape[1..]);
+    Tensor::new(out, values)
+}
+
+/// How a call to `Fit::run` came to its end.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub enum Outcome {
+    /// All the epochs are done.
+    Complete,
+    /// `after` asked to stop, at the end of an epoch.
+    Stopped,
+    /// `step` asked to pause, with rows of the epoch left.
+    Paused,
+}
+
+/// How far training has come: the epochs that are done, and the place in the
+/// current one. The data and the model stay with the caller.
+#[derive(Clone, Debug, Drop)]
+pub struct Fit {
+    inputs: Vec<usize>,
+    targets: Vec<usize>,
+    size: usize,
+    seed: Option<u64>,
+    means: Vec<f64>,
+    seen: usize,
+    total: f64,
+    ghost paired: { layer_specs.PairedRows inputs targets size },
+    ghost inside: { seen ≤ get_or inputs 0 0 },
+}
+
+impl Fit {
+    /// Batches of `size` rows. With a seed, each epoch has the rows in an
+    /// order of its own. Without one, they stay in the order of the data.
+    pub fn new(inputs: &Tensor, targets: &Tensor, size: usize, seed: Option<u64>) -> Result<Self, Error>
+        ensures started {
+            (it : _) → result ≡ Ok it → (it.inputs ≡ inputs.now.shape) × (it.targets ≡ targets.now.shape) × (it.size ≡ size) × (it.seed ≡ seed)
+              × (it.means ≡ []) × (it.seen ≡ 0) × (it.total ≡ kernel_specs.none)
+        }
+        ensures told {
+            tensor_specs.Told (tensor_specs.Unless (layer_specs.PairedRows inputs.now.shape targets.now.shape size)
+              tensor_types.Mismatch tensor_specs.Passes) result
+        }
+    {
+        if let Err(error) = Epoch::new(inputs, targets, size) { return Err(error); }
+        Ok(Fit {
+            inputs: inputs.shape().to_vec(), targets: targets.shape().to_vec(), size, seed,
+            means: Vec::new(), seen: 0, total: 0.0,
+        })
+    }
+
+    /// The mean loss of each epoch that is done.
+    pub fn means(&self) -> &[f64]
+        ensures { result.now ≡ self.now.means }
+    { &self.means }
+
+    /// The rows of the current epoch whose losses are recorded.
+    pub fn seen(&self) -> usize
+        ensures { result ≡ self.now.seen }
+    { self.seen }
+
+    /// Train until `epochs` epochs are done, counting those of earlier calls.
+    ///
+    /// `step(state, first_row, inputs, targets)` learns from one batch. It
+    /// returns the mean loss, and whether to go on. `after(state, epoch, mean)`
+    /// runs at the end of each epoch and returns whether to go on.
+    ///
+    /// After an error, or a pause, another call goes on at the same place. An
+    /// epoch only counts as done once `after` has succeeded.
+    pub fn run<S, F, C>(&mut self, state: &mut S, inputs: &Tensor, targets: &Tensor, epochs: usize, step: &F, after: &C) -> Result<Outcome, Error>
+    where
+        F: Fn<0>(&mut S, usize, Tensor, Tensor) -> Result<(f64, bool), Error>,
+        C: Fn<0>(&mut S, usize, f64) -> Result<bool, Error>,
+        requires accepts { (args : _) → F-Fn.pre step.now args }
+        requires never_panics { (call : _) (it : _) (args : _) → F-Fn.call-allows call it args panic → ⊥ }
+        requires accepts_after { (args : _) → C-Fn.pre after.now args }
+        requires never_panics_after { (call : _) (it : _) (args : _) → C-Fn.call-allows call it args panic → ⊥ }
+        ensures fitted {
+            specs.Fitted (F-Fn.post step.now) (C-Fn.post after.now) inputs.now targets.now epochs
+              self.old self.new state.old state.new result
+        }
+    {
+        while self.means.len() < epochs {
+            match self.pass(state, inputs, targets, step, after) {
+                Ok(Outcome::Complete) => {}
+                other => return other,
+            }
+        }
+        Ok(Outcome::Complete)
+    }
+
+    // One epoch, or the rest of it.
+    fn pass<S, F, C>(&mut self, state: &mut S, inputs: &Tensor, targets: &Tensor, step: &F, after: &C) -> Result<Outcome, Error>
+    where
+        F: Fn<0>(&mut S, usize, Tensor, Tensor) -> Result<(f64, bool), Error>,
+        C: Fn<0>(&mut S, usize, f64) -> Result<bool, Error>,
+        requires accepts { (args : _) → F-Fn.pre step.now args }
+        requires never_panics { (call : _) (it : _) (args : _) → F-Fn.call-allows call it args panic → ⊥ }
+        requires accepts_after { (args : _) → C-Fn.pre after.now args }
+        requires never_panics_after { (call : _) (it : _) (args : _) → C-Fn.call-allows call it args panic → ⊥ }
+        ensures passed {
+            specs.Pass (F-Fn.post step.now) (C-Fn.post after.now) inputs.now targets.now self.old self.new state.old state.new result
+        }
+    {
+        if !same(inputs.shape(), &self.inputs) || !same(targets.shape(), &self.targets) { return Err(Error::Mismatch); }
+        let Some(seed) = self.seed else { return self.cover(state, inputs, targets, step, after); };
+        let order = shuffled(self.inputs[0], mix(seed.wrapping_add(self.means.len() as u64)));
+        let x = match take_rows(inputs, &order) { Ok(it) => it, Err(error) => return Err(error) };
+        let y = match take_rows(targets, &order) { Ok(it) => it, Err(error) => return Err(error) };
+        self.cover(state, &x, &y, step, after)
+    }
+
+    // The same, with the rows already in order.
+    fn cover<S, F, C>(&mut self, state: &mut S, inputs: &Tensor, targets: &Tensor, step: &F, after: &C) -> Result<Outcome, Error>
+    where
+        F: Fn<0>(&mut S, usize, Tensor, Tensor) -> Result<(f64, bool), Error>,
+        C: Fn<0>(&mut S, usize, f64) -> Result<bool, Error>,
+        requires accepts { (args : _) → F-Fn.pre step.now args }
+        requires never_panics { (call : _) (it : _) (args : _) → F-Fn.call-allows call it args panic → ⊥ }
+        requires accepts_after { (args : _) → C-Fn.pre after.now args }
+        requires never_panics_after { (call : _) (it : _) (args : _) → C-Fn.call-allows call it args panic → ⊥ }
+        requires paired { layer_specs.PairedRows inputs.now.shape targets.now.shape self.old.size }
+        requires inside { self.old.seen ≤ get_or inputs.now.shape 0 0 }
+        requires rows { get_or inputs.now.shape 0 0 ≡ get_or self.old.inputs 0 0 }
+        ensures covered {
+            specs.Covers (F-Fn.post step.now) (C-Fn.post after.now) inputs.now targets.now self.old self.new state.old state.new result
+        }
+    {
+        let mut epoch = match Epoch::at(inputs, targets, self.size, self.seen, self.total) { Ok(it) => it, Err(_) => unreachable!() };
+        let ran = epoch.run(state, step);
+        self.seen = epoch.seen();
+        self.total = epoch.total();
+        let mean = match ran {
+            Ok(Some(it)) => it,
+            Ok(None) => return Ok(Outcome::Paused),
+            Err(error) => return Err(error),
+        };
+        let again = match after(state, self.means.len(), mean) { Ok(it) => it, Err(error) => return Err(error) };
+        self.means.push(mean);
+        self.seen = 0;
+        self.total = 0.0;
+        Ok(if again { Outcome::Complete } else { Outcome::Stopped })
+    }
+
+    fn save(&self, bytes: &mut Vec<u8>)
+        ensures written { bytes.new ≡ bytes.old ++ specs.fit_bytes self.now }
+        ensures whole { specs.Sayable self.now }
+    {
+        put_counts(bytes, &self.inputs);
+        put_counts(bytes, &self.targets);
+        put_size(bytes, self.size);
+        match self.seed {
+            None => put_counts(bytes, &[]),
+            Some(seed) => put_counts(bytes, &[seed as usize]),
+        }
+        put_floats(bytes, &self.means);
+        put_size(bytes, self.seen);
+        put_float(bytes, self.total);
+    }
+
+    fn load(from: &mut Reader<'_>) -> Option<Self>
+        ensures told { saves.Reads result (specs.next_fit from.old.left.now) from.new.left.now }
+    {
+        let Some(inputs) = from.counts() else { return None; };
+        let Some(targets) = from.counts() else { return None; };
+        let Some(size) = from.size() else { return None; };
+        let Some(seeds) = from.counts() else { return None; };
+        let Some(means) = from.floats() else { return None; };
+        let Some(seen) = from.size() else { return None; };
+        let Some(total) = from.float() else { return None; };
+        if !sound(first(&inputs), first(&targets), size, seeds.len(), seen) { return None; }
+        let seed = seed_of(&seeds);
+        Some(Fit { inputs, targets, size, seed, means, seen, total })
+    }
+}
+
+// The first of the counts, and zero if there is none.
+fn first(counts: &[usize]) -> usize
+    ensures { result ≡ get_or counts.now 0 0 }
+{
+    if counts.len() == 0 { return 0; }
+    counts[0]
+}
+
+fn seed_of(seeds: &[usize]) -> Option<u64>
+    ensures { result ≡ specs.seed_of seeds.now }
+{
+    if seeds.len() == 0 { return None; }
+    Some(seeds[0] as u64)
+}
+
+fn sound(rows: usize, others: usize, size: usize, seeds: usize, seen: usize) -> bool
+    ensures { result ≡ specs.sound rows others size seeds seen }
+{
+    if seeds >= 2 || size == 0 { return false; }
+    if rows == 0 || others != rows { return false; }
+    seen <= rows
+}
+
+fn same(a: &[usize], b: &[usize]) -> bool
+    ensures yes { result ≡ true → a.now ≡ b.now }
+    ensures no { result ≡ false → a.now ≡ b.now → ⊥ }
+{
+    if a.len() != b.len() { return false; }
+    let mut i = 0usize;
+    while i < a.len() {
+        if a[i] != b[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+/// All that is needed to go on with training after a restart: the model with
+/// its Adam histories, how far it has come, and bytes of the caller's own, such
+/// as the best score so far.
+#[derive(Clone, Debug, Drop)]
+pub struct Snapshot {
+    pub model: AdamModel,
+    pub fit: Fit,
+    pub note: Vec<u8>,
+}
+
+impl Snapshot {
+    /// Bytes to keep in a file. They hold every number bit for bit.
+    pub fn to_bytes(&self) -> Vec<u8>
+        ensures written { result ≡ specs.snapshot_bytes self.now }
+        /// `from_bytes` gives the same back. The one condition is about
+        /// parameters without cells whose other axes overflow.
+        ensures again { layer_specs.Counted self.now.model → specs.loaded result ≡ Some self.now }
+    {
+        let mut bytes = vec![b'R', b'T', b'R', b'1'];
+        self.fit.save(&mut bytes);
+        put_text(&mut bytes, &self.note);
+        self.model.save(&mut bytes);
+        bytes
+    }
+
+    /// Read back what `to_bytes` wrote. Any other bytes give `Error::Mismatch`.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error>
+        ensures loaded { (it : _) → result ≡ Ok it → specs.loaded bytes.now ≡ Some it }
+        ensures refused { (error : _) → result ≡ Err error → (error ≡ tensor_types.Mismatch) × (specs.loaded bytes.now ≡ None) }
+    {
+        let mut from = Reader::new(bytes);
+        if !from.expect(&[b'R', b'T', b'R', b'1']) { return Err(Error::Mismatch); }
+        match Snapshot::load(&mut from) {
+            Some(it) => if from.finished() { Ok(it) } else { Err(Error::Mismatch) },
+            None => Err(Error::Mismatch),
+        }
+    }
+
+    fn load(from: &mut Reader<'_>) -> Option<Self>
+        ensures told { saves.Reads result (specs.next_snapshot from.old.left.now) from.new.left.now }
+    {
+        let Some(fit) = Fit::load(from) else { return None; };
+        let Some(note) = from.text() else { return None; };
+        let Some(model) = AdamModel::load(from) else { return None; };
+        Some(Snapshot { model, fit, note })
+    }
+}
+
+/// Finds parameters on the tape of a network by their names.
+#[derive(Clone, Copy, Drop)]
+pub struct Places<'a> {
+    parameters: &'a Parameters,
+}
+
+impl<'a> Places<'a> {
+    /// The place of this parameter. `Error::Mismatch` if there is none.
+    pub fn of(&self, name: &[u8]) -> Result<usize, Error>
+        ensures found { (at : _) → result ≡ Ok at → layer_specs.AtName self.now.parameters.now.entries name.now at }
+        ensures missing { (error : _) → result ≡ Err error → (error ≡ tensor_types.Mismatch) × layer_specs.Absent self.now.parameters.now.entries name.now }
+    {
+        match self.parameters.index(name) { Some(it) => Ok(it), None => Err(Error::Mismatch) }
+    }
+}
+
+// A tape that starts with the parameters. Only learning needs their gradients.
+fn started(parameters: &Parameters, learns: bool) -> Tape
+    ensures { result ≡ specs.begun parameters.now learns }
+{
+    let mut tape = Tape::new();
+    let mut i = 0usize;
+    while i < parameters.len() {
+        let Some((_, it)) = parameters.entry(i) else { unreachable!() };
+        let _ = if learns { tape.input(it.clone()) } else { tape.constant(it.clone()) };
+        i += 1;
+    }
+    tape
+}
+
+// Record the network and then its loss. Returns the tape and where the loss is.
+fn graded<N, L>(parameters: &Parameters, learns: bool, x: Tensor, y: Tensor, network: &N, loss: &L) -> Result<(Tape, usize, f64), Error>
+where
+    N: Fn<0>(&mut Tape, Places<'_>, usize) -> Result<usize, Error>,
+    L: Fn<0>(&mut Tape, usize, usize) -> Result<usize, Error>,
+    requires accepts { (args : _) → N-Fn.pre network.now args }
+    requires never_panics { (call : _) (it : _) (args : _) → N-Fn.call-allows call it args panic → ⊥ }
+    requires accepts_loss { (args : _) → L-Fn.pre loss.now args }
+    requires never_panics_loss { (call : _) (it : _) (args : _) → L-Fn.call-allows call it args panic → ⊥ }
+    ensures graded { specs.Grades (N-Fn.post network.now) (L-Fn.post loss.now) parameters.now learns «x» «y» result }
+{
+    let mut tape = started(parameters, learns);
+    let input = tape.constant(x);
+    let output = match network(&mut tape, Places { parameters }, input) { Ok(it) => it, Err(error) => return Err(error) };
+    let want = tape.constant(y);
+    let at = match loss(&mut tape, output, want) { Ok(it) => it, Err(error) => return Err(error) };
+    let mean = match tape.value(at) { Some(it) => if it.data().len() == 1 { it.data()[0] } else { return Err(Error::Mismatch) }, None => return Err(Error::Mismatch) };
+    Ok((tape, at, mean))
+}
+
+/// Learn from one batch with Adam and return its loss before the update.
+///
+/// `network(tape, places, input)` records the network and returns the place of
+/// its output. `loss(tape, output, targets)` records the loss, one cell, and
+/// returns its place. On error the model doesn't change.
+pub fn learn<N, L>(model: &mut AdamModel, x: Tensor, y: Tensor, network: &N, loss: &L, threads: usize) -> Result<f64, Error>
+where
+    N: Fn<0>(&mut Tape, Places<'_>, usize) -> Result<usize, Error>,
+    L: Fn<0>(&mut Tape, usize, usize) -> Result<usize, Error>,
+    requires accepts { (args : _) → N-Fn.pre network.now args }
+    requires never_panics { (call : _) (it : _) (args : _) → N-Fn.call-allows call it args panic → ⊥ }
+    requires accepts_loss { (args : _) → L-Fn.pre loss.now args }
+    requires never_panics_loss { (call : _) (it : _) (args : _) → L-Fn.call-allows call it args panic → ⊥ }
+    ensures learned { specs.Learns (N-Fn.post network.now) (L-Fn.post loss.now) model.old model.new «x» «y» result }
+{
+    let (tape, at, mean) = match graded(model.parameters(), true, x, y, network, loss) { Ok(it) => it, Err(error) => return Err(error) };
+    let changes = match tape.backward(at, threads) { Ok(it) => it, Err(error) => return Err(error) };
+    if let Err(error) = model.follow(&changes, threads) { return Err(error); }
+    Ok(mean)
+}
+
+/// Like `learn`, but take `rate` times the gradient off each parameter.
+pub fn learn_by_descent<N, L>(parameters: &mut Parameters, rate: f64, x: Tensor, y: Tensor, network: &N, loss: &L, threads: usize) -> Result<f64, Error>
+where
+    N: Fn<0>(&mut Tape, Places<'_>, usize) -> Result<usize, Error>,
+    L: Fn<0>(&mut Tape, usize, usize) -> Result<usize, Error>,
+    requires accepts { (args : _) → N-Fn.pre network.now args }
+    requires never_panics { (call : _) (it : _) (args : _) → N-Fn.call-allows call it args panic → ⊥ }
+    requires accepts_loss { (args : _) → L-Fn.pre loss.now args }
+    requires never_panics_loss { (call : _) (it : _) (args : _) → L-Fn.call-allows call it args panic → ⊥ }
+    ensures learned { specs.LearnsByDescent (N-Fn.post network.now) (L-Fn.post loss.now) rate parameters.old parameters.new «x» «y» result }
+{
+    let (tape, at, mean) = match graded(parameters, true, x, y, network, loss) { Ok(it) => it, Err(error) => return Err(error) };
+    let changes = match tape.backward(at, threads) { Ok(it) => it, Err(error) => return Err(error) };
+    if let Err(error) = parameters.descend(&changes, rate, threads) { return Err(error); }
+    Ok(mean)
+}
+
+/// The mean loss over all rows, in batches of `size`, without learning.
+pub fn evaluate<N, L>(parameters: &Parameters, inputs: &Tensor, targets: &Tensor, size: usize, network: &N, loss: &L) -> Result<f64, Error>
+where
+    N: Fn<0>(&mut Tape, Places<'_>, usize) -> Result<usize, Error>,
+    L: Fn<0>(&mut Tape, usize, usize) -> Result<usize, Error>,
+    requires accepts { (args : _) → N-Fn.pre network.now args }
+    requires never_panics { (call : _) (it : _) (args : _) → N-Fn.call-allows call it args panic → ⊥ }
+    requires accepts_loss { (args : _) → L-Fn.pre loss.now args }
+    requires never_panics_loss { (call : _) (it : _) (args : _) → L-Fn.call-allows call it args panic → ⊥ }
+    ensures evaluated { specs.Evaluates (N-Fn.post network.now) (L-Fn.post loss.now) parameters.now inputs.now targets.now size result }
+{
+    let mut epoch = match Epoch::new(inputs, targets, size) { Ok(it) => it, Err(error) => return Err(error) };
+    let rows = inputs.shape()[0];
+    while epoch.seen() < rows {
+        if let Err(error) = grade_batch(&mut epoch, parameters, network, loss) { return Err(error); }
+    }
+    let Ok(mean) = epoch.mean() else { unreachable!() };
+    Ok(mean)
+}
+
+fn grade_batch<N, L>(epoch: &mut Epoch<'_>, parameters: &Parameters, network: &N, loss: &L) -> Result<(), Error>
+where
+    N: Fn<0>(&mut Tape, Places<'_>, usize) -> Result<usize, Error>,
+    L: Fn<0>(&mut Tape, usize, usize) -> Result<usize, Error>,
+    requires pending { epoch.old.seen < epoch.old.rows }
+    requires accepts { (args : _) → N-Fn.pre network.now args }
+    requires never_panics { (call : _) (it : _) (args : _) → N-Fn.call-allows call it args panic → ⊥ }
+    requires accepts_loss { (args : _) → L-Fn.pre loss.now args }
+    requires never_panics_loss { (call : _) (it : _) (args : _) → L-Fn.call-allows call it args panic → ⊥ }
+    ensures visited {
+        specs.GradesBatch (N-Fn.post network.now) (L-Fn.post loss.now) parameters.now epoch.old epoch.new result
+    }
+{
+    let pair = match epoch.batch() { Ok(it) => it, Err(error) => return Err(error) };
+    let Some((x, y)) = pair else { unreachable!() };
+    let (_, _, mean) = match graded(parameters, false, x, y, network, loss) { Ok(it) => it, Err(error) => return Err(error) };
+    epoch.record(mean)
+}
+
+/// The network's output for all rows, `size` of them at a time. The output of
+/// a batch must have one row for each of its rows, and the same other axes.
+pub fn predict<N>(parameters: &Parameters, inputs: &Tensor, size: usize, network: &N) -> Result<Tensor, Error>
+where
+    N: Fn<0>(&mut Tape, Places<'_>, usize) -> Result<usize, Error>,
+    requires accepts { (args : _) → N-Fn.pre network.now args }
+    requires never_panics { (call : _) (it : _) (args : _) → N-Fn.call-allows call it args panic → ⊥ }
+    ensures predicted { specs.Predicts (N-Fn.post network.now) parameters.now inputs.now size result }
+{
+    if size == 0 || inputs.shape().len() == 0 { return Err(Error::Mismatch); }
+    let rows = inputs.shape()[0];
+    if rows == 0 { return Err(Error::Mismatch); }
+    let mut seen = batch_end(0, rows, size);
+    let first = match output(parameters, inputs, 0, seen, network) { Ok(it) => it, Err(error) => return Err(error) };
+    let tail = first.shape()[1..].to_vec();
+    let mut values = first.data().to_vec();
+    while seen < rows {
+        let end = batch_end(seen, rows, size);
+        let next = match output(parameters, inputs, seen, end, network) { Ok(it) => it, Err(error) => return Err(error) };
+        if !same(&next.shape()[1..], &tail) { return Err(Error::Mismatch); }
+        values.extend_from_slice(next.data());
+        seen = end;
+    }
+    let mut shape = Vec::new();
+    shape.push(rows);
+    shape.extend_from_slice(&tail);
+    Tensor::new(shape, values)
+}
+
+fn output<N>(parameters: &Parameters, inputs: &Tensor, start: usize, end: usize, network: &N) -> Result<Tensor, Error>
+where
+    N: Fn<0>(&mut Tape, Places<'_>, usize) -> Result<usize, Error>,
+    requires accepts { (args : _) → N-Fn.pre network.now args }
+    requires never_panics { (call : _) (it : _) (args : _) → N-Fn.call-allows call it args panic → ⊥ }
+    ensures given { specs.Outputs (N-Fn.post network.now) parameters.now inputs.now start end result }
+{
+    let x = match inputs.slice(0, start, end, 1) { Ok(it) => it, Err(error) => return Err(error) };
+    let mut tape = started(parameters, false);
+    let input = tape.constant(x);
+    let at = match network(&mut tape, Places { parameters }, input) { Ok(it) => it, Err(error) => return Err(error) };
+    let Some(it) = tape.value(at) else { return Err(Error::Mismatch); };
+    if it.shape().len() == 0 || it.shape()[0] != end - start { return Err(Error::Mismatch); }
+    Ok(it.clone())
+}

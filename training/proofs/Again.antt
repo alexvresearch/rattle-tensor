@@ -1,0 +1,168 @@
+-- Saved training reads back as the same, and an epoch keeps its rows.
+mod Again where
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Numbers.F64 use to_bits
+from Rattle.layers.specs use Callback, model_bytes, next_model, Ran, Visit, Visits
+from Rattle.layers.types use AdamModel, Epoch
+use Rattle.saves.specs as saves
+from Rattle.saves.specs.Again use counts-again, exact-again, float-again, floats-again, size-again, Small, text-again
+from Rattle.tensors.types use Error
+from Rattle.training.specs use Sayable, fit_bytes, loaded, next_fit, next_snapshot, parts_bytes, seed_of, seeds, snapshot_bytes, snapshot_tag, sound, whole_file
+from Rattle.training.types use Fit, Snapshot
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from RattleIeee.Float use Float
+from native.Bool use eqb, eqb-eq-true_iff, ltb
+from native.List use get_or, length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- ---- Rows of an epoch
+
+visit-rows : {S : Type 0} (post : Callback S) (old new : Epoch) (before after : S) (result : Result Bool Error)
+    → Visit post old new before after result → new.rows ≡ old.rows
+visit-rows post old new before after result (_, inl (_, _, same, _, _)) = ap (λ it. it.rows) same
+visit-rows post old new before after result (_, inr (_, _, _, inl (_, _, same, _))) = ap (λ it. it.rows) same
+visit-rows post old new before after result (_, inr (_, _, _, inr (_, _, _, inl (recorded, _)))) = recorded.2
+visit-rows post old new before after result (_, inr (_, _, _, inr (_, _, _, inr (_, _, _, _, rows, _, _, _, _)))) = rows
+
+pub visits-rows : {S : Type 0} (post : Callback S) (count : ℕ) (old new : Epoch) (before after : S) → Visits post count old new before after → new.rows ≡ old.rows
+visits-rows post zero old new before after (same, _) = ap (λ it. it.rows) same
+visits-rows post (suc count) old new before after (mid, state, again, visits, visit, _) =
+    visit-rows post mid new state after (Ok again) visit ∙ visits-rows post count old mid before state visits
+
+pub ran-rows : {S : Type 0} (post : Callback S) (old new : Epoch) (before after : S) (result : Result (Option Float) Error)
+    → Ran post old new before after result → new.rows ≡ old.rows
+ran-rows post old new before after result (count, inl (visits, _, _, _, _)) = visits-rows post count old new before after visits
+ran-rows post old new before after result (count, inr (mid, state, visits, inl (visit, _, _))) =
+    visit-rows post mid new state after (Ok false) visit ∙ visits-rows post count old mid before state visits
+ran-rows post old new before after result (count, inr (mid, state, visits, inr (error, visit, _))) =
+    visit-rows post mid new state after (Err error) visit ∙ visits-rows post count old mid before state visits
+
+-- ---- Bytes
+
+both : (a b : Bool) → a ≡ true → b ≡ true → a && b ≡ true
+both a b one two = ap₂ (λ a b. a && b) one two
+
+seed-again : (seed : Option ℕ) → seed_of (seeds seed) ≡ seed
+seed-again None = refl
+seed-again (Some seed) = refl
+
+pub seeds-short : (seed : Option ℕ) → length (seeds seed) < 2
+seeds-short None = omega
+seeds-short (Some seed) = omega
+
+pub sound-yes : (rows others size seeds seen : ℕ) → seeds < 2 → 0 < size → 0 < rows → others ≡ rows → seen ≤ rows → sound rows others size seeds seen ≡ true
+sound-yes rows others size seeds seen few some more same inside =
+    both (ltb seeds 2) (ltb 0 size && (ltb 0 rows && (eqb others rows && ltb seen (suc rows)))) (grind only few)
+      (both (ltb 0 size) (ltb 0 rows && (eqb others rows && ltb seen (suc rows))) (grind only some)
+        (both (ltb 0 rows) (eqb others rows && ltb seen (suc rows)) (grind only more)
+          (both (eqb others rows) (ltb seen (suc rows)) ((eqb-eq-true_iff others rows).1 same) (grind only inside))))
+
+first-of : (a b : Bool) → a && b ≡ true → a ≡ true
+first-of true b is = refl
+first-of false b is = is
+
+second-of : (a b : Bool) → a && b ≡ true → b ≡ true
+second-of true b is = is
+second-of false b is = absurd (grind only is)
+
+pub sound-means : (rows others size seeds seen : ℕ) → sound rows others size seeds seen ≡ true
+    → (0 < size) × (0 < rows) × (others ≡ rows) × (seen ≤ rows)
+sound-means rows others size seeds seen is =
+    let last = ltb seen (suc rows) in
+    let after-rows = eqb others rows && last in
+    let after-size = ltb 0 rows && after-rows in
+    let after-seeds = ltb 0 size && after-size in
+    let one = second-of (ltb seeds 2) after-seeds is in
+    let two = second-of (ltb 0 size) after-size one in
+    let three = second-of (ltb 0 rows) after-rows two in
+    let some = first-of (ltb 0 size) after-size one in
+    let more = first-of (ltb 0 rows) after-rows two in
+    let inside = second-of (eqb others rows) last three in
+    (grind only some, grind only more, (eqb-eq-true_iff others rows).0 (first-of (eqb others rows) last three), grind only inside)
+
+pub has-first : (list : List ℕ) → 0 < get_or list 0 0 → 0 < length list
+has-first [] some = absurd (omega only some)
+has-first (_ ∷ _) some = omega
+
+-- The parts of a `Fit`, read one after the other.
+pub reads-fit : (left a b c d e f g : List ℕ) (inputs targets : List ℕ) (size : ℕ) (seeds : List ℕ) (means : List Float) (seen : ℕ) (total : Float) (fine : Bool)
+    → saves.next_counts left ≡ Some (inputs, a)
+    → saves.next_counts a ≡ Some (targets, b)
+    → saves.next_size b ≡ Some (size, c)
+    → saves.next_counts c ≡ Some (seeds, d)
+    → saves.next_floats d ≡ Some (means, e)
+    → saves.next_size e ≡ Some (seen, f)
+    → saves.next_float f ≡ Some (total, g)
+    → sound (get_or inputs 0 0) (get_or targets 0 0) size (length seeds) seen ≡ fine
+    → next_fit left ≡ cond fine (Some (record { inputs = inputs; targets = targets; size = size; seed = seed_of seeds; means = means; seen = seen; total = total; }, g)) None
+reads-fit left a b c d e f g inputs targets size seeds means seen total fine one two three four five six seven good =
+    ap (λ read. saves.and_then {B = Fit × List ℕ} read (λ inputs. saves.and_then (saves.next_counts inputs.1) (λ targets. saves.and_then (saves.next_size targets.1) (λ size. saves.and_then (saves.next_counts size.1) (λ seeds. saves.and_then (saves.next_floats seeds.1) (λ means. saves.and_then (saves.next_size means.1) (λ seen. made inputs.0 targets.0 size.0 seeds.0 means.0 seen.0 (saves.next_float seen.1)))))))) one
+      ∙ ap (λ read. saves.and_then {B = Fit × List ℕ} read (λ targets. saves.and_then (saves.next_size targets.1) (λ size. saves.and_then (saves.next_counts size.1) (λ seeds. saves.and_then (saves.next_floats seeds.1) (λ means. saves.and_then (saves.next_size means.1) (λ seen. made inputs targets.0 size.0 seeds.0 means.0 seen.0 (saves.next_float seen.1))))))) two
+      ∙ ap (λ read. saves.and_then {B = Fit × List ℕ} read (λ size. saves.and_then (saves.next_counts size.1) (λ seeds. saves.and_then (saves.next_floats seeds.1) (λ means. saves.and_then (saves.next_size means.1) (λ seen. made inputs targets size.0 seeds.0 means.0 seen.0 (saves.next_float seen.1)))))) three
+      ∙ ap (λ read. saves.and_then {B = Fit × List ℕ} read (λ seeds. saves.and_then (saves.next_floats seeds.1) (λ means. saves.and_then (saves.next_size means.1) (λ seen. made inputs targets size seeds.0 means.0 seen.0 (saves.next_float seen.1))))) four
+      ∙ ap (λ read. saves.and_then {B = Fit × List ℕ} read (λ means. saves.and_then (saves.next_size means.1) (λ seen. made inputs targets size seeds means.0 seen.0 (saves.next_float seen.1)))) five
+      ∙ ap (λ read. saves.and_then {B = Fit × List ℕ} read (λ seen. made inputs targets size seeds means seen.0 (saves.next_float seen.1))) six
+      ∙ ap (made inputs targets size seeds means seen) seven
+      ∙ ap (λ fine. cond fine (Some (record { inputs = inputs; targets = targets; size = size; seed = seed_of seeds; means = means; seen = seen; total = total; }, g)) None) good
+  where
+    made : List ℕ → List ℕ → ℕ → List ℕ → List Float → ℕ → saves.Parsed Float → saves.Parsed Fit
+    made inputs targets size seeds means seen read = saves.and_then read (λ total.
+      cond (sound (get_or inputs 0 0) (get_or targets 0 0) size (length seeds) seen)
+        (Some (record { inputs = inputs; targets = targets; size = size; seed = seed_of seeds; means = means; seen = seen; total = total.0; }, total.1)) None)
+
+pub fit-again : (it : Fit) (rest : List ℕ) → Sayable it → next_fit (fit_bytes it ++ rest) ≡ Some (it, rest)
+fit-again it rest (long-in, inputs, long-out, targets, size, seed, long-means, means, seen, total, fine) =
+    ap next_fit joined
+      ∙ reads-fit (a ++ six) six five four three two one rest it.inputs it.targets it.size (seeds it.seed) it.means it.seen it.total true
+          (counts-again it.inputs six long-in inputs) (counts-again it.targets five long-out targets) (size-again it.size four size)
+          (counts-again (seeds it.seed) three (let few = seeds-short it.seed in omega only few) seed) (floats-again it.means two long-means means)
+          (size-again it.seen one seen) (float-again it.total rest total) fine
+      ∙ ap (λ seed. Some (record { inputs = it.inputs; targets = it.targets; size = it.size; seed = seed; means = it.means; seen = it.seen; total = it.total; }, rest))
+          (seed-again it.seed)
+  where
+    a : List ℕ
+    a = saves.counts_bytes it.inputs
+    b : List ℕ
+    b = saves.counts_bytes it.targets
+    c : List ℕ
+    c = saves.word it.size
+    d : List ℕ
+    d = saves.counts_bytes (seeds it.seed)
+    e : List ℕ
+    e = saves.floats_bytes it.means
+    f : List ℕ
+    f = saves.word it.seen
+    g : List ℕ
+    g = saves.word (to_bits it.total)
+    one : List ℕ
+    one = g ++ rest
+    two : List ℕ
+    two = f ++ one
+    three : List ℕ
+    three = e ++ two
+    four : List ℕ
+    four = d ++ three
+    five : List ℕ
+    five = c ++ four
+    six : List ℕ
+    six = b ++ five
+    joined : fit_bytes it ++ rest ≡ a ++ six
+    joined =
+        append_assoc a (b ++ (c ++ (d ++ (e ++ (f ++ g))))) rest ∙ ap (λ it. a ++ it) (append_assoc b (c ++ (d ++ (e ++ (f ++ g)))) rest
+          ∙ ap (λ it. b ++ it) (append_assoc c (d ++ (e ++ (f ++ g))) rest ∙ ap (λ it. c ++ it) (append_assoc d (e ++ (f ++ g)) rest
+            ∙ ap (λ it. d ++ it) (append_assoc e (f ++ g) rest ∙ ap (λ it. e ++ it) (append_assoc f g rest)))))
+
+pub snapshot-again : (it : Snapshot) → Sayable it.fit → Small (length it.note) → next_model (model_bytes it.model) ≡ Some (it.model, [])
+    → loaded (snapshot_bytes it) ≡ Some it
+snapshot-again it fit note model =
+    let last = saves.text_bytes it.note ++ model_bytes it.model in
+    ap (λ left. saves.and_then left (λ left. whole_file (next_snapshot left))) (exact-again snapshot_tag (parts_bytes it))
+      ∙ ap (λ read. whole_file (saves.and_then {B = Snapshot × List ℕ} read (λ fit. saves.and_then (saves.next_text fit.1) (λ note. saves.and_then (next_model note.1) (λ model.
+          Some (record { model = model.0; fit = fit.0; note = note.0; }, model.1)))))) (fit-again it.fit last fit)
+      ∙ ap (λ read. whole_file (saves.and_then {B = Snapshot × List ℕ} read (λ note. saves.and_then (next_model note.1) (λ model.
+          Some (record { model = model.0; fit = it.fit; note = note.0; }, model.1))))) (text-again it.note (model_bytes it.model) note)
+      ∙ ap (λ read. whole_file (saves.and_then {B = Snapshot × List ℕ} read (λ model.
+          Some (record { model = model.0; fit = it.fit; note = it.note; }, model.1)))) model

@@ -389,6 +389,8 @@ saves them together and restores them after replacing both.
 | `model.insert(name, tensor)` | Register a new name. An empty or duplicate name gives `Error::Mismatch`. |
 | `model.get(name)` | A borrowed tensor, or `None` for an unknown name |
 | `model.replace(name, tensor)` | Update one parameter. The name must exist and the entire shape must match, even if the cell counts agree. |
+| `model.index(name)`, `model.entry(i)`, `model.len()` | The place of a name, the name and tensor at a place, and how many there are |
+| `model.descend(&changes, rate, threads)` | Take `rate` times each gradient off the parameter at the same place. `changes` is what `Tape::backward` returns for a tape that starts with the parameters. `AdamModel::follow` does the same with Adam. |
 | `model.clone()` | An independent in-memory copy of all names and tensors |
 | `model.restore(saved)` | Consume a snapshot. Check both sets of names and all shapes before replacing any tensor. Registration order can differ. |
 
@@ -477,9 +479,9 @@ both the epoch and model unchanged. Parameter registration order may differ.
 
 The checkpoint restores the saved learning rates, both moment estimates
 and the two accumulated decay factors used for Adam's bias correction.
-It contains no dataset, random generator, shuffle order or other callback
-state. Equal shapes cannot detect changed data. Keep any such state
-separately.
+It contains no dataset, shuffle order or other callback state. Equal shapes
+cannot detect changed data. A [`Snapshot`](#training-loops-main) also keeps the
+shuffle order and a note of your own.
 
 ### Checkpoint files
 
@@ -505,6 +507,48 @@ bytes with the lowest first. A list or a name starts with its length.
 | Shapes | The shape of the inputs, then of the targets |
 | Model | The number of parameters, then each one |
 | One parameter | Name, shape, values, rate, both decay factors, both moments |
+
+## Training loops (main)
+
+[The example](examples/training_loop.rt) trains a small network over shuffled
+rows, scores held-out rows after each epoch, keeps the best weights, saves to a
+file, goes on from it and stops early.
+
+| Call | Result |
+| --- | --- |
+| `Fit::new(&inputs, &targets, size, seed)` | Training in batches of `size` rows. With `Some(seed)`, each epoch has its own order. With `None`, the rows stay in order. |
+| `fit.run(&mut state, &inputs, &targets, epochs, &step, &after)` | Train until `epochs` epochs are done, counting earlier calls. |
+| `fit.means()`, `fit.seen()` | The mean loss of each finished epoch, and the rows done in the current one. |
+| `learn(&mut model, x, y, &network, &loss, threads)` | One Adam step on one batch. Returns the loss before the step. |
+| `learn_by_descent(&mut parameters, rate, x, y, &network, &loss, threads)` | The same with plain descent. |
+| `evaluate(&parameters, &inputs, &targets, size, &network, &loss)` | The mean loss over all rows, without learning. |
+| `predict(&parameters, &inputs, size, &network)` | The output for all rows. |
+| `shuffled(count, seed)` | The numbers below `count` in an order that the seed decides. |
+| `take_rows(&table, &rows)` | These rows of the first axis, in this order. A row may come twice. |
+| `snapshot.to_bytes()`, `Snapshot::from_bytes(&bytes)` | The model, the `Fit` and a note of your own as bytes, and back. |
+
+`network(tape, places, input)` records the network and returns the place of its
+output. `places.of(name)` finds a parameter. `loss(tape, output, targets)`
+records one cell, as `mean_squares` and `cross_entropy` do.
+
+`step(state, first_row, x, y)` returns the mean loss of its batch and whether to
+go on. `after(state, epoch, mean)` runs when an epoch ends and returns whether
+to go on. `run` returns:
+
+- `Complete`: all epochs are done.
+- `Stopped`: `after` said to stop. That epoch counts.
+- `Paused`: `step` said to stop before the end of an epoch. Another call goes on at the next batch.
+
+After an error, another call goes on at the same place. An epoch whose `after`
+failed isn't done yet, so `after` runs again. What a callback changed in `state`
+before its error stays.
+
+The shuffle swaps each place with an earlier one or itself, chosen by a
+remainder of a 64-bit number, so the tiny bias of a remainder is there. An epoch
+with a seed holds a second copy of the data while it runs.
+
+A snapshot has no data in it. Pass the same data after a restart: `run` checks
+only the shapes. The file is `RTR1`, the `Fit`, the note and the model.
 
 ## Optimizers
 

@@ -1,0 +1,153 @@
+-- One more parameter moves, and what the moves leave alone.
+mod Moving where
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.kernels.specs use Each
+from Rattle.layers.crate.proofs.Reload use fits-both, fits-split
+from Rattle.layers.specs use Adjusted, Descended, DescendedTo, Entries, Followed, FollowedTo, Matched, Nudged, Titled
+from Rattle.layers.types use AdamModel
+from Rattle.optimizers.specs use fits
+from Rattle.optimizers.types use Adam
+from Rattle.tensors.types use Tensor
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Float use Float
+from native.List use get_elem?, length, set
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+some-is : {A : Type 0} {x y : A} → Some x ≡ Some y → x ≡ y
+some-is {A} {x} {y} e = ap (λ it. elim it as (λ _. A) [ | Some a ↦ a | None ↦ x ]) e
+
+pub known-at : {A : Type 0} (list : List A) (i : ℕ) → i < length list → (x : A) × (get_elem? list i ≡ Some x)
+known-at [] i inside = absurd (omega only inside)
+known-at (x ∷ list) zero inside = (x, refl)
+known-at (_ ∷ list) (suc i) inside = known-at list i (omega only inside)
+
+inside-at : {A : Type 0} (list : List A) (i : ℕ) (x : A) → get_elem? list i ≡ Some x → i < length list
+inside-at [] i x at = absurd (grind only at)
+inside-at (_ ∷ list) zero x at = omega
+inside-at (_ ∷ list) (suc i) x at = let less = inside-at list i x at in omega only less
+
+-- The same list, but maybe for the place `k`.
+abbrev pub But : {A : Type 0} → ℕ → List A → List A → Type 0
+But k new old = (length new ≡ length old) × ((i : ℕ) → (i ≡ k → ⊥) → get_elem? new i ≡ get_elem? old i)
+
+pub all-but : {A : Type 0} (k : ℕ) (new old : List A) → new ≡ old → But k new old
+all-but k new old is = (ap length is, λ i _. ap (λ list. get_elem? list i) is)
+
+pub set-but : {A : Type 0} (list : List A) (k : ℕ) (x : A) → But k (set list k x) list
+set-but list k x = (long list k, away list k)
+  where
+    long : {A : Type 0} (list : List A) (k : ℕ) {x : A} → length (set list k x) ≡ length list
+    long [] k = refl
+    long (_ ∷ list) zero = refl
+    long (_ ∷ list) (suc k) = ap suc (long list k)
+    away : {A : Type 0} (list : List A) (k : ℕ) {x : A} (i : ℕ) → (i ≡ k → ⊥) → get_elem? (set list k x) i ≡ get_elem? list i
+    away [] k i other = refl
+    away (_ ∷ list) zero zero other = absurd (other refl)
+    away (_ ∷ list) zero (suc i) other = refl
+    away (_ ∷ list) (suc k) zero other = refl
+    away (_ ∷ list) (suc k) (suc i) other = away list k i (λ same. other (ap suc same))
+
+pub set-at : {A : Type 0} (list : List A) (k : ℕ) (x : A) → k < length list → get_elem? (set list k x) k ≡ Some x
+set-at [] k x inside = absurd (omega only inside)
+set-at (_ ∷ list) zero x inside = refl
+set-at (_ ∷ list) (suc k) x inside = set-at list k x (omega only inside)
+
+split : (i k : ℕ) → i < suc k → (i < k) ⊎ (i ≡ k)
+split i k less = omega
+
+-- ---- Descent
+
+pub descend-step : (k : ℕ) (changes : List (Option Tensor)) (rate : Float) (old mid new : Entries) (name : List ℕ) (it next : Tensor) (change : Option Tensor)
+    → DescendedTo k changes rate old mid → get_elem? mid k ≡ Some (name, it) → get_elem? changes k ≡ Some change → But k new mid
+    → get_elem? new k ≡ Some (name, next) → Nudged rate change it next → DescendedTo (suc k) changes rate old new
+descend-step k changes rate old mid new name it next change (long, done, rest) at given but at-new nudged =
+    ( but.0 ∙ long
+    , λ i less name-2 it-2 was. elim (split i k less) [
+      | inl before ↦
+          let past = done i before name-2 it-2 was in
+          (past.0, past.1, past.2, but.1 i (λ same. omega only (same, before)) ∙ past.3, past.4)
+      | inr here ↦
+          let pair = some-is (sym at ∙ rest k omega ∙ ap (get_elem? old) (sym here) ∙ was) in
+          (change, next, ap (get_elem? changes) here ∙ given, ap (get_elem? new) here ∙ at-new ∙ ap (λ p. Some (p.0, next)) pair
+          , subst (λ (p : List ℕ × Tensor). Nudged rate change p.1 next) pair nudged)
+      ]
+    , λ i past. but.1 i (λ same. omega only (same, past)) ∙ rest i (omega only past) )
+
+-- Names stay in their places.
+pub still-titled : (old new : Entries) → length new ≡ length old
+    → ((i : ℕ) (name : List ℕ) (it : Tensor) → get_elem? old i ≡ Some (name, it) → (next : Tensor) × (get_elem? new i ≡ Some (name, next)))
+    → Titled old → Titled new
+still-titled old new long same titled i name it at =
+    let was = back i name it at in
+    let before = titled i name was.0 was.1 in
+    (before.0, λ k less other near. let first = back k name other near in before.1 k less first.0 first.1)
+  where
+    back : (i : ℕ) (name : List ℕ) (it : Tensor) → get_elem? new i ≡ Some (name, it) → (was : Tensor) × (get_elem? old i ≡ Some (name, was))
+    back i name it at =
+        let less = inside-at new i (name, it) at in
+        let found = known-at old i (omega only (less, long)) in
+        let next = same i found.0.0 found.0.1 found.1 in
+        let names = ap (λ it. it.0) (some-is (sym next.1 ∙ at)) in
+        (found.0.1, found.1 ∙ ap (λ n. Some (n, found.0.1)) names)
+
+pub descended-titled : (changes : List (Option Tensor)) (rate : Float) (old new : Entries) → Descended changes rate old new → Titled old → Titled new
+descended-titled changes rate old new (long, done, _) =
+    still-titled old new long (λ i name it at. let it = done i (inside-at old i (name, it) at) name it at in (it.1, it.3))
+
+-- ---- Adam
+
+pub follow-step : (k : ℕ) (changes : List (Option Tensor)) (old mid new : AdamModel) (name : List ℕ) (it next : Tensor) (slot after : Adam) (change : Option Tensor)
+    → FollowedTo k changes old mid → get_elem? mid.parameters.entries k ≡ Some (name, it) → get_elem? mid.slots k ≡ Some slot
+    → get_elem? changes k ≡ Some change → But k new.parameters.entries mid.parameters.entries → But k new.slots mid.slots
+    → get_elem? new.parameters.entries k ≡ Some (name, next) → get_elem? new.slots k ≡ Some after → Adjusted change it slot next after
+    → FollowedTo (suc k) changes old new
+follow-step k changes old mid new name it next slot after change (long, long-2, done, rest) at at-slot given but but-2 at-new at-after moved =
+    ( but.0 ∙ long, but-2.0 ∙ long-2
+    , λ i less name-2 it-2 slot-2 was was-slot. elim (split i k less) [
+      | inl before ↦
+          let past = done i before name-2 it-2 slot-2 was was-slot in
+          let other : i ≡ k → ⊥ = λ same. omega only (same, before) in
+          (past.0, past.1, past.2, past.3, but.1 i other ∙ past.4, but-2.1 i other ∙ past.5, past.6)
+      | inr here ↦
+          let pair = some-is (sym at ∙ (rest k omega).0 ∙ ap (get_elem? old.parameters.entries) (sym here) ∙ was) in
+          let same = some-is (sym at-slot ∙ (rest k omega).1 ∙ ap (get_elem? old.slots) (sym here) ∙ was-slot) in
+          (change, next, after, ap (get_elem? changes) here ∙ given
+          , ap (get_elem? new.parameters.entries) here ∙ at-new ∙ ap (λ p. Some (p.0, next)) pair
+          , ap (get_elem? new.slots) here ∙ at-after
+          , subst (λ s. Adjusted change it-2 s next after) same (subst (λ (p : List ℕ × Tensor). Adjusted change p.1 slot next after) pair moved))
+      ]
+    , λ i past.
+        let other : i ≡ k → ⊥ = λ same. omega only (same, past) in
+        let before = rest i (omega only past) in
+        (but.1 i other ∙ before.0, but-2.1 i other ∙ before.1) )
+
+still-fits : (change : Option Tensor) (it next : Tensor) (slot after : Adam) → Adjusted change it slot next after
+    → fits slot (length it.values) ≡ true → fits after (length next.values) ≡ true
+still-fits None it next slot after (same, same-2) was = ap (λ s. fits s (length next.values)) same-2 ∙ ap (λ (n : Tensor). fits slot (length n.values)) same ∙ was
+still-fits (Some change) it next slot after (_, step) was =
+    let parts = fits-split slot (length it.values) was in
+    fits-both after (length next.values) (step.2.9.0 ∙ parts.0 ∙ sym step.3.0) (step.2.10.0 ∙ parts.1 ∙ sym step.3.0)
+
+pub followed-titled : (changes : List (Option Tensor)) (old new : AdamModel) → Followed changes old new
+    → length old.parameters.entries ≡ length old.slots → Titled old.parameters.entries → Titled new.parameters.entries
+followed-titled changes old new (long, _, done, _) aligned =
+    still-titled old.parameters.entries new.parameters.entries long (λ i name it at.
+      let less = inside-at old.parameters.entries i (name, it) at in
+      let slot = known-at old.slots i (omega only (less, aligned)) in
+      let next = done i (omega only (less, aligned)) name it slot.0 at slot.1 in (next.1, next.4))
+
+pub followed-matched : (changes : List (Option Tensor)) (old new : AdamModel) → Followed changes old new
+    → length old.parameters.entries ≡ length old.slots → Matched old.parameters.entries old.slots → Matched new.parameters.entries new.slots
+followed-matched changes old new (long, long-2, done, _) aligned matched i name it slot at at-slot =
+    let less = inside-at new.slots i slot at-slot in
+    let entry = known-at old.parameters.entries i (omega only (less, long-2, aligned)) in
+    let before = known-at old.slots i (omega only (less, long-2)) in
+    let next = done i (omega only (less, long-2)) entry.0.0 entry.0.1 before.0 entry.1 before.1 in
+    let one = some-is (sym next.4 ∙ at) in
+    let two = some-is (sym next.5 ∙ at-slot) in
+    subst (λ s. fits s (length it.values) ≡ true) two
+      (subst (λ (p : List ℕ × Tensor). fits next.2 (length p.1.values) ≡ true) one
+        (still-fits next.0 entry.0.1 next.1 before.0 next.2 next.6 (matched i entry.0.0 entry.0.1 before.0 entry.1 before.1)))

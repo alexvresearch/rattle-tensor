@@ -15,7 +15,7 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some
 from Rattle.core.specs.Numbers.F64 use to_bits
 from Rattle.core.specs.Traits.Clone use all_equal, both_equal, IsEquality, same as same-number
 from Rattle.layers.crate.proofs.Reload use
-    all-ready, checkpoint-again, fits-both, fits-split, joins, matched-added, matched-set, replicate-long, stays-out, titled-added, titled-set
+    all-ready, checkpoint-again, fits-both, fits-split, joins, matched-added, matched-set, model-again, replicate-long, stays-out, titled-added, titled-set
 from Rattle.layers.types use AdamCheckpoint, AdamModel
 from Rattle.optimizers.types use Adam
 from Rattle.tensors.specs.Faults use told-err
@@ -266,6 +266,16 @@ seven-on old a b c d e f g =
     append_assoc (((((old ++ a) ++ b) ++ c) ++ d) ++ e) f g ∙ append_assoc ((((old ++ a) ++ b) ++ c) ++ d) e (f ++ g)
       ∙ append_assoc (((old ++ a) ++ b) ++ c) d (e ++ (f ++ g)) ∙ append_assoc ((old ++ a) ++ b) c (d ++ (e ++ (f ++ g)))
       ∙ append_assoc (old ++ a) b (c ++ (d ++ (e ++ (f ++ g)))) ∙ append_assoc old a (b ++ (c ++ (d ++ (e ++ (f ++ g)))))
+
+pub impl-AdamModel-save-returns-clause-again : goal.impl-AdamModel-save-returns-clause-again-goal
+impl-AdamModel-save-returns-clause-again known counted rest =
+    let it = known.args.self.now in
+    let model = known.ranges.self-invariant in
+    let whole = impl-AdamModel-save-returns-clause-whole known in
+    let ready = all-ready it.parameters.entries it.slots model.aligned (λ i name value slot at near.
+          let part = whole.1 i name value slot at near in
+          (part.0, part.1 (counted i name value at), part.2, model.matched i name value slot at near)) in
+    model-again it rest whole.0 ready model.aligned known.ranges.self-parameters-invariant.titled
 
 pub impl-AdamCheckpoint-to_bytes-returns-clause-written : goal.impl-AdamCheckpoint-to_bytes-returns-clause-written-goal
 impl-AdamCheckpoint-to_bytes-returns-clause-written known = let it = known.args.self.now in

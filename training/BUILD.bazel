@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "training",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//kernels:kernels",
+        "//layers:layers",
+        "//saves:saves",
+        "//shapes:shapes",
+        "//tapes:tapes",
+        "//tensors:tensors",
+        "@rattle//library/std",
+    ],
+)

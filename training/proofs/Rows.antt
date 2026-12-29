@@ -1,0 +1,208 @@
+-- The loops of `shuffled`, `take_rows` and `same`.
+from RattleGenerated.Prelude use ThisTarget
+mod Rows {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.training.crate.needs {𝓁} as goal
+use Rattle.tensors.specs as tensor_specs
+use Rattle.training.specs as specs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌%◌
+from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
+from Rattle.layers.specs use mixed
+from Rattle.shapes.specs use cells
+from Rattle.shapes.specs.Places use cells-next
+from Rattle.tensors.specs.Faults use counts, told-map
+from Rattle.tensors.specs use Counts
+from Rattle.tensors.types use Error, Mismatch, Shape
+from Rattle.training.crate.proofs.Orders use
+    below-next, drop-take, gathered-long, gathered-next, got, head-cells, inside-at, once-swapped, once-upto, row-inside, some-is, swap-is, take-all, walk-step
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from native.List use drop, get_elem?, get_or, length, take
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub shuffled-loop-left-init : goal.shuffled-loop-left-init-goal
+shuffled-loop-left-init known =
+    let test = known.loop-order-test.is in
+    let long = known.len.ensures.value in
+    let inside = known.loop-order.invariant.inside in
+    let end : length known.loop-order.order ≡ known.args.count = omega only (test, long, inside) in
+    let order = known.loop-order.invariant.order ∙ ap specs.upto end in
+    record {
+      inside = omega;
+      walk = ap (specs.walk known.args.count known.args.seed) order;
+      once = subst (specs.Once known.args.count) (sym order) (once-upto known.args.count);
+    }
+
+pub shuffled-loop-left-preserved : goal.shuffled-loop-left-preserved-goal
+shuffled-loop-left-preserved known =
+    let left = known.loop-left.left in
+    let order = known.loop-left.order in
+    let swap = known.swap.ensures.value in
+    let front = known.deref_mut.ensures.before in
+    let state = known.wrapping_add-state.ensures.value in
+    let other = known.other.is ∙ ap (λ n. n % left) (known.mix.ensures.value ∙ ap mixed state) in
+    let a = known.left.result in
+    let more : 1 < left = known.loop-left-test.is in
+    let next : suc a ≡ left = let is = known.left.is in omega only (is, more) in
+    let new : known.borrow-deref_mut.new ≡ specs.swapped order a known.other.result =
+      sym known.deref_mut.ensures.after ∙ swap-is known.deref_mut.result.old known.deref_mut.result.new a known.other.result swap.0 swap.1 swap.2 swap.3 swap.4
+        ∙ ap (λ it. specs.swapped it a known.other.result) front in
+    let inside = known.loop-left.invariant.inside in
+    let small : known.other.result < left = let is = known.other.is in omega only (is, more) in
+    record {
+      inside = omega only (next, inside);
+      walk = ap₂ (specs.walk a) state new ∙ sym (walk-step left known.loop-left.state known.other.result a order more other next) ∙ known.loop-left.invariant.walk;
+      once = subst (specs.Once known.args.count) (sym new)
+        (once-swapped known.args.count order a known.other.result (omega only (next, inside)) (omega only (small, inside)) known.loop-left.invariant.once);
+    }
+
+pub take_rows-overflow_mul-start : goal.take_rows-overflow_mul-start-goal
+take_rows-overflow_mul-start known =
+    let table = known.args.table.now in
+    let shape = table.shape in
+    let head = get_or shape 0 0 in
+    let some = known.if-len-eq0.is in
+    let axes = known.len.ensures.value ∙ ap length known.shape-shape.ensures.value in
+    let inside : 0 < length shape = omega only (some, axes) in
+    let width : known.in-Some.field-0 ≡ cells (drop 1 shape) =
+      known.count-width.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap cells (known.index.ensures.value ∙ ap (drop 1) known.shape-shape.ensures.value) in
+    let full : length table.values ≡ head * known.in-Some.field-0 =
+      sym known.ranges.table-invariant.full ∙ head-cells shape inside ∙ ap (λ n. head * n) (sym width) in
+    let shape-at = ap (λ list. get_elem? list 0) (sym known.shape-shape.ensures.value) ∙ known.element-shape.is in
+    let first : known.element-shape.value ≡ head = some-is (sym shape-at ∙ got shape 0 inside) in
+    let less : known.element-rows.value < head = let fine = known.if-rows-shape.is in omega only (fine, first) in
+    let room = row-inside known.element-rows.value head known.in-Some.field-0 less in
+    let size = ap length known.data-data.ensures.value in
+    let bound = known.data-data.range-length in
+    omega only (room, full, size, bound)
+
+pub take_rows-overflow_add-start : goal.take_rows-overflow_add-start-goal
+take_rows-overflow_add-start known =
+    let table = known.args.table.now in
+    let shape = table.shape in
+    let head = get_or shape 0 0 in
+    let some = known.if-len-eq0.is in
+    let axes = known.len.ensures.value ∙ ap length known.shape-shape.ensures.value in
+    let inside : 0 < length shape = omega only (some, axes) in
+    let width : known.in-Some.field-0 ≡ cells (drop 1 shape) =
+      known.count-width.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap cells (known.index.ensures.value ∙ ap (drop 1) known.shape-shape.ensures.value) in
+    let full : length table.values ≡ head * known.in-Some.field-0 =
+      sym known.ranges.table-invariant.full ∙ head-cells shape inside ∙ ap (λ n. head * n) (sym width) in
+    let shape-at = ap (λ list. get_elem? list 0) (sym known.shape-shape.ensures.value) ∙ known.element-shape.is in
+    let first : known.element-shape.value ≡ head = some-is (sym shape-at ∙ got shape 0 inside) in
+    let less : known.element-rows.value < head = let fine = known.if-rows-shape.is in omega only (fine, first) in
+    let room = row-inside known.element-rows.value head known.in-Some.field-0 less in
+    let size = ap length known.data-data.ensures.value in
+    let bound = known.data-data.range-length in
+    let start = known.start.is in
+    omega only (room, full, size, bound, start)
+
+pub take_rows-index-2-requires : goal.take_rows-index-2-requires-goal
+take_rows-index-2-requires known =
+    let table = known.args.table.now in
+    let shape = table.shape in
+    let head = get_or shape 0 0 in
+    let some = known.if-len-eq0.is in
+    let axes = known.len.ensures.value ∙ ap length known.shape-shape.ensures.value in
+    let inside : 0 < length shape = omega only (some, axes) in
+    let width : known.in-Some.field-0 ≡ cells (drop 1 shape) =
+      known.count-width.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap cells (known.index.ensures.value ∙ ap (drop 1) known.shape-shape.ensures.value) in
+    let full : length table.values ≡ head * known.in-Some.field-0 =
+      sym known.ranges.table-invariant.full ∙ head-cells shape inside ∙ ap (λ n. head * n) (sym width) in
+    let shape-at = ap (λ list. get_elem? list 0) (sym known.shape-shape.ensures.value) ∙ known.element-shape.is in
+    let first : known.element-shape.value ≡ head = some-is (sym shape-at ∙ got shape 0 inside) in
+    let less : known.element-rows.value < head = let fine = known.if-rows-shape.is in omega only (fine, first) in
+    let room = row-inside known.element-rows.value head known.in-Some.field-0 less in
+    let size = ap length known.data-data.ensures.value in
+    let bound = known.data-data.range-length in
+    let start = known.start.is in
+    (omega, omega only (room, full, size, start))
+
+pub take_rows-loop-i-preserved : goal.take_rows-loop-i-preserved-goal
+take_rows-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let table = known.args.table.now in
+    let rows = known.args.rows.now in
+    let row = known.element-rows.value in
+    let wide = known.in-Some.field-0 in
+    let head = get_or table.shape 0 0 in
+    let next : known.i.result ≡ suc i = omega only known.i.is in
+    let test = known.loop-i-test.is in
+    let long = known.len-2.ensures.value in
+    let width : wide ≡ cells (drop 1 table.shape) =
+      known.count-width.ensures.value wide known.in-Some.is ∙ ap cells (known.index.ensures.value ∙ ap (drop 1) known.shape-shape.ensures.value) in
+    let shape-at = ap (λ list. get_elem? list 0) (sym known.shape-shape.ensures.value) ∙ known.element-shape.is in
+    let first : known.element-shape.value ≡ head = some-is (sym shape-at ∙ got table.shape 0 (inside-at table.shape 0 known.element-shape.value shape-at)) in
+    let less : row < head = let fine = known.if-rows-shape.is in omega only (fine, first) in
+    let block : known.index-2.result.now ≡ take (cells (drop 1 table.shape)) (drop (row * cells (drop 1 table.shape)) table.values) =
+      known.index-2.ensures.value ∙ drop-take known.start.result wide known.data-data.result.now
+        ∙ ap (λ list. take wide (drop known.start.result list)) known.data-data.ensures.value
+        ∙ ap (λ n. take wide (drop n table.values)) known.start.is ∙ ap (λ w. take w (drop (row * w) table.values)) width in
+    let grown = known.extend_from_slice.ensures.value in
+    record {
+      inside = omega only (next, test, long);
+      values = grown.2 ∙ ap₂ (λ a b. a ++ b) known.loop-i.invariant.values (all_equal same-number _ _ grown.1 ∙ block)
+        ∙ sym (gathered-next table.values (cells (drop 1 table.shape)) rows i row known.element-rows.is)
+        ∙ ap (λ n. specs.gathered table.values (cells (drop 1 table.shape)) (take n rows)) (sym next);
+      below = subst (λ n. specs.Below head (take n rows)) (sym next)
+        (below-next head rows i row known.element-rows.is less known.loop-i.invariant.below);
+    }
+
+pub take_rows-returns-clause-taken : goal.take_rows-returns-clause-taken-goal
+take_rows-returns-clause-taken known it is =
+    let table = known.args.table.now in
+    let rows = known.args.rows.now in
+    let test = known.loop-i-test.is in
+    let long = known.len-2.ensures.value in
+    let made = known.new.ensures.kept it is in
+    let tail = known.extend_from_slice-2.ensures.value in
+    let all = take-all rows known.loop-i.i (omega only (test, long)) in
+    ( made.0 ∙ tail.2 ∙ ap₂ (λ a b. a ++ b) (known.push.ensures.value ∙ ap₂ (λ (a : List ℕ) (b : ℕ). a ++ b ∷ []) known.new-out.ensures.value known.len-3.ensures.value)
+        (all_equal same-number _ _ tail.1 ∙ known.index-3.ensures.value ∙ ap (drop 1) known.shape-shape.ensures.value)
+    , made.1 ∙ known.loop-i.invariant.values ∙ ap (specs.gathered table.values (cells (drop 1 table.shape))) all )
+
+pub take_rows-returns-clause-told : goal.take_rows-returns-clause-told-goal
+take_rows-returns-clause-told known =
+    let table = known.args.table.now in
+    let rows = known.args.rows.now in
+    let shape = table.shape in
+    let tail = drop 1 shape in
+    let test = known.loop-i-test.is in
+    let long = known.len-2.ensures.value in
+    let some = known.if-len-eq0.is in
+    let axes = known.len.ensures.value ∙ ap length known.shape-shape.ensures.value in
+    let part = known.index.ensures.value ∙ ap (drop 1) known.shape-shape.ensures.value in
+    let counts-tail = counts tail known.index.result.now known.count-width.result known.in-Some.field-0 part known.count-width.ensures.told known.in-Some.is in
+    let grown = known.extend_from_slice-2.ensures.value in
+    let all = take-all rows known.loop-i.i (omega only (test, long)) in
+    let to : known.borrow-extend_from_slice-2.new ≡ length rows ∷ tail =
+      grown.2 ∙ ap₂ (λ a b. a ++ b) (known.push.ensures.value ∙ ap₂ (λ (a : List ℕ) (b : ℕ). a ++ b ∷ []) known.new-out.ensures.value known.len-3.ensures.value)
+        (all_equal same-number _ _ grown.1 ∙ known.index-3.ensures.value ∙ ap (drop 1) known.shape-shape.ensures.value) in
+    let values = known.loop-i.invariant.values ∙ ap (specs.gathered table.values (cells tail)) all in
+    let below = subst (specs.Below (get_or shape 0 0)) all known.loop-i.invariant.below in
+    let inside : 0 < length shape = omega only (some, axes) in
+    let full : length table.values ≡ get_or shape 0 0 * cells tail = sym known.ranges.table-invariant.full ∙ head-cells shape inside in
+    let fill : cells (length rows ∷ tail) ≡ length known.loop-i.values =
+      cells-next (length rows) tail ∙ sym (gathered-long table.values (get_or shape 0 0) (cells tail) rows full below) ∙ ap length (sym values) in
+    let made = subst (λ it. tensor_specs.Told (tensor_specs.Unmade it (length known.loop-i.values)) known.new.result) to known.new.ensures.told in
+    told-map (tensor_specs.Unmade (length rows ∷ tail) (length known.loop-i.values)) (specs.Untaken shape rows) known.new.result
+      (λ fault it. inr (inside, inr (counts-tail, inr (below, elim it [
+        | inl (bad, is) ↦ inl ((λ fine. bad (fine, fill)), is)
+        | inr (fine, none) ↦ inr (fine.0, none)
+        ])))) made
+
+same-lists : (a b : List ℕ) → length a ≡ length b → ((i : ℕ) → i < length a → get_elem? b i ≡ get_elem? a i) → a ≡ b
+same-lists [] [] long each = refl
+same-lists [] (_ ∷ _) long each = absurd (omega only long)
+same-lists (_ ∷ _) [] long each = absurd (omega only long)
+same-lists (x ∷ a) (y ∷ b) long each =
+    ap₂ (λ (x : ℕ) (list : List ℕ). x ∷ list) (sym (some-is (each 0 omega))) (same-lists a b (omega only long) (λ i less. each (suc i) (omega only less)))
+
+pub same-returns-clause-yes : goal.same-returns-clause-yes-goal
+same-returns-clause-yes known _ =
+    let test = known.loop-i-test.is in
+    let end = known.len-3.ensures.value in
+    let equal = known.if-len-len.is in
+    let long = known.len.ensures.value in
+    let long-2 = known.len-2.ensures.value in
+    same-lists known.args.a.now known.args.b.now (omega only (equal, long, long-2)) (λ i less. known.loop-i.invariant.equal i (omega only (less, test, end)))

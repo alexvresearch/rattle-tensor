@@ -12,7 +12,8 @@ gradients kernels,shapes,slopes,solving,stretching,tensors,workers
 tapes gradients,kernels,shapes,slopes,solving,stretching,tensors,workers
 saves shapes,tensors
 optimizers kernels,saves,shapes,stretching,tensors,workers
-layers gradients,kernels,optimizers,saves,shapes,slopes,stretching,tapes,tensors,workers'
+layers gradients,kernels,optimizers,saves,shapes,slopes,stretching,tapes,tensors,workers
+training kernels,layers,saves,shapes,tapes,tensors'
 
 names=$(echo "$crates" | cut -d' ' -f1)
 sources=$(for name in $names; do echo "$name/src"; done)

@@ -1,0 +1,287 @@
+-- A shuffle keeps each row, and rows are gathered block by block.
+mod Orders where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌%◌
+from Rattle.layers.specs use mixed
+from Rattle.shapes.specs use cells
+from Rattle.shapes.specs.Places use cells-next
+from Rattle.training.specs use Below, gathered, following, Once, swapped, tensors, upto, walk
+from Rattle.tensors.types use Tensor
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Float use Float
+from native.List use drop, get_elem?, get_or, length, replicate, set, take
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub some-is : {A : Type 0} {x y : A} → Some x ≡ Some y → x ≡ y
+some-is {A} {x} {y} e = ap (λ it. elim it as (λ _. A) [ | Some a ↦ a | None ↦ x ]) e
+
+pub inside-at : {A : Type 0} (list : List A) (i : ℕ) (x : A) → get_elem? list i ≡ Some x → i < length list
+inside-at [] i x at = absurd (grind only at)
+inside-at (_ ∷ list) zero x at = omega
+inside-at (_ ∷ list) (suc i) x at = let less = inside-at list i x at in omega only less
+
+pub snoc-long : {A : Type 0} (list : List A) (x : A) → length (list ++ x ∷ []) ≡ suc (length list)
+snoc-long [] x = refl
+snoc-long (_ ∷ list) x = ap suc (snoc-long list x)
+
+snoc-front : {A : Type 0} (list : List A) (x : A) (i : ℕ) → i < length list → get_elem? (list ++ x ∷ []) i ≡ get_elem? list i
+snoc-front [] x i inside = absurd (omega only inside)
+snoc-front (_ ∷ list) x zero inside = refl
+snoc-front (_ ∷ list) x (suc i) inside = snoc-front list x i (omega only inside)
+
+snoc-last : {A : Type 0} (list : List A) (x : A) → get_elem? (list ++ x ∷ []) (length list) ≡ Some x
+snoc-last [] x = refl
+snoc-last (_ ∷ list) x = snoc-last list x
+
+-- ---- Every place holds its own number at the start
+
+upto-long : (count : ℕ) → length (upto count) ≡ count
+upto-long zero = refl
+upto-long (suc count) = snoc-long (upto count) count ∙ ap suc (upto-long count)
+
+upto-at : (count i : ℕ) → i < count → get_elem? (upto count) i ≡ Some i
+upto-at zero i less = absurd (omega only less)
+upto-at (suc count) i less = elim (split i count less) [
+    | inl before ↦ snoc-front (upto count) count i (let long = upto-long count in omega only (long, before)) ∙ upto-at count i before
+    | inr here ↦ ap (get_elem? (upto (suc count))) (here ∙ sym (upto-long count)) ∙ snoc-last (upto count) count ∙ ap Some (sym here)
+    ]
+  where
+    split : (i k : ℕ) → i < suc k → (i < k) ⊎ (i ≡ k)
+    split i k less = omega
+
+pub once-upto : (count : ℕ) → Once count (upto count)
+once-upto count =
+    ( upto-long count
+    , λ i row at. let it = own i row at in subst (λ n. n < count) it.1 it.0
+    , λ row less. (row, upto-at count row less, λ j at. (own j row at).1) )
+  where
+    own : (i row : ℕ) → get_elem? (upto count) i ≡ Some row → (i < count) × (i ≡ row)
+    own i row at =
+        let less : i < count = let inside = inside-at (upto count) i row at in let long = upto-long count in omega only (inside, long) in
+        (less, some-is (sym (upto-at count i less) ∙ at))
+
+-- ---- A swap
+
+-- What stands at place `i` after a swap of `a` and `b` stood at `j`.
+Moved : (a b i j : ℕ) → Type 0
+Moved a b i j = ((i ≡ a) × (j ≡ b)) ⊎ (((i ≡ b) × (j ≡ a)) ⊎ (((i ≡ a) → ⊥) × ((i ≡ b) → ⊥) × (j ≡ i)))
+
+same-or-not : (i j : ℕ) → (i ≡ j) ⊎ (i ≡ j → ⊥)
+same-or-not i j = omega
+
+moved : (a b i : ℕ) → (j : ℕ) × Moved a b i j
+unfolding Moved
+moved a b i = elim (same-or-not i a) [
+    | inl one ↦ (b, inl (one, refl))
+    | inr differs ↦ elim (same-or-not i b) [
+      | inl two ↦ (a, inr (inl (two, refl)))
+      | inr never ↦ (i, inr (inr (differs, never, refl)))
+      ]
+    ]
+
+back : (a b i j : ℕ) → Moved a b i j → Moved a b j i
+unfolding Moved
+back a b i j (inl (one, two)) = inr (inl (two, one))
+back a b i j (inr (inl (one, two))) = inl (two, one)
+back a b i j (inr (inr (differs, never, same))) = inr (inr ((λ is. differs (sym same ∙ is)), (λ is. never (sym same ∙ is)), sym same))
+
+one-place : (a b i j k : ℕ) → Moved a b i j → Moved a b k j → i ≡ k
+unfolding Moved
+one-place a b i j k (inl (i1, j1)) (inl (k1, _)) = i1 ∙ sym k1
+one-place a b i j k (inl (i1, j1)) (inr (inl (k1, j2))) = i1 ∙ sym j2 ∙ j1 ∙ sym k1
+one-place a b i j k (inl (i1, j1)) (inr (inr (_, never, j2))) = absurd (never (sym j2 ∙ j1))
+one-place a b i j k (inr (inl (i1, j1))) (inl (k1, j2)) = i1 ∙ sym j2 ∙ j1 ∙ sym k1
+one-place a b i j k (inr (inl (i1, j1))) (inr (inl (k1, _))) = i1 ∙ sym k1
+one-place a b i j k (inr (inl (i1, j1))) (inr (inr (differs, _, j2))) = absurd (differs (sym j2 ∙ j1))
+one-place a b i j k (inr (inr (differs, never, j1))) (inl (k1, j2)) = absurd (never (sym j1 ∙ j2))
+one-place a b i j k (inr (inr (differs, never, j1))) (inr (inl (k1, j2))) = absurd (differs (sym j1 ∙ j2))
+one-place a b i j k (inr (inr (differs, never, j1))) (inr (inr (_, _, j2))) = sym j1 ∙ j2
+
+set-long : {A : Type 0} (list : List A) (k : ℕ) (x : A) → length (set list k x) ≡ length list
+set-long [] k x = refl
+set-long (_ ∷ list) zero x = refl
+set-long (_ ∷ list) (suc k) x = ap suc (set-long list k x)
+
+set-away : {A : Type 0} (list : List A) (k : ℕ) (x : A) (i : ℕ) → (i ≡ k → ⊥) → get_elem? (set list k x) i ≡ get_elem? list i
+set-away [] k x i other = refl
+set-away (_ ∷ list) zero x zero other = absurd (other refl)
+set-away (_ ∷ list) zero x (suc i) other = refl
+set-away (_ ∷ list) (suc k) x zero other = refl
+set-away (_ ∷ list) (suc k) x (suc i) other = set-away list k x i (λ same. other (ap suc same))
+
+set-at : {A : Type 0} (list : List A) (k : ℕ) (x : A) → k < length list → get_elem? (set list k x) k ≡ Some x
+set-at [] k x inside = absurd (omega only inside)
+set-at (_ ∷ list) zero x inside = refl
+set-at (_ ∷ list) (suc k) x inside = set-at list k x (omega only inside)
+
+pub got : (list : List ℕ) (i : ℕ) → i < length list → get_elem? list i ≡ Some (get_or list i 0)
+got [] i inside = absurd (omega only inside)
+got (_ ∷ list) zero inside = refl
+got (_ ∷ list) (suc i) inside = got list i (omega only inside)
+
+swap-second : (order : List ℕ) (a b i j : ℕ) → a < length order → b < length order → i ≡ b → j ≡ a
+    → get_elem? (swapped order a b) i ≡ get_elem? order j
+swap-second order a b i j one two is from =
+    let first = set order a (get_or order b 0) in
+    ap (get_elem? (swapped order a b)) is
+      ∙ set-at first b (get_or order a 0) (let long = set-long order a (get_or order b 0) in omega only (two, long))
+      ∙ sym (got order a one) ∙ ap (get_elem? order) (sym from)
+
+swap-at : (order : List ℕ) (a b i j : ℕ) → a < length order → b < length order → Moved a b i j
+    → get_elem? (swapped order a b) i ≡ get_elem? order j
+unfolding Moved
+swap-at order a b i j one two (inr (inl (is, from))) = swap-second order a b i j one two is from
+swap-at order a b i j one two (inr (inr (differs, never, same))) =
+    set-away (set order a (get_or order b 0)) b (get_or order a 0) i never ∙ set-away order a (get_or order b 0) i differs ∙ ap (get_elem? order) (sym same)
+swap-at order a b i j one two (inl (is, from)) = elim (same-or-not i b) [
+    | inl last ↦ swap-second order a b i j one two last (from ∙ sym last ∙ is)
+    | inr never ↦
+        set-away (set order a (get_or order b 0)) b (get_or order a 0) i never
+          ∙ ap (get_elem? (set order a (get_or order b 0))) is ∙ set-at order a (get_or order b 0) one
+          ∙ sym (got order b two) ∙ ap (get_elem? order) (sym from)
+    ]
+
+pub once-swapped : (count : ℕ) (order : List ℕ) (a b : ℕ) → a < count → b < count → Once count order → Once count (swapped order a b)
+once-swapped count order a b one two (long, below, each) =
+    let a-in : a < length order = omega only (one, long) in
+    let b-in : b < length order = omega only (two, long) in
+    ( set-long (set order a (get_or order b 0)) b (get_or order a 0) ∙ set-long order a (get_or order b 0) ∙ long
+    , λ i row at. let from = moved a b i in below from.0 row (sym (swap-at order a b i from.0 a-in b-in from.1) ∙ at)
+    , λ row less.
+        let was = each row less in
+        let to = moved a b was.0 in
+        let away = back a b was.0 to.0 to.1 in
+        ( to.0, swap-at order a b to.0 was.0 a-in b-in away ∙ was.1
+        , λ j at.
+            let from = moved a b j in
+            let same = was.2 from.0 (sym (swap-at order a b j from.0 a-in b-in from.1) ∙ at) in
+            one-place a b j was.0 to.0 (subst (Moved a b j) same from.1) away ) )
+
+pub walk-step : (left state other a : ℕ) (order : List ℕ) → 1 < left → other ≡ mixed (following state) % left → suc a ≡ left
+    → walk left state order ≡ walk a (following state) (swapped order a other)
+walk-step zero state other a order more is next = absurd (omega only more)
+walk-step (suc zero) state other a order more is next = absurd (omega only more)
+walk-step (suc (suc left)) state other a order more is next =
+    let same : a ≡ suc left = omega only next in
+    ap₂ (λ n k. walk n (following state) (swapped order n k)) (sym same) (sym is)
+
+-- What a swap leaves, from the two numbers that it found.
+pub swap-is : (order new : List ℕ) (a b x y : ℕ) → get_elem? order a ≡ Some x → get_elem? order b ≡ Some y → new ≡ set (set order a y) b x
+    → new ≡ swapped order a b
+swap-is order new a b x y one two is =
+    is ∙ ap₂ (λ y x. set (set order a y) b x) (some-is (sym two ∙ got order b (inside-at order b y two))) (some-is (sym one ∙ got order a (inside-at order a x one)))
+
+-- ---- Rows
+
+take-next : {A : Type 0} (list : List A) (i : ℕ) (x : A) → get_elem? list i ≡ Some x → take (suc i) list ≡ take i list ++ x ∷ []
+take-next [] i x at = absurd (grind only at)
+take-next (y ∷ list) zero x at = ap (λ it. it ∷ []) (some-is at)
+take-next (y ∷ list) (suc i) x at = ap (λ it. y ∷ it) (take-next list i x at)
+
+pub take-all : {A : Type 0} (list : List A) (i : ℕ) → length list ≤ i → take i list ≡ list
+take-all [] zero past = refl
+take-all [] (suc i) past = refl
+take-all (_ ∷ list) zero past = absurd (omega only past)
+take-all (y ∷ list) (suc i) past = ap (λ it. y ∷ it) (take-all list i (omega only past))
+
+pub gathered-next : (values : List Float) (width : ℕ) (rows : List ℕ) (i row : ℕ) → get_elem? rows i ≡ Some row
+    → gathered values width (take (suc i) rows) ≡ gathered values width (take i rows) ++ take width (drop (row * width) values)
+gathered-next values width rows i row at = ap (gathered values width) (take-next rows i row at) ∙ more (take i rows)
+  where
+    block : List Float
+    block = take width (drop (row * width) values)
+    more : (rows : List ℕ) → gathered values width (rows ++ row ∷ []) ≡ gathered values width rows ++ block
+    more [] = append-nil block
+    more (first ∷ rows) =
+        let front = take width (drop (first * width) values) in
+        ap (λ it. front ++ it) (more rows) ∙ sym (append_assoc front (gathered values width rows) block)
+
+pub below-next : (count : ℕ) (rows : List ℕ) (i row : ℕ) → get_elem? rows i ≡ Some row → row < count → Below count (take i rows)
+    → Below count (take (suc i) rows)
+below-next count rows i row at less before =
+    subst (Below count) (sym (take-next rows i row at)) (snoc (take i rows) before)
+  where
+    cases : (k n : ℕ) → (k < n) ⊎ (n ≤ k)
+    cases k n = omega
+    snoc : (rows : List ℕ) → Below count rows → Below count (rows ++ row ∷ [])
+    snoc rows before k other there = elim (cases k (length rows)) [
+        | inl front ↦ before k other (sym (snoc-front rows row k front) ∙ there)
+        | inr past ↦
+            let inside = inside-at (rows ++ row ∷ []) k other there in
+            let long = snoc-long rows row in
+            let last : k ≡ length rows = omega only (inside, long, past) in
+            subst (λ n. n < count) (some-is (sym (snoc-last rows row) ∙ ap (get_elem? (rows ++ row ∷ [])) (sym last) ∙ there)) less
+        ]
+
+-- A row's block lies inside the table.
+pub row-inside : (row count width : ℕ) → row < count → row * width + width ≤ count * width
+row-inside row (suc count) width less = elim (split row count less) [
+    | inl before ↦ let it = row-inside row count width before in omega only it
+    | inr here ↦ let it = ap (λ n. n * width) here in omega only it
+    ]
+  where
+    split : (i k : ℕ) → i < suc k → (i < k) ⊎ (i ≡ k)
+    split i k less = omega
+row-inside row zero width less = absurd (omega only less)
+
+pub gathered-long : (values : List Float) (count width : ℕ) (rows : List ℕ) → length values ≡ count * width → Below count rows
+    → length (gathered values width rows) ≡ length rows * width
+gathered-long values count width [] full below = nothing
+  where
+    nothing : 0 ≡ 0 * width
+    nothing = omega
+gathered-long values count width (row ∷ rows) full below =
+    let first = block (row * width) values (let it = row-inside row count width (below 0 row refl) in omega only (it, full)) in
+    let rest = gathered-long values count width rows full (λ i row at. below (suc i) row at) in
+    let both = joined (take width (drop (row * width) values)) (gathered values width rows) in
+    let more = one-more (length rows) width in
+    omega only (first, rest, both, more)
+  where
+    one-more : (n width : ℕ) → suc n * width ≡ width + n * width
+    one-more n width = omega
+    joined : (a b : List Float) → length (a ++ b) ≡ length a + length b
+    joined [] b = omega
+    joined (_ ∷ a) b = let it = joined a b in omega only it
+    taken : (count : ℕ) (list : List Float) → count ≤ length list → length (take count list) ≡ count
+    taken zero list less = refl
+    taken (suc count) [] less = absurd (omega only less)
+    taken (suc count) (_ ∷ list) less = ap suc (taken count list (omega only less))
+    block : (start : ℕ) (list : List Float) → start + width ≤ length list → length (take width (drop start list)) ≡ width
+    block zero list less = taken width list (omega only less)
+    block (suc start) [] less = absurd (omega only less)
+    block (suc start) (_ ∷ list) less = block start list (omega only less)
+
+pub head-cells : (shape : List ℕ) → 0 < length shape → cells shape ≡ get_or shape 0 0 * cells (drop 1 shape)
+head-cells [] some = absurd (omega only some)
+head-cells (size ∷ sizes) some = cells-next size sizes
+
+pub tensors-next : (entries : List (List ℕ × Tensor)) (i : ℕ) (entry : List ℕ × Tensor)
+    → get_elem? entries i ≡ Some entry → tensors (take (suc i) entries) ≡ tensors (take i entries) ++ entry.1 ∷ []
+tensors-next [] i entry at = absurd (grind only at)
+tensors-next (_ ∷ entries) zero entry at = ap (λ it. it.1 ∷ []) (some-is at)
+tensors-next (first ∷ entries) (suc i) entry at = ap (λ it. first.1 ∷ it) (tensors-next entries i entry at)
+
+pub replicate-next : {A : Type 0} (count : ℕ) (x : A) → replicate (suc count) x ≡ replicate count x ++ x ∷ []
+unfolding replicate
+replicate-next zero x = refl
+replicate-next (suc count) x = ap (λ it. x ∷ it) (replicate-next count x)
+
+pub tensors-long : (entries : List (List ℕ × Tensor)) → length (tensors entries) ≡ length entries
+tensors-long [] = refl
+tensors-long (_ ∷ entries) = ap suc (tensors-long entries)
+
+take-none : {A : Type 0} (width : ℕ) → take {A = A} width [] ≡ []
+take-none zero = refl
+take-none (suc width) = refl
+
+pub drop-take : {A : Type 0} (start width : ℕ) (list : List A) → drop start (take (start + width) list) ≡ take width (drop start list)
+drop-take zero width list = ap (λ n. take n list) zero-first
+  where
+    zero-first : 0 + width ≡ width
+    zero-first = omega
+drop-take (suc start) width [] = ap (drop (suc start)) (take-none (suc start + width)) ∙ sym (take-none width)
+drop-take (suc start) width (x ∷ list) = ap (λ n. drop (suc start) (take n (x ∷ list))) (one-in start width) ∙ drop-take start width list
+  where
+    one-in : (start width : ℕ) → suc start + width ≡ suc (start + width)
+    one-in start width = omega

@@ -5,7 +5,7 @@ from Rattle.tapes.specs use
     Unturns, Ununslices, Unwindows, Windows
 from Rattle.layers.types use AdamCheckpoint, AdamModel, Epoch
 from Rattle.optimizers.types use Adam
-from Rattle.optimizers.specs use Adapted, adam_bytes, fits, next_adam
+from Rattle.optimizers.specs use Adapted, adam_bytes, each_descend, fits, next_adam
 use Rattle.optimizers.specs as optimizing
 use Rattle.saves.specs as saves
 from Rattle.saves.specs.Again use Small, Whole
@@ -18,7 +18,7 @@ from Rattle.core.specs.Numbers.F64 use to_bits
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from RattleIeee.Arithmetic use add, div, mul, sub
 from RattleIeee.Bits use of_bits
-from Rattle.kernels.specs use Mapped, chain, item, listed, none, number, one, total
+from Rattle.kernels.specs use Each, Mapped, chain, item, listed, none, number, one, total
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64, neg
@@ -830,3 +830,53 @@ whole_file read = cond (saves.nothing_left read.1) (Some read.0) None
 
 abbrev pub loaded : List ℕ → Option AdamCheckpoint
 loaded bytes = saves.and_then (saves.next_exact checkpoint_tag bytes) (λ left. saves.and_then (next_checkpoint left) whole_file)
+
+-- ---- One gradient for each parameter
+
+-- There is a place for each parameter, and a change there has its shape.
+abbrev pub AgreesTo : ℕ → Entries → List (Option Tensor) → Type 0
+AgreesTo count entries changes =
+    (i : ℕ) → i < count → (name : List ℕ) (it change : Tensor) → get_elem? entries i ≡ Some (name, it)
+      → get_elem? changes i ≡ Some (Some change) → change.shape ≡ it.shape
+
+abbrev pub Agrees : Entries → List (Option Tensor) → Type 0
+Agrees entries changes = (length entries ≤ length changes) × AgreesTo (length entries) entries changes
+
+abbrev pub Unagreed : Entries → List (Option Tensor) → Option Error → Type 0
+Unagreed entries changes = Unless (Agrees entries changes) Mismatch Passes
+
+-- What a step makes of the parameter `it` with this change, or without one.
+abbrev pub Nudged : Float → Option Tensor → Tensor → Tensor → Type 0
+Nudged rate None it next = next ≡ it
+Nudged rate (Some change) it next =
+    (next.shape ≡ it.shape) × Each (each_descend it.values change.values rate) (length it.values) next.values
+
+-- The first `count` parameters have moved, and the others are the old ones.
+abbrev pub DescendedTo : ℕ → List (Option Tensor) → Float → Entries → Entries → Type 0
+DescendedTo count changes rate old new =
+    (length new ≡ length old)
+      × ((i : ℕ) → i < count → (name : List ℕ) (it : Tensor) → get_elem? old i ≡ Some (name, it)
+          → (change : Option Tensor) × (next : Tensor) × (get_elem? changes i ≡ Some change)
+            × (get_elem? new i ≡ Some (name, next)) × Nudged rate change it next)
+      × ((i : ℕ) → count ≤ i → get_elem? new i ≡ get_elem? old i)
+
+abbrev pub Descended : List (Option Tensor) → Float → Entries → Entries → Type 0
+Descended changes rate old new = DescendedTo (length old) changes rate old new
+
+abbrev pub Adjusted : Option Tensor → Tensor → Adam → Tensor → Adam → Type 0
+Adjusted None it slot next after = (next ≡ it) × (after ≡ slot)
+Adjusted (Some change) it slot next after = (next.shape ≡ it.shape) × Adapted it.values change.values slot after next.values
+
+abbrev pub FollowedTo : ℕ → List (Option Tensor) → AdamModel → AdamModel → Type 0
+FollowedTo count changes old new =
+    (length new.parameters.entries ≡ length old.parameters.entries) × (length new.slots ≡ length old.slots)
+      × ((i : ℕ) → i < count → (name : List ℕ) (it : Tensor) (slot : Adam) → get_elem? old.parameters.entries i ≡ Some (name, it)
+          → get_elem? old.slots i ≡ Some slot
+          → (change : Option Tensor) × (next : Tensor) × (after : Adam) × (get_elem? changes i ≡ Some change)
+            × (get_elem? new.parameters.entries i ≡ Some (name, next)) × (get_elem? new.slots i ≡ Some after)
+            × Adjusted change it slot next after)
+      × ((i : ℕ) → count ≤ i
+          → (get_elem? new.parameters.entries i ≡ get_elem? old.parameters.entries i) × (get_elem? new.slots i ≡ get_elem? old.slots i))
+
+abbrev pub Followed : List (Option Tensor) → AdamModel → AdamModel → Type 0
+Followed changes old new = FollowedTo (length old.slots) changes old new

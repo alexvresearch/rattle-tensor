@@ -1,0 +1,200 @@
+-- One gradient for each parameter: names, lengths and the other parameters stay.
+from RattleGenerated.Prelude use ThisTarget
+mod Moves {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.layers.crate.needs {𝓁} as goal
+use Rattle.layers.specs as specs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.layers.crate.proofs.Moving use But, all-but, descend-step, descended-titled, follow-step, followed-matched, followed-titled, known-at, set-at, set-but
+from Rattle.layers.crate.proofs.Reload use fits-split
+from Rattle.layers.types use AdamModel
+from Rattle.optimizers.types use Adam
+from Rattle.shapes.specs use cells
+from Rattle.tensors.specs use Passes, Unless
+from Rattle.tensors.specs.Faults use told-err
+from Rattle.tensors.types use Error, Mismatch, Tensor
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use get_elem?, length, set
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+some-is : {A : Type 0} {x y : A} → Some x ≡ Some y → x ≡ y
+some-is {A} {x} {y} e = ap (λ it. elim it as (λ _. A) [ | Some a ↦ a | None ↦ x ]) e
+
+pub impl-Parameters-descend-loop-i-preserved : goal.impl-Parameters-descend-loop-i-preserved-goal
+impl-Parameters-descend-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let old = known.loop-i.self-entries in
+    let new = known.after-match-changes.self-entries in
+    let next : known.i.result ≡ suc i = omega only known.i.is in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let changes = known.args.changes.now in
+    let rate = known.args.rate in
+    let before = known.loop-i.invariant.moved in
+    let moved : specs.DescendedTo (suc i) changes rate known.args.self.old.entries new = elim known.after-match-changes.branch [
+        | inl way ↦
+            let entry = way.element-value.value in
+            let front = way.deref_mut.ensures.before in
+            let list = way.deref_mut.result.old in
+            let at = ap (λ it. get_elem? it i) (sym front) ∙ way.element-value.is in
+            let next = way.borrow-descent_in_place.new in
+            let is : new ≡ set old i (entry.0, next) =
+              way.self-entries-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value ∙ ap (λ it. set it i (entry.0, next)) front in
+            let but = set-but old i (entry.0, next) in
+            descend-step i changes rate known.args.self.old.entries old new entry.0 entry.1 next (Some way.in-Some.field-0) before at
+              (known.element-changes.is ∙ ap Some way.in-Some.is) (subst (λ it. But i it old) (sym is) but)
+              (ap (λ it. get_elem? it i) is ∙ set-at old i (entry.0, next) (omega only (test, long)))
+              (way.descent_in_place.ensures.shape, way.descent_in_place.ensures.moved way.in-Ok.field-0 way.in-Ok.is)
+        | inr way ↦
+            let entry = known-at old i (omega only (test, long)) in
+            let same = way.self-entries-is in
+            descend-step i changes rate known.args.self.old.entries old new entry.0.0 entry.0.1 entry.0.1 None before entry.1
+              (known.element-changes.is ∙ ap Some way.in-None.is) (all-but i new old same) (ap (λ list. get_elem? list i) same ∙ entry.1) refl
+        ] in
+    record {
+      inside = omega only (next, test, long, before.0, moved.0);
+      moved = subst (λ n. specs.DescendedTo n changes rate known.args.self.old.entries new) (sym next) moved;
+    }
+
+pub impl-Parameters-descend-invariant_of-self : goal.impl-Parameters-descend-invariant_of-self-goal
+impl-Parameters-descend-invariant_of-self known =
+    let old = known.args.self.old.entries in
+    let new = known.loop-i.self-entries in
+    let i = known.loop-i.i in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let done = known.loop-i.invariant.moved in
+    let inside = known.loop-i.invariant.inside in
+    let end : i ≡ length old = omega only (test, long, done.0, inside) in
+    record { titled = descended-titled known.args.changes.now known.args.rate old new
+      (subst (λ n. specs.DescendedTo n known.args.changes.now known.args.rate old new) end done) known.ranges.self-invariant.titled; }
+
+pub impl-AdamModel-follow-in_bounds-changes : goal.impl-AdamModel-follow-in_bounds-changes-goal
+impl-AdamModel-follow-in_bounds-changes known =
+    let agrees = known.agrees.ensures.yes known.if-not-agrees.is in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let same = known.loop-i.invariant.moved.1 in
+    let aligned = known.ranges.self-invariant.aligned in
+    omega only (agrees.0, test, long, same, aligned)
+
+pub impl-AdamModel-follow-in_bounds-value : goal.impl-AdamModel-follow-in_bounds-value-goal
+impl-AdamModel-follow-in_bounds-value known =
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let same = known.loop-i.invariant.moved in
+    let aligned = known.ranges.self-invariant.aligned in
+    let before = ap length known.deref_mut-weight.ensures.before in
+    omega only (test, long, same.0, same.1, aligned, before)
+
+pub impl-AdamModel-follow-unreachable!abort-allowed : goal.impl-AdamModel-follow-unreachable!abort-allowed-goal
+impl-AdamModel-follow-unreachable!abort-allowed known =
+    let i = known.loop-i.i in
+    let old = known.args.self.old in
+    let before = known.loop-i.invariant.moved in
+    let entry = known.element-value.value in
+    let slot = known.element-value-2.value in
+    let change = known.in-Some.field-0 in
+    let at = ap (λ it. get_elem? it i) (sym known.deref_mut-weight.ensures.before) ∙ known.element-value.is in
+    let at-slot = ap (λ it. get_elem? it i) (sym known.deref_mut.ensures.before) ∙ known.element-value-2.is in
+    let rest = before.3 i omega in
+    let was = sym rest.0 ∙ at in
+    let was-slot = sym rest.1 ∙ at-slot in
+    let agrees = known.agrees.ensures.yes known.if-not-agrees.is in
+    let less = at_bound old.parameters.entries i was in
+    let shape = agrees.1 i less entry.0 entry.1 change was (known.element-changes.is ∙ ap Some known.in-Some.is) in
+    let size : length change.values ≡ length entry.1.values =
+      sym known.ranges-change.change-invariant.full ∙ ap cells shape ∙ known.ranges-weight.weight-invariant.full in
+    let fine = fits-split slot (length entry.1.values) (known.ranges.self-invariant.matched i entry.0 entry.1 slot was was-slot) in
+    let why = told-err (Unless ((length change.values ≡ length entry.1.values) × (length slot.means ≡ length entry.1.values)
+          × (length slot.squares ≡ length entry.1.values)) Mismatch Passes) known.step_in_place.result known.in-Err.field-0
+          known.step_in_place.ensures.told known.in-Err.is in
+    λ _. elim why [ | inl (bad, _) ↦ absurd (bad (size, fine.0, fine.1)) | inr (_, none) ↦ absurd (grind only none) ]
+
+pub impl-AdamModel-follow-loop-i-preserved : goal.impl-AdamModel-follow-loop-i-preserved-goal
+impl-AdamModel-follow-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let old : AdamModel = record { parameters = record { entries = known.loop-i.self-parameters-entries; }; slots = known.loop-i.self-slots; } in
+    let new : AdamModel =
+      record { parameters = record { entries = known.after-match-changes.self-parameters-entries; }; slots = known.after-match-changes.self-slots; } in
+    let next : known.i.result ≡ suc i = omega only known.i.is in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let changes = known.args.changes.now in
+    let first = known.args.self.old in
+    let before = known.loop-i.invariant.moved in
+    let aligned = known.ranges.self-invariant.aligned in
+    let entries = old.parameters.entries in
+    let moved : specs.FollowedTo (suc i) changes first new = elim known.after-match-changes.branch [
+        | inl way ↦
+            let entry = way.element-value.value in
+            let slot = way.element-value-2.value in
+            let front = way.deref_mut-weight.ensures.before in
+            let front-2 = way.deref_mut.ensures.before in
+            let weight = way.borrow-weight.new in
+            let after = way.borrow-step_in_place-in-Some.new in
+            let is : new.parameters.entries ≡ set entries i (entry.0, weight) =
+              way.self-parameters-entries-is ∙ sym way.deref_mut-weight.ensures.after ∙ way.end-value ∙ ap (λ it. set it i (entry.0, weight)) front in
+            let is-2 : new.slots ≡ set old.slots i after =
+              way.self-slots-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value-2 ∙ ap (λ it. set it i after) front-2 in
+            follow-step i changes first old new entry.0 entry.1 weight slot after (Some way.in-Some.field-0) before
+              (ap (λ it. get_elem? it i) (sym front) ∙ way.element-value.is) (ap (λ it. get_elem? it i) (sym front-2) ∙ way.element-value-2.is)
+              (known.element-changes.is ∙ ap Some way.in-Some.is)
+              (subst (λ it. But i it entries) (sym is) (set-but entries i (entry.0, weight)))
+              (subst (λ it. But i it old.slots) (sym is-2) (set-but old.slots i after))
+              (ap (λ it. get_elem? it i) is ∙ set-at entries i (entry.0, weight) (omega only (test, long, before.0, before.1, aligned)))
+              (ap (λ it. get_elem? it i) is-2 ∙ set-at old.slots i after (omega only (test, long)))
+              (way.step_in_place.ensures.shape, way.step_in_place.ensures.moved way.in-Ok.field-0 way.in-Ok.is)
+        | inr way ↦
+            let entry = known-at entries i (omega only (test, long, before.0, before.1, aligned)) in
+            let slot = known-at old.slots i (omega only (test, long)) in
+            let same = way.self-parameters-entries-is in
+            let same-2 = way.self-slots-is in
+            follow-step i changes first old new entry.0.0 entry.0.1 entry.0.1 slot.0 slot.0 None before entry.1 slot.1
+              (known.element-changes.is ∙ ap Some way.in-None.is) (all-but i new.parameters.entries entries same) (all-but i new.slots old.slots same-2)
+              (ap (λ list. get_elem? list i) same ∙ entry.1) (ap (λ list. get_elem? list i) same-2 ∙ slot.1) (refl, refl)
+        ] in
+    record {
+      inside = omega only (next, test, long, before.1, moved.1);
+      moved = subst (λ n. specs.FollowedTo n changes first new) (sym next) moved;
+    }
+
+pub impl-AdamModel-follow-invariant_of-parameters : goal.impl-AdamModel-follow-invariant_of-parameters-goal
+impl-AdamModel-follow-invariant_of-parameters known =
+    let old = known.args.self.old in
+    let new : AdamModel = record { parameters = record { entries = known.loop-i.self-parameters-entries; }; slots = known.loop-i.self-slots; } in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let done = known.loop-i.invariant.moved in
+    let inside = known.loop-i.invariant.inside in
+    let end : known.loop-i.i ≡ length old.slots = omega only (test, long, done.1, inside) in
+    record { titled = followed-titled known.args.changes.now old new (subst (λ n. specs.FollowedTo n known.args.changes.now old new) end done)
+      known.ranges.self-invariant.aligned known.ranges.self-parameters-invariant.titled; }
+
+pub impl-AdamModel-follow-invariant_of-self : goal.impl-AdamModel-follow-invariant_of-self-goal
+impl-AdamModel-follow-invariant_of-self known =
+    let old = known.args.self.old in
+    let new : AdamModel = record { parameters = record { entries = known.loop-i.self-parameters-entries; }; slots = known.loop-i.self-slots; } in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let done = known.loop-i.invariant.moved in
+    let inside = known.loop-i.invariant.inside in
+    let before = known.ranges.self-invariant in
+    let end : known.loop-i.i ≡ length old.slots = omega only (test, long, done.1, inside) in
+    record {
+      aligned = done.0 ∙ before.aligned ∙ sym done.1;
+      matched = followed-matched known.args.changes.now old new (subst (λ n. specs.FollowedTo n known.args.changes.now old new) end done) before.aligned before.matched;
+    }
+
+pub impl-AdamModel-follow-returns-clause-moved : goal.impl-AdamModel-follow-returns-clause-moved-goal
+impl-AdamModel-follow-returns-clause-moved known _ _ =
+    let old = known.args.self.old in
+    let new : AdamModel = record { parameters = record { entries = known.loop-i.self-parameters-entries; }; slots = known.loop-i.self-slots; } in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let done = known.loop-i.invariant.moved in
+    let inside = known.loop-i.invariant.inside in
+    let end : known.loop-i.i ≡ length old.slots = omega only (test, long, done.1, inside) in
+    subst (specs.Followed known.args.changes.now old) (sym known.end-self) (subst (λ n. specs.FollowedTo n known.args.changes.now old new) end done)

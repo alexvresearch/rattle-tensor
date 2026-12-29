@@ -1,0 +1,165 @@
+-- Epochs of a `Fit`, and its bytes.
+from RattleGenerated.Prelude use ThisTarget
+mod Fits {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.training.crate.needs {𝓁} as goal
+use Rattle.layers.specs as layer_specs
+use Rattle.saves.specs as saves
+use Rattle.training.specs as specs
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Numbers.F64 use to_bits
+from Rattle.saves.specs.Again use Every, Kept, read-some, Small
+from Rattle.tensors.types use Error
+from Rattle.training.crate.proofs.Again use has-first, ran-rows, reads-fit, seeds-short, snapshot-again, sound-means, sound-yes
+from Rattle.training.types use Complete, Fit
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from native.List use get_or, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub impl-Fit-run-loop-self-preserved : goal.impl-Fit-run-loop-self-preserved-goal
+impl-Fit-run-loop-self-preserved g known =
+    let args = known.args in
+    let before = known.loop-self.invariant.history in
+    let step = g.F-Fn.post args.step.now in
+    let after = g.C-Fn.post args.after.now in
+    let done = subst (specs.Pass step after args.inputs.now args.targets.now known.loop-self.self known.borrow-pass-2.new known.loop-self.state known.borrow-pass.new)
+      (known.in-Ok.is ∙ ap Ok known.in-Complete.is) known.pass.ensures.passed in
+    record { history = (suc before.0, (known.loop-self.self, known.loop-self.state, before.1, done)); }
+
+-- The rows of the epoch are those of the data, so `seen` stays within them.
+within : (rows start end count seen : ℕ) → end ≡ start → start ≡ rows → rows ≡ count → seen ≤ end → seen ≤ count
+within rows start end count seen one two three less = omega only (one, two, three, less)
+
+pub impl-Fit-cover-invariant_of-self : goal.impl-Fit-cover-invariant_of-self-goal
+impl-Fit-cover-invariant_of-self g known =
+    let start = known.at.ensures.start known.in-Ok.field-0 known.in-Ok.is in
+    let same = ran-rows (g.F-Fn.post known.args.step.now) known.in-Ok.field-0 known.borrow-run-2.new known.args.state.old known.borrow-run.new known.run-ran.result known.run-ran.ensures.ran in
+    record {
+      paired = known.ranges.self-invariant.paired;
+      inside = subst (λ n. n ≤ get_or known.args.self.old.inputs 0 0) (sym known.seen-seen.ensures.value)
+        (within (get_or known.args.inputs.now.shape 0 0) known.in-Ok.field-0.rows known.borrow-run-2.new.rows (get_or known.args.self.old.inputs 0 0) known.borrow-run-2.new.seen same start.3 known.requires.rows known.ranges-returned-epoch.epoch-invariant.inside);
+    }
+
+pub impl-Fit-cover-invariant_of-self-in-Err : goal.impl-Fit-cover-invariant_of-self-in-Err-goal
+impl-Fit-cover-invariant_of-self-in-Err g known =
+    let start = known.at.ensures.start known.in-Ok.field-0 known.in-Ok.is in
+    let same = ran-rows (g.F-Fn.post known.args.step.now) known.in-Ok.field-0 known.borrow-run-2.new known.args.state.old known.borrow-run.new known.run-ran.result known.run-ran.ensures.ran in
+    record {
+      paired = known.ranges.self-invariant.paired;
+      inside = subst (λ n. n ≤ get_or known.args.self.old.inputs 0 0) (sym known.seen-seen.ensures.value)
+        (within (get_or known.args.inputs.now.shape 0 0) known.in-Ok.field-0.rows known.borrow-run-2.new.rows (get_or known.args.self.old.inputs 0 0) known.borrow-run-2.new.seen same start.3 known.requires.rows known.ranges-returned-epoch.epoch-invariant.inside);
+    }
+
+pub impl-Fit-cover-invariant_of-self-in-Err-2 : goal.impl-Fit-cover-invariant_of-self-in-Err-2-goal
+impl-Fit-cover-invariant_of-self-in-Err-2 g known =
+    let start = known.at.ensures.start known.in-Ok.field-0 known.in-Ok.is in
+    let same = ran-rows (g.F-Fn.post known.args.step.now) known.in-Ok.field-0 known.borrow-run-2.new known.args.state.old known.borrow-run.new known.run-ran.result known.run-ran.ensures.ran in
+    record {
+      paired = known.ranges.self-invariant.paired;
+      inside = subst (λ n. n ≤ get_or known.args.self.old.inputs 0 0) (sym known.seen-seen.ensures.value)
+        (within (get_or known.args.inputs.now.shape 0 0) known.in-Ok.field-0.rows known.borrow-run-2.new.rows (get_or known.args.self.old.inputs 0 0) known.borrow-run-2.new.seen same start.3 known.requires.rows known.ranges-returned-epoch.epoch-invariant.inside);
+    }
+
+seven-on : (tag a b c d e f g : List ℕ) → ((((((tag ++ a) ++ b) ++ c) ++ d) ++ e) ++ f) ++ g ≡ tag ++ (a ++ (b ++ (c ++ (d ++ (e ++ (f ++ g))))))
+seven-on tag a b c d e f g =
+    append_assoc (((((tag ++ a) ++ b) ++ c) ++ d) ++ e) f g ∙ append_assoc ((((tag ++ a) ++ b) ++ c) ++ d) e (f ++ g)
+      ∙ append_assoc (((tag ++ a) ++ b) ++ c) d (e ++ (f ++ g)) ∙ append_assoc ((tag ++ a) ++ b) c (d ++ (e ++ (f ++ g)))
+      ∙ append_assoc (tag ++ a) b (c ++ (d ++ (e ++ (f ++ g)))) ∙ append_assoc tag a (b ++ (c ++ (d ++ (e ++ (f ++ g)))))
+
+pub impl-Fit-save-returns-clause-written : goal.impl-Fit-save-returns-clause-written-goal
+impl-Fit-save-returns-clause-written known =
+    let it = known.args.self.now in
+    let seed : known.match-seed.bytes ≡ known.borrow-put_size.new ++ saves.counts_bytes (specs.seeds it.seed) = elim known.match-seed.branch [
+      | inl way ↦ way.bytes-is ∙ way.put_counts-in-None.ensures.value ∙ ap (λ seed. known.borrow-put_size.new ++ saves.counts_bytes (specs.seeds seed)) (sym way.in-None.is)
+      | inr way ↦ way.bytes-is ∙ way.put_counts-in-Some.ensures.value ∙ ap (λ seed. known.borrow-put_size.new ++ saves.counts_bytes (specs.seeds seed)) (sym way.in-Some.is)
+      ] in
+    known.put_float.ensures.value
+      ∙ ap (λ old. old ++ saves.word (to_bits it.total)) (known.put_size-2.ensures.value
+        ∙ ap (λ old. old ++ saves.word it.seen) (known.put_floats.ensures.value
+          ∙ ap₂ (λ old list. old ++ saves.floats_bytes list) (seed
+            ∙ ap (λ old. old ++ saves.counts_bytes (specs.seeds it.seed)) (known.put_size.ensures.value
+              ∙ ap (λ old. old ++ saves.word it.size) (known.put_counts-2.ensures.value
+                ∙ ap₂ (λ old list. old ++ saves.counts_bytes list) (known.put_counts.ensures.value
+                  ∙ ap (λ list. known.args.bytes.old ++ saves.counts_bytes list) known.deref.ensures.value) known.deref-2.ensures.value)))
+            known.deref-3.ensures.value))
+      ∙ seven-on known.args.bytes.old (saves.counts_bytes it.inputs) (saves.counts_bytes it.targets) (saves.word it.size)
+          (saves.counts_bytes (specs.seeds it.seed)) (saves.floats_bytes it.means) (saves.word it.seen) (saves.word (to_bits it.total))
+
+pub impl-Fit-save-returns-clause-whole : goal.impl-Fit-save-returns-clause-whole-goal
+impl-Fit-save-returns-clause-whole known =
+    let it = known.args.self.now in
+    let paired = known.ranges.self-invariant.paired in
+    ( subst (λ list. length list < 2 ^ 64) known.deref.ensures.value known.put_counts.ensures.small
+    , subst (Every Small) known.deref.ensures.value known.put_counts.ensures.each
+    , subst (λ list. length list < 2 ^ 64) known.deref-2.ensures.value known.put_counts-2.ensures.small
+    , subst (Every Small) known.deref-2.ensures.value known.put_counts-2.ensures.each
+    , known.put_size.ensures.small
+    , seed-small it.seed (known.ranges.self-seed-variants.Some)
+    , subst (λ list. length list < 2 ^ 64) known.deref-3.ensures.value known.put_floats.ensures.small
+    , subst (Every Kept) known.deref-3.ensures.value known.put_floats.ensures.each
+    , known.put_size-2.ensures.small
+    , known.ranges.self-total.0
+    , sound-yes (get_or it.inputs 0 0) (get_or it.targets 0 0) it.size (length (specs.seeds it.seed)) it.seen
+        (seeds-short it.seed) paired.0 paired.3 (sym paired.4) known.ranges.self-invariant.inside )
+  where
+    seed-small : (seed : Option ℕ) → ((value : ℕ) → seed ≡ Some value → value < 2 ^ 64) → Every Small (specs.seeds seed)
+    seed-small None small = tt
+    seed-small (Some value) small = (small value refl, tt)
+
+-- The checks of `load` are those of its contract.
+checked : (inputs targets seeds a b : List ℕ) (size seen one two three : ℕ) (answer : Bool) → a ≡ inputs → b ≡ targets → one ≡ get_or a 0 0 → two ≡ get_or b 0 0
+    → three ≡ length seeds → answer ≡ specs.sound one two size three seen → specs.sound (get_or inputs 0 0) (get_or targets 0 0) size (length seeds) seen ≡ answer
+checked inputs targets seeds a b size seen one two three answer same same-2 first second long is =
+    ap₂ (λ rows others. specs.sound rows others size (length seeds) seen) (sym (first ∙ ap (λ it. get_or it 0 0) same)) (sym (second ∙ ap (λ it. get_or it 0 0) same-2))
+      ∙ ap (λ n. specs.sound one two size n seen) (sym long) ∙ sym is
+
+pub impl-Fit-load-invariant_of-result : goal.impl-Fit-load-invariant_of-result-goal
+impl-Fit-load-invariant_of-result known =
+    let inputs = known.in-Some.field-0 in
+    let targets = known.in-Some-counts.field-0 in
+    let size = known.in-Some-size.field-0 in
+    let seen = known.in-Some-size-2.field-0 in
+    let fine = checked inputs targets known.in-Some-counts-2.field-0 known.deref.result.now known.deref-2.result.now size seen
+      known.first.result known.first-2.result known.len.result known.sound.result known.deref.ensures.value known.deref-2.ensures.value known.first.ensures.value
+      known.first-2.ensures.value known.len.ensures.value known.sound.ensures.value ∙ known.if-not-sound.is in
+    let says = sound-means (get_or inputs 0 0) (get_or targets 0 0) size (length known.in-Some-counts-2.field-0) seen fine in
+    record {
+      paired = (says.0, has-first inputs says.1, has-first targets (subst (λ n. 0 < n) (sym says.2) says.1), says.1, sym says.2);
+      inside = says.3;
+    }
+
+-- What `load` has read before it checks the numbers.
+pub impl-Fit-load-returns-clause-told : goal.impl-Fit-load-returns-clause-told-goal
+impl-Fit-load-returns-clause-told known =
+    reads-fit known.args.from.old.left.now known.borrow-counts.new.left.now known.borrow-counts-2.new.left.now known.borrow-size.new.left.now known.borrow-counts-3.new.left.now known.borrow-floats.new.left.now known.borrow-size-2.new.left.now known.args.from.new.left.now
+      known.in-Some.field-0 known.in-Some-counts.field-0 known.in-Some-size.field-0 known.in-Some-counts-2.field-0 known.in-Some-floats.field-0
+      known.in-Some-size-2.field-0 known.in-Some-float.field-0 true
+      (read-some known.counts-inputs.ensures.told known.in-Some.is) (read-some known.counts-targets.ensures.told known.in-Some-counts.is)
+      (read-some known.size-size.ensures.told known.in-Some-size.is) (read-some known.counts-seeds.ensures.told known.in-Some-counts-2.is)
+      (read-some known.floats-means.ensures.told known.in-Some-floats.is) (read-some known.size-seen.ensures.told known.in-Some-size-2.is)
+      (read-some known.float-total.ensures.told known.in-Some-float.is)
+      (checked known.in-Some.field-0 known.in-Some-counts.field-0 known.in-Some-counts-2.field-0 known.deref.result.now known.deref-2.result.now
+        known.in-Some-size.field-0 known.in-Some-size-2.field-0 known.first.result known.first-2.result known.len.result known.sound.result known.deref.ensures.value known.deref-2.ensures.value
+        known.first.ensures.value known.first-2.ensures.value known.len.ensures.value known.sound.ensures.value ∙ known.if-not-sound.is)
+      ∙ ap (λ seed. Some (record { inputs = known.in-Some.field-0; targets = known.in-Some-counts.field-0; size = known.in-Some-size.field-0; seed = seed;
+            means = known.in-Some-floats.field-0; seen = known.in-Some-size-2.field-0; total = known.in-Some-float.field-0; }, known.args.from.new.left.now))
+          (ap specs.seed_of (sym known.deref-3.ensures.value) ∙ sym known.seed_of-seed.ensures.value)
+
+pub impl-Snapshot-to_bytes-returns-clause-written : goal.impl-Snapshot-to_bytes-returns-clause-written-goal
+impl-Snapshot-to_bytes-returns-clause-written known =
+    let it = known.args.self.now in
+    known.save-2.ensures.written
+      ∙ ap (λ old. old ++ layer_specs.model_bytes it.model) (known.put_text.ensures.value
+        ∙ ap₂ (λ old list. old ++ saves.text_bytes list) (known.save.ensures.written ∙ ap (λ old. old ++ specs.fit_bytes it.fit) known.vec!from_array-bytes.ensures.value)
+            known.deref.ensures.value)
+      ∙ append_assoc (specs.snapshot_tag ++ specs.fit_bytes it.fit) (saves.text_bytes it.note) (layer_specs.model_bytes it.model)
+      ∙ append_assoc specs.snapshot_tag (specs.fit_bytes it.fit) (saves.text_bytes it.note ++ layer_specs.model_bytes it.model)
+
+pub impl-Snapshot-to_bytes-returns-clause-again : goal.impl-Snapshot-to_bytes-returns-clause-again-goal
+impl-Snapshot-to_bytes-returns-clause-again known counted =
+    let it = known.args.self.now in
+    ap specs.loaded (impl-Snapshot-to_bytes-returns-clause-written known)
+      ∙ snapshot-again it known.save.ensures.whole (subst (λ list. length list < 2 ^ 64) known.deref.ensures.value known.put_text.ensures.small)
+          (ap layer_specs.next_model (sym (append-nil (layer_specs.model_bytes it.model))) ∙ known.save-2.ensures.again counted [])

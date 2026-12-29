@@ -3,6 +3,8 @@ mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 pub mod Files
 pub mod Reload
 pub mod Images
+pub mod Moves
+pub mod Moving
 pub mod Numbers
 from Rattle.layers.specs use framed
 from Rattle.layers.crate.proofs.Images use

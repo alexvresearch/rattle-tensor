@@ -1,0 +1,342 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌, ◌%◌
+from Rattle.core.specs.Numbers.F64 use to_bits
+from Rattle.kernels.specs use none
+from Rattle.layers.specs use Agrees, batch_end, Callback, Descended, Entries, Followed, mixed, model_bytes, next_model, PairedRows, Ran, Visit
+from Rattle.layers.types use AdamModel, Epoch, Parameters
+use Rattle.saves.specs as saves
+from Rattle.saves.specs.Again use Every, Kept, Small
+from Rattle.shapes.specs use cells
+from Rattle.tapes.specs use Backward, Changes, Unbacked
+from Rattle.tapes.types use Fixed, Input, Tape
+from Rattle.tensors.specs use After, Counts, Passes, Sliced, Told, Unless, Unmade, Unsliced
+from Rattle.tensors.types use Error, Mismatch, Shape, Tensor
+from Rattle.training.types use Complete, Fit, Outcome, Paused, Places, Snapshot, Stopped
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, ⊤
+from RattleIeee.Float use Float
+from RattleOwnership.References use MutValue
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, replicate, set, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- ---- An order for the rows
+
+abbrev pub upto : ℕ → List ℕ
+upto zero = []
+upto (suc count) = upto count ++ count ∷ []
+
+abbrev pub swapped : List ℕ → ℕ → ℕ → List ℕ
+swapped order one other = set (set order one (get_or order other 0)) other (get_or order one 0)
+
+abbrev pub following : ℕ → ℕ
+following state = (state + 0x9e3779b97f4a7c15) % 2 ^ 64
+
+-- From the last place to the second, swap with a place that isn't later.
+abbrev pub walk : (left state : ℕ) → List ℕ → List ℕ
+walk zero state order = order
+walk (suc zero) state order = order
+walk (suc (suc left)) state order =
+    walk (suc left) (following state) (swapped order (suc left) (mixed (following state) % suc (suc left)))
+
+abbrev pub shuffle : (count seed : ℕ) → List ℕ
+shuffle count seed = walk count seed (upto count)
+
+abbrev pub Below : ℕ → List ℕ → Type 0
+Below count rows = (i row : ℕ) → get_elem? rows i ≡ Some row → row < count
+
+-- Each number below `count` stands at one place, and nothing else is there.
+abbrev pub Once : ℕ → List ℕ → Type 0
+Once count order =
+    (length order ≡ count) × Below count order
+      × ((row : ℕ) → row < count → (i : ℕ) × (get_elem? order i ≡ Some row) × ((j : ℕ) → get_elem? order j ≡ Some row → j ≡ i))
+
+-- The blocks of `width` cells at these rows, one after the other.
+abbrev pub gathered : List Float → ℕ → List ℕ → List Float
+gathered values width [] = []
+gathered values width (row ∷ rows) = take width (drop (row * width) values) ++ gathered values width rows
+
+abbrev pub Taken : Tensor → List ℕ → Tensor → Type 0
+Taken table rows it =
+    (it.shape ≡ length rows ∷ drop 1 table.shape) × (it.values ≡ gathered table.values (cells (drop 1 table.shape)) rows)
+
+abbrev pub Untaken : List ℕ → List ℕ → Option Error → Type 0
+Untaken shape rows =
+    Unless (0 < length shape) Mismatch (Unless (Counts (drop 1 shape)) Shape
+      (Unless (Below (get_or shape 0 0) rows) Mismatch (Unless (Counts (length rows ∷ drop 1 shape)) Shape Passes)))
+
+-- ---- Epochs
+
+-- The order of this epoch depends on the seed and on how many are done.
+abbrev pub order_of : Fit → ℕ → List ℕ
+order_of fit seed = shuffle (get_or fit.inputs 0 0) (mixed ((seed + length fit.means) % 2 ^ 64))
+
+abbrev pub Arranged : Option ℕ → Fit → (x y x-2 y-2 : Tensor) → Type 0
+Arranged None fit x y x-2 y-2 = (x-2 ≡ x) × (y-2 ≡ y)
+Arranged (Some seed) fit x y x-2 y-2 = Taken x (order_of fit seed) x-2 × Taken y (order_of fit seed) y-2
+
+abbrev pub Unarranged : Option ℕ → Fit → (x y : Tensor) → Option Error → Type 0
+Unarranged None fit x y = Passes
+Unarranged (Some seed) fit x y = After (Untaken x.shape (order_of fit seed)) (Untaken y.shape (order_of fit seed))
+
+-- Where the epoch goes on.
+abbrev pub Begins : Fit → Tensor → Tensor → Epoch → Type 0
+Begins fit x y start =
+    (start.inputs.now ≡ x) × (start.targets.now ≡ y) × (start.size ≡ fit.size) × (start.rows ≡ get_or x.shape 0 0)
+      × (start.seen ≡ fit.seen) × (start.total ≡ fit.total)
+
+abbrev pub held : Fit → Epoch → Fit
+held fit end =
+    record { inputs = fit.inputs; targets = fit.targets; size = fit.size; seed = fit.seed; means = fit.means; seen = end.seen; total = end.total; }
+
+abbrev pub closed : Fit → Float → Fit
+closed fit mean =
+    record { inputs = fit.inputs; targets = fit.targets; size = fit.size; seed = fit.seed; means = fit.means ++ mean ∷ []; seen = 0; total = none; }
+
+-- What is called after an epoch, with its number and its mean loss.
+abbrev pub Afterwards : Type 0 → Type 1
+Afterwards S = (MutValue S × ℕ × Float) → Result Bool Error → Type 0
+
+abbrev pub Answered : Fit → Epoch → Float → Fit → Result Bool Error → Result Outcome Error → Type 0
+Answered fit end mean new (Err error) result = (new ≡ held fit end) × (result ≡ Err error)
+Answered fit end mean new (Ok again) result = (new ≡ closed fit mean) × (result ≡ Ok (cond again Complete Stopped))
+
+abbrev pub Closes : {S : Type 0} → Afterwards S → Fit → Epoch → Result (Option Float) Error → Fit → S → S → Result Outcome Error → Type 0
+Closes post fit end (Err error) new state after result = (new ≡ held fit end) × (after ≡ state) × (result ≡ Err error)
+Closes post fit end (Ok None) new state after result = (new ≡ held fit end) × (after ≡ state) × (result ≡ Ok Paused)
+Closes {S} post fit end (Ok (Some mean)) new state after result =
+    (said : Result Bool Error) × (let args : MutValue S × ℕ × Float = (record { old = state; new = after; }, length fit.means, mean) in post args said)
+      × Answered fit end mean new said result
+
+abbrev pub Covers : {S : Type 0} → Callback S → Afterwards S → Tensor → Tensor → Fit → Fit → S → S → Result Outcome Error → Type 0
+Covers {S} step post x y fit new before after result =
+    (start end : Epoch) × (state : S) × (ran : Result (Option Float) Error) × Begins fit x y start
+      × Ran step start end before state ran × Closes post fit end ran new state after result
+
+abbrev pub Fitting : Fit → Tensor → Tensor → Type 0
+Fitting fit x y = (x.shape ≡ fit.inputs) × (y.shape ≡ fit.targets)
+
+-- One call works on one epoch, or refuses the data and does nothing.
+abbrev pub Pass : {S : Type 0} → Callback S → Afterwards S → Tensor → Tensor → Fit → Fit → S → S → Result Outcome Error → Type 0
+Pass step post x y fit new before after result =
+    ((Fitting fit x y → ⊥) × (new ≡ fit) × (after ≡ before) × (result ≡ Err Mismatch))
+      ⊎ (Fitting fit x y
+          × (((error : Error) × Unarranged fit.seed fit x y (Some error) × (new ≡ fit) × (after ≡ before) × (result ≡ Err error))
+            ⊎ ((x-2 y-2 : Tensor) × Arranged fit.seed fit x y x-2 y-2 × Covers step post x-2 y-2 fit new before after result)))
+
+-- `count` epochs one after the other. No epoch follows a stop, a pause or an error.
+abbrev pub Epochs : {S : Type 0} → Callback S → Afterwards S → Tensor → Tensor → ℕ → Fit → Fit → S → S → Type 0
+Epochs step post x y zero fit new before after = (new ≡ fit) × (after ≡ before)
+Epochs {S} step post x y (suc count) fit new before after =
+    (mid : Fit) × (state : S) × Epochs step post x y count fit mid before state × Pass step post x y mid new state after (Ok Complete)
+
+abbrev pub Fitted : {S : Type 0} → Callback S → Afterwards S → Tensor → Tensor → ℕ → Fit → Fit → S → S → Result Outcome Error → Type 0
+Fitted {S} step post x y epochs fit new before after result =
+    (count : ℕ) × ((Epochs step post x y count fit new before after × (epochs ≤ length new.means) × (result ≡ Ok Complete))
+      ⊎ ((mid : Fit) × (state : S) × Epochs step post x y count fit mid before state × (length mid.means < epochs)
+          × Pass step post x y mid new state after result × (result ≡ Ok Complete → ⊥)))
+
+-- ---- Saved training
+
+abbrev pub seeds : Option ℕ → List ℕ
+seeds None = []
+seeds (Some seed) = seed ∷ []
+
+abbrev pub seed_of : List ℕ → Option ℕ
+seed_of [] = None
+seed_of (seed ∷ _) = Some seed
+
+abbrev pub fit_bytes : Fit → List ℕ
+fit_bytes it =
+    saves.counts_bytes it.inputs ++ (saves.counts_bytes it.targets ++ (saves.word it.size ++ (saves.counts_bytes (seeds it.seed)
+      ++ (saves.floats_bytes it.means ++ (saves.word it.seen ++ saves.word (to_bits it.total))))))
+
+-- One seed at most, batches with rows, and both data sets with the same rows.
+abbrev pub sound : (rows others size seeds seen : ℕ) → Bool
+sound rows others size seeds seen = ltb seeds 2 && (ltb 0 size && (ltb 0 rows && (eqb others rows && ltb seen (suc rows))))
+
+-- Then its bytes read back as the same.
+abbrev pub Sayable : Fit → Type 0
+Sayable it =
+    Small (length it.inputs) × Every Small it.inputs × Small (length it.targets) × Every Small it.targets × Small it.size
+      × Every Small (seeds it.seed) × Small (length it.means) × Every Kept it.means × Small it.seen × Kept it.total
+      × (sound (get_or it.inputs 0 0) (get_or it.targets 0 0) it.size (length (seeds it.seed)) it.seen ≡ true)
+
+abbrev pub next_fit : List ℕ → saves.Parsed Fit
+next_fit left =
+    saves.and_then (saves.next_counts left) (λ inputs. saves.and_then (saves.next_counts inputs.1) (λ targets.
+      saves.and_then (saves.next_size targets.1) (λ size. saves.and_then (saves.next_counts size.1) (λ seeds.
+        saves.and_then (saves.next_floats seeds.1) (λ means. saves.and_then (saves.next_size means.1) (λ seen.
+          saves.and_then (saves.next_float seen.1) (λ total.
+            cond (sound (get_or inputs.0 0 0) (get_or targets.0 0 0) size.0 (length seeds.0) seen.0)
+              (Some (record { inputs = inputs.0; targets = targets.0; size = size.0; seed = seed_of seeds.0; means = means.0; seen = seen.0; total = total.0; }
+                , total.1)) None)))))))
+
+-- "RTR1"
+abbrev pub snapshot_tag : List ℕ
+snapshot_tag = 82 ∷ 84 ∷ 82 ∷ 49 ∷ []
+
+abbrev pub parts_bytes : Snapshot → List ℕ
+parts_bytes it = fit_bytes it.fit ++ (saves.text_bytes it.note ++ model_bytes it.model)
+
+abbrev pub snapshot_bytes : Snapshot → List ℕ
+snapshot_bytes it = snapshot_tag ++ parts_bytes it
+
+abbrev pub next_snapshot : List ℕ → saves.Parsed Snapshot
+next_snapshot left =
+    saves.and_then (next_fit left) (λ fit. saves.and_then (saves.next_text fit.1) (λ note. saves.and_then (next_model note.1) (λ model.
+      Some (record { model = model.0; fit = fit.0; note = note.0; }, model.1))))
+
+abbrev pub whole_file : saves.Parsed Snapshot → Option Snapshot
+whole_file None = None
+whole_file (Some read) = cond (saves.nothing_left read.1) (Some read.0) None
+
+abbrev pub loaded : List ℕ → Option Snapshot
+loaded bytes = saves.and_then (saves.next_exact snapshot_tag bytes) (λ left. whole_file (next_snapshot left))
+
+-- ---- Networks
+
+-- A network gets the tape, the places of the parameters and the place of its input.
+abbrev pub Network : Type 1
+Network = (MutValue Tape × Places × ℕ) → Result ℕ Error → Type 0
+
+-- A loss gets the tape and the places of the output and of the targets.
+abbrev pub Loss : Type 1
+Loss = (MutValue Tape × ℕ × ℕ) → Result ℕ Error → Type 0
+
+abbrev pub tensors : Entries → List Tensor
+tensors [] = []
+tensors (entry ∷ entries) = entry.1 ∷ tensors entries
+
+-- A new tape with the parameters, in their order.
+abbrev pub begun : Parameters → Bool → Tape
+begun parameters learns =
+    record { steps = replicate (length parameters.entries) (cond learns Input Fixed); values = tensors parameters.entries; }
+
+abbrev pub with_data : Tape → Tensor → Tape
+with_data tape it = record { steps = tape.steps ++ Fixed ∷ []; values = tape.values ++ it ∷ []; }
+
+abbrev pub Runs : Network → Parameters → Bool → Tensor → Tape → Result ℕ Error → Type 0
+Runs network parameters learns x after result =
+    let args : MutValue Tape × Places × ℕ =
+      (record { old = with_data (begun parameters learns) x; new = after; }, record { parameters = record { now = parameters; }; }, length parameters.entries) in
+    network args result
+
+-- The loss is one cell.
+abbrev pub Lossy : Tape → ℕ → Float → Type 0
+Lossy tape at mean = (it : Tensor) × (get_elem? tape.values at ≡ Some it) × (it.values ≡ mean ∷ [])
+
+abbrev pub Weighed : Tape → Result ℕ Error → Result (Tape × ℕ × Float) Error → Type 0
+Weighed tape (Err error) result = result ≡ Err error
+Weighed tape (Ok at) result =
+    ((mean : Float) × Lossy tape at mean × (result ≡ Ok (tape, at, mean)))
+      ⊎ (((mean : Float) → Lossy tape at mean → ⊥) × (result ≡ Err Mismatch))
+
+abbrev pub Judged : Loss → Tensor → Tape → Result ℕ Error → Result (Tape × ℕ × Float) Error → Type 0
+Judged loss y tape (Err error) result = result ≡ Err error
+Judged loss y tape (Ok output) result =
+    (after : Tape) × (said : Result ℕ Error)
+      × (let args : MutValue Tape × ℕ × ℕ = (record { old = with_data tape y; new = after; }, output, length tape.values) in loss args said)
+      × Weighed after said result
+
+abbrev pub Grades : Network → Loss → Parameters → Bool → Tensor → Tensor → Result (Tape × ℕ × Float) Error → Type 0
+Grades network loss parameters learns x y result =
+    (tape : Tape) × (said : Result ℕ Error) × Runs network parameters learns x tape said × Judged loss y tape said result
+
+abbrev pub BacksUp : Tape → ℕ → Result Changes Error → Type 0
+BacksUp tape at (Err error) = Unbacked tape.steps tape.values at (Some error)
+BacksUp tape at (Ok changes) = Backward tape.steps tape.values at changes
+
+-- `Moves` says what the gradients make of the old model. Without an update the
+-- model stays.
+abbrev pub Applied : {M : Type 0} → (M → Entries) → (Changes → M → M → Type 0) → Float → M → M → Result Changes Error → Result Float Error → Type 0
+Applied entries Moves mean old new (Err error) result = (new ≡ old) × (result ≡ Err error)
+Applied entries Moves mean old new (Ok changes) result =
+    (Moves changes old new × (result ≡ Ok mean))
+      ⊎ ((Agrees (entries old) changes → ⊥) × (new ≡ old) × (result ≡ Err Mismatch))
+
+abbrev pub Improves : {M : Type 0} → (M → Entries) → (Changes → M → M → Type 0) → M → M → Result (Tape × ℕ × Float) Error → Result Float Error → Type 0
+Improves entries Moves old new (Err error) result = (new ≡ old) × (result ≡ Err error)
+Improves entries Moves old new (Ok graded) result =
+    (changes : Result Changes Error) × BacksUp graded.0 graded.1 changes × Applied entries Moves graded.2 old new changes result
+
+abbrev pub Learns : Network → Loss → AdamModel → AdamModel → Tensor → Tensor → Result Float Error → Type 0
+Learns network loss old new x y result =
+    (graded : Result (Tape × ℕ × Float) Error) × Grades network loss old.parameters true x y graded
+      × Improves (λ model. model.parameters.entries) Followed old new graded result
+
+abbrev pub LearnsByDescent : Network → Loss → Float → Parameters → Parameters → Tensor → Tensor → Result Float Error → Type 0
+LearnsByDescent network loss rate old new x y result =
+    (graded : Result (Tape × ℕ × Float) Error) × Grades network loss old true x y graded
+      × Improves (λ it. it.entries) (λ changes old new. Descended changes rate old.entries new.entries) old new graded result
+
+-- ---- Whole data sets
+
+abbrev pub marked : Result (Tape × ℕ × Float) Error → Result (Float × Bool) Error
+marked (Err error) = Err error
+marked (Ok graded) = Ok (graded.2, true)
+
+-- Batches are graded in the order that `Epoch::run` has.
+abbrev pub Grading : Network → Loss → Parameters → Callback ⊤
+Grading network loss parameters args result =
+    (graded : Result (Tape × ℕ × Float) Error) × Grades network loss parameters false args.2 args.3 graded × (result ≡ marked graded)
+
+abbrev pub going : Result ⊤ Error → Result Bool Error
+going (Err error) = Err error
+going (Ok _) = Ok true
+
+abbrev pub GradesBatch : Network → Loss → Parameters → Epoch → Epoch → Result ⊤ Error → Type 0
+GradesBatch network loss parameters old new result = Visit (Grading network loss parameters) old new tt tt (going result)
+
+abbrev pub whole_mean : Result Float Error → Result (Option Float) Error
+whole_mean (Err error) = Err error
+whole_mean (Ok mean) = Ok (Some mean)
+
+abbrev pub Evaluates : Network → Loss → Parameters → Tensor → Tensor → ℕ → Result Float Error → Type 0
+Evaluates network loss parameters x y size result =
+    ((PairedRows x.shape y.shape size → ⊥) × (result ≡ Err Mismatch))
+      ⊎ (PairedRows x.shape y.shape size × (start end : Epoch)
+          × ((start.inputs.now ≡ x) × (start.targets.now ≡ y) × (start.size ≡ size) × (start.rows ≡ get_or x.shape 0 0)
+              × (start.seen ≡ 0) × (start.total ≡ none))
+          × Ran (Grading network loss parameters) start end tt tt (whole_mean result))
+
+-- One row for each row that went in.
+abbrev pub Rowed : Tape → ℕ → ℕ → Tensor → Type 0
+Rowed tape at count it = (get_elem? tape.values at ≡ Some it) × (it.shape ≡ count ∷ drop 1 it.shape)
+
+abbrev pub Read : Tape → ℕ → Result ℕ Error → Result Tensor Error → Type 0
+Read tape count (Err error) result = result ≡ Err error
+Read tape count (Ok at) result =
+    ((it : Tensor) × Rowed tape at count it × (result ≡ Ok it))
+      ⊎ (((it : Tensor) → Rowed tape at count it → ⊥) × (result ≡ Err Mismatch))
+
+-- The output for the rows from `start` up to `end`.
+abbrev pub Outputs : Network → Parameters → Tensor → (start end : ℕ) → Result Tensor Error → Type 0
+Outputs network parameters inputs start end result =
+    ((error : Error) × Unsliced 0 start end 1 inputs.shape (Some error) × (result ≡ Err error))
+      ⊎ ((x : Tensor) × Sliced 0 start end 1 inputs.shape inputs.values x.shape x.values
+          × (tape : Tape) × (said : Result ℕ Error) × Runs network parameters false x tape said × Read tape (end - start) said result)
+
+-- The outputs of the first `suc count` batches, which end at row `seen`.
+abbrev pub Pieces : Network → Parameters → Tensor → (size count seen : ℕ) (tail : List ℕ) (values : List Float) → Type 0
+Pieces network parameters inputs size zero seen tail values =
+    (piece : Tensor) × Outputs network parameters inputs 0 seen (Ok piece)
+      × (seen ≡ batch_end 0 (get_or inputs.shape 0 0) size) × (drop 1 piece.shape ≡ tail) × (values ≡ piece.values)
+Pieces network parameters inputs size (suc count) seen tail values =
+    (before : ℕ) × (old : List Float) × (piece : Tensor) × Pieces network parameters inputs size count before tail old
+      × (before < get_or inputs.shape 0 0) × (seen ≡ batch_end before (get_or inputs.shape 0 0) size)
+      × Outputs network parameters inputs before seen (Ok piece) × (drop 1 piece.shape ≡ tail) × (values ≡ old ++ piece.values)
+
+abbrev pub Predicts : Network → Parameters → Tensor → ℕ → Result Tensor Error → Type 0
+Predicts network parameters inputs size result =
+    let rows = get_or inputs.shape 0 0 in
+    (((0 < size) × (0 < rows) → ⊥) × (result ≡ Err Mismatch))
+      ⊎ ((0 < size) × (0 < rows)
+          × (((error : Error) × Outputs network parameters inputs 0 (batch_end 0 rows size) (Err error) × (result ≡ Err error))
+            ⊎ ((count seen : ℕ) × (tail : List ℕ) × (values : List Float) × Pieces network parameters inputs size count seen tail values
+                × (((seen < rows) × (error : Error) × Outputs network parameters inputs seen (batch_end seen rows size) (Err error) × (result ≡ Err error))
+                  ⊎ ((seen < rows) × (piece : Tensor) × Outputs network parameters inputs seen (batch_end seen rows size) (Ok piece)
+                      × (drop 1 piece.shape ≡ tail → ⊥) × (result ≡ Err Mismatch))
+                  ⊎ ((seen ≡ rows) × Told (Unmade (rows ∷ tail) (length values)) result
+                      × ((it : Tensor) → result ≡ Ok it → (it.shape ≡ rows ∷ tail) × (it.values ≡ values)))))))
