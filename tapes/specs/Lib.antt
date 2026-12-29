@@ -198,7 +198,7 @@ Passes cofactors steps (Matrices a b) values y g old new =
       × Passed a left old mid × Passed b right mid new
 Passes cofactors steps (Cuts axis start end step a) values y g old new =
     (change : Option Tensor) × ToSlice steps values axis start end step a g change × Passed a change old new
-Passes cofactors steps (Peaks axis a) values y g old new =
+Passes cofactors steps (Peaks op axis a) values y g old new =
     (change : Option Tensor) × ToPeak steps values axis a y g change × Passed a change old new
 Passes cofactors steps (Views axis step a) values y g old new =
     (change : Option Tensor) × ToWindows steps values axis step a g change × Passed a change old new
@@ -578,7 +578,7 @@ Unpasses cofactors steps (Matrices a b) values y g old =
       (ToRowsEach steps values a b g) (ToColumnsEach steps values a b g) old
 Unpasses cofactors steps (Cuts axis start end step a) values y g old =
     With (UntoSlice steps values axis start end step a g) (ToSlice steps values axis start end step a g) (λ change. Unpassed a change old)
-Unpasses cofactors steps (Peaks axis a) values y g old =
+Unpasses cofactors steps (Peaks op axis a) values y g old =
     With (UntoPeak steps values axis a y g) (ToPeak steps values axis a y g) (λ change. Unpassed a change old)
 Unpasses cofactors steps (Views axis step a) values y g old =
     With (UntoWindows steps values axis step a g) (ToWindows steps values axis step a g) (λ change. Unpassed a change old)

@@ -1271,7 +1271,7 @@ send-returns-in-Peaks-clause-sent known it is =
     let y-is = known.element-values.is in
     let made = known.in-Peaks in
     let change = known.in-Ok-to_peak.field-0 in
-    inr (Peaks made.field-0 made.field-1, known.element-values.value, g, known.element-steps.is ∙ ap Some made.is, y-is, changed
+    inr (Peaks made.field-0 made.field-1 made.field-2, known.element-values.value, g, known.element-steps.is ∙ ap Some made.is, y-is, changed
       , (change, known.to_peak.ensures.found change known.in-Ok-to_peak.is, known.pass-in-Peaks.ensures.passed it is))
 
 pub send-returns-in-Err-18-clause-told : goal.send-returns-in-Err-18-clause-told-goal
@@ -1290,11 +1290,11 @@ send-returns-in-Err-18-clause-told known =
     let y = known.element-values.value in
     let y-is = known.element-values.is in
     let made = known.in-Peaks in
-    let a = made.field-1 in
+    let a = made.field-2 in
     let call = known.to_peak in
     let error = known.in-Err-to_peak.field-0 in
-    inr (bounds, inr (Peaks made.field-0 made.field-1, y, g, known.element-steps.is ∙ ap Some made.is, y-is, changed,
-        inl (error, told-err (specs.UntoPeak steps values made.field-0 a y g) call.result error call.ensures.told known.in-Err-to_peak.is, refl)))
+    inr (bounds, inr (Peaks made.field-0 made.field-1 made.field-2, y, g, known.element-steps.is ∙ ap Some made.is, y-is, changed,
+        inl (error, told-err (specs.UntoPeak steps values made.field-1 a y g) call.result error call.ensures.told known.in-Err-to_peak.is, refl)))
 
 pub send-returns-in-Peaks-clause-told : goal.send-returns-in-Peaks-clause-told-goal
 send-returns-in-Peaks-clause-told known =
@@ -1312,12 +1312,12 @@ send-returns-in-Peaks-clause-told known =
     let y = known.element-values.value in
     let y-is = known.element-values.is in
     let made = known.in-Peaks in
-    let a = made.field-1 in
+    let a = made.field-2 in
     let call = known.to_peak in
     let change = known.in-Ok-to_peak.field-0 in
     told-map (specs.Unpassed a change old) (specs.Unsent known.args.cofactors steps values k old) known.pass-in-Peaks.result
-      (λ fault bad. inr (bounds, inr (Peaks made.field-0 made.field-1, y, g, known.element-steps.is ∙ ap Some made.is, y-is, changed,
-        inr (told-ok (specs.UntoPeak steps values made.field-0 a y g) call.result change call.ensures.told known.in-Ok-to_peak.is, change, call.ensures.found change known.in-Ok-to_peak.is, bad))))
+      (λ fault bad. inr (bounds, inr (Peaks made.field-0 made.field-1 made.field-2, y, g, known.element-steps.is ∙ ap Some made.is, y-is, changed,
+        inr (told-ok (specs.UntoPeak steps values made.field-1 a y g) call.result change call.ensures.told known.in-Ok-to_peak.is, change, call.ensures.found change known.in-Ok-to_peak.is, bad))))
       known.pass-in-Peaks.ensures.told
 
 pub to_peak-returns-then-fixed-clause-found : goal.to_peak-returns-then-fixed-clause-found-goal

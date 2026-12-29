@@ -1,0 +1,76 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.exports.crate.given {𝓁} as goal
+use Rattle.exports.specs as specs
+use Rattle.saves.specs as saves
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Numbers.F64 use to_bits
+from Rattle.exports.types use Part
+from RattleGenerated.Prelude use None, Some
+from native.Bool use ltb
+from native.List use drop, get_elem?, length, take
+from std.Bool use cond
+from std.List use List, [], ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub impl-Program-run : goal.impl-Program-run-given {0}
+impl-Program-run = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.self.now.parts;
+    plays : specs.Plays now.input.now (take now.i now.self.now.parts) [] now.tape.values;
+  };
+}
+
+abbrev pub impl-Program-to_bytes : goal.impl-Program-to_bytes-given {0}
+impl-Program-to_bytes = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.self.now.parts;
+    written : now.bytes ++ specs.parts_bytes (drop now.i now.self.now.parts) ≡ specs.program_bytes now.self.now;
+    whole : (k : ℕ) (part : Part) → k < now.i → get_elem? now.self.now.parts k ≡ Some part → specs.Portable part;
+  };
+}
+
+abbrev pub impl-Program-load : goal.impl-Program-load-given {0}
+impl-Program-load = record {
+  loop-parts = λ now. record {
+    inside : length now.parts ≤ now.count;
+    ordered : specs.Ordered now.parts;
+    reads : specs.next_program now.args.from.old.left.now
+      ≡ saves.and_then (specs.next_parts (now.count - length now.parts) now.parts now.from.old.left.now) (λ parts.
+          cond (ltb now.output now.count) (Some (record { shape = now.shape; parts = parts.0; output = now.output; }, parts.1)) None);
+  };
+}
+
+abbrev pub impl-Program-from_tape : goal.impl-Program-from_tape-given {0}
+impl-Program-from_tape = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ suc now.output;
+    long : length now.parts ≡ now.k;
+    listed : specs.Listed now.tape.now now.input now.parts;
+    ordered : specs.Ordered now.parts;
+  };
+}
+
+abbrev pub unsupported : goal.unsupported-given {0}
+unsupported = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ suc now.output;
+    supported : (j : ℕ) → j < now.k → specs.Stands now.tape.now j None → ⊥;
+  };
+}
+
+abbrev pub same : goal.same-given {0}
+same = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.a.now;
+    equal : (k : ℕ) → k < now.i → get_elem? now.b.now k ≡ get_elem? now.a.now k;
+  };
+}
+
+abbrev pub alike : goal.alike-given {0}
+alike = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.a.now;
+    equal : (k : ℕ) → k < now.i → get_elem? now.b.now k ≡ get_elem? now.a.now k;
+  };
+}

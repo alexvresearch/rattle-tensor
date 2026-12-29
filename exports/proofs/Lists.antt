@@ -1,0 +1,88 @@
+-- Lists, and one operation after the other.
+mod Lists where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.exports.specs use comes_after, Makes, Ordered, Plays
+from Rattle.exports.types use Part
+from Rattle.tensors.types use Tensor
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+pub some-is : {A : Type 0} {x y : A} → Some x ≡ Some y → x ≡ y
+some-is {A} {x} {y} e = ap (λ it. elim it as (λ _. A) [ | Some a ↦ a | None ↦ x ]) e
+
+pub snoc-cases : {A : Type 0} (list : List A) (x y : A) (i : ℕ) → get_elem? (list ++ x ∷ []) i ≡ Some y
+    → ((i < length list) × (get_elem? list i ≡ Some y)) ⊎ ((i ≡ length list) × (x ≡ y))
+snoc-cases [] x y zero at = inr (refl, some-is at)
+snoc-cases [] x y (suc i) at = absurd (grind only at)
+snoc-cases (first ∷ list) x y zero at = inl (omega, at)
+snoc-cases (first ∷ list) x y (suc i) at = elim (snoc-cases list x y i at) [
+    | inl (less, here) ↦ inl (omega only less, here)
+    | inr (last, same) ↦ inr (ap suc last, same)
+    ]
+
+pub take-next : {A : Type 0} (list : List A) (i : ℕ) (x : A) → get_elem? list i ≡ Some x → take (suc i) list ≡ take i list ++ x ∷ []
+take-next [] i x at = absurd (grind only at)
+take-next (y ∷ list) zero x at = ap (λ it. it ∷ []) (some-is at)
+take-next (y ∷ list) (suc i) x at = ap (λ it. y ∷ it) (take-next list i x at)
+
+pub take-all : {A : Type 0} (list : List A) (i : ℕ) → length list ≤ i → take i list ≡ list
+take-all [] zero past = refl
+take-all [] (suc i) past = refl
+take-all (_ ∷ list) zero past = absurd (omega only past)
+take-all (y ∷ list) (suc i) past = ap (λ it. y ∷ it) (take-all list i (omega only past))
+
+pub from-here : {A : Type 0} (list : List A) (i : ℕ) (x : A) → get_elem? list i ≡ Some x → drop i list ≡ x ∷ drop (suc i) list
+from-here [] i x at = absurd (grind only at)
+from-here (y ∷ list) zero x at = ap (λ it. it ∷ list) (some-is at)
+from-here (y ∷ list) (suc i) x at = from-here list i x at
+
+pub none-left : {A : Type 0} (list : List A) (i : ℕ) → length list ≤ i → drop i list ≡ []
+none-left [] zero past = refl
+none-left [] (suc i) past = refl
+none-left (y ∷ list) zero past = absurd (omega only past)
+none-left (y ∷ list) (suc i) past = none-left list i (omega only past)
+
+pub same-lists : {A : Type 0} (a b : List A) → length a ≡ length b → ((i : ℕ) → i < length a → get_elem? b i ≡ get_elem? a i) → a ≡ b
+same-lists [] [] long each = refl
+same-lists [] (_ ∷ _) long each = absurd (omega only long)
+same-lists (_ ∷ _) [] long each = absurd (omega only long)
+same-lists {A} (x ∷ a) (y ∷ b) long each =
+    ap₂ (λ (x : A) (list : List A). x ∷ list) (sym (some-is (each 0 omega))) (same-lists a b (omega only long) (λ i less. each (suc i) (omega only less)))
+
+pub got : (list : List ℕ) (i x : ℕ) → get_elem? list i ≡ Some x → x ≡ get_or list i 0
+got [] i x at = absurd (grind only at)
+got (_ ∷ list) zero x at = sym (some-is at)
+got (_ ∷ list) (suc i) x at = got list i x at
+
+-- Lists as long as an index have a value there.
+pub has-some : {A : Type 0} (list : List A) (i : ℕ) (x : A) → get_elem? list i ≡ Some x → i < length list
+has-some [] i x at = absurd (grind only at)
+has-some (_ ∷ list) zero x at = omega
+has-some (_ ∷ list) (suc i) x at = let less = has-some list i x at in omega only less
+
+pub ordered-added : (parts : List Part) (part : Part) → Ordered parts → comes_after part (length parts) ≡ true → Ordered (parts ++ part ∷ [])
+ordered-added parts part before now k other at = elim (snoc-cases parts part other k at) [
+    | inl (_, here) ↦ before k other here
+    | inr (last, same) ↦ ap₂ comes_after (sym same) last ∙ now
+    ]
+
+-- ---- Operations
+
+pub plays-next : (x : Tensor) (front : List Part) (part : Part) (start mid : List Tensor) (made : Tensor) → Plays x front start mid → Makes part x mid made
+    → Plays x (front ++ part ∷ []) start (mid ++ made ∷ [])
+plays-next x [] part start mid made same makes =
+    (made, subst (λ values. Makes part x values made) same makes, ap (λ it. it ++ made ∷ []) same)
+plays-next x (first ∷ front) part start mid made (one, does, more) makes = (one, does, plays-next x front part (start ++ one ∷ []) mid made more makes)
+
+pub added-long : {A : Type 0} (list : List A) (x : A) → length (list ++ x ∷ []) ≡ suc (length list)
+added-long [] x = refl
+added-long (y ∷ list) x = ap suc (added-long list x)
+
+pub plays-long : (x : Tensor) (parts : List Part) (start end : List Tensor) → Plays x parts start end → length end ≡ length start + length parts
+plays-long x [] start end same = let long = ap length same in omega only long
+plays-long x (_ ∷ parts) start end (made, _, more) =
+    let rest = plays-long x parts (start ++ made ∷ []) end more in let one = added-long start made in omega only (rest, one)

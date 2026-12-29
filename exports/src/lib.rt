@@ -1,0 +1,427 @@
+//! Trained networks as plain lists of operations, to run or to keep in a file.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use kernels::{Binary, Fold, Unary};
+use saves::{put_counts, put_size, put_tensor, Reader};
+use tapes::{Step, Tape};
+use tensors::{Error, Tensor};
+
+ghost { use Rattle.exports.specs as specs };
+ghost { use Rattle.saves.specs as saves };
+ghost { use Rattle.tensors.specs as tensor_specs };
+ghost { use Rattle.tensors.types as tensor_types };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from native.List use get_elem?, get_or, length };
+ghost { from std.Bool use false, true };
+ghost { from std.List use [], ◌∷◌, ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// One operation of a `Program`. The last number of each is the place of the
+/// array that it works on. Operations on two arrays end with both places.
+#[derive(Clone, Debug, Drop, PartialEq)]
+pub enum Part {
+    /// The array that the program is run on.
+    Input,
+    /// An array that is always the same.
+    Weight(Tensor),
+    Map(Unary, usize),
+    Combine(Binary, usize, usize),
+    Product(usize, usize),
+    /// The products of matching matrices in two stacks.
+    Each(usize, usize),
+    /// The fold and its axis.
+    Fold(Fold, usize, usize),
+    Reshape(Vec<usize>, usize),
+    Repeat(Vec<usize>, usize),
+    /// The two axes that change places.
+    Swap(usize, usize, usize),
+    /// The axis.
+    Join(usize, usize, usize),
+    /// The axis, the start, the end and the step.
+    Slice(usize, usize, usize, usize, usize),
+    /// The axis, the size and the step.
+    Windows(usize, usize, usize, usize),
+    /// The axis, the start, the end and the step, and the shape to fill with zeros.
+    Fill(usize, usize, usize, usize, Vec<usize>, usize),
+}
+
+/// A network without anything that only training needs: no loss, no gradients
+/// and no optimizer. It takes arrays of one shape, batch size included.
+#[derive(Clone, Debug, Drop, PartialEq)]
+pub struct Program {
+    shape: Vec<usize>,
+    parts: Vec<Part>,
+    output: usize,
+    ghost ordered: { specs.Ordered parts },
+    ghost inside: { output < length parts },
+}
+
+impl Program {
+    /// The operations on the tape up to `output`, with the array at `input` as
+    /// the input and all other recorded arrays as weights.
+    ///
+    /// The program is run once on that input, and it is only returned if it
+    /// gives the output on the tape bit for bit. `Error::Mismatch` if it
+    /// doesn't, if a place is not on the tape or if an operation can't be
+    /// exported. `unsupported` finds that operation.
+    pub fn from_tape(tape: &Tape, input: usize, output: usize) -> Result<Self, Error>
+        ensures exported { (it : _) → result ≡ Ok it → specs.Exported tape.now input output it }
+        ensures refused { (error : _) → result ≡ Err error → (error ≡ tensor_types.Mismatch) × specs.Unexported tape.now input output }
+    {
+        let Some(x) = tape.value(input) else { return Err(Error::Mismatch); };
+        let Some(y) = tape.value(output) else { return Err(Error::Mismatch); };
+        let mut parts = Vec::new();
+        let mut k = 0usize;
+        while k <= output {
+            let part = if k == input { Part::Input } else {
+                let Some(step) = tape.step(k) else { return Err(Error::Mismatch); };
+                let Some(value) = tape.value(k) else { return Err(Error::Mismatch); };
+                let Some(it) = part_of(step, value) else { return Err(Error::Mismatch); };
+                it
+            };
+            if !comes_after(&part, k) { return Err(Error::Mismatch); }
+            parts.push(part);
+            k += 1;
+        }
+        let it = Program { shape: x.shape().to_vec(), parts, output };
+        let made = match it.run(x, 1) { Ok(made) => made, Err(_) => return Err(Error::Mismatch) };
+        if !alike(&made, y) { return Err(Error::Mismatch); }
+        Ok(it)
+    }
+
+    /// The shape that `run` takes.
+    pub fn shape(&self) -> &[usize]
+        ensures { result.now ≡ self.now.shape }
+    { &self.shape }
+
+    pub fn parts(&self) -> &[Part]
+        ensures { result.now ≡ self.now.parts }
+    { &self.parts }
+
+    /// The place of the operation whose array is the answer.
+    pub fn output(&self) -> usize
+        ensures { result ≡ self.now.output }
+    { self.output }
+
+    /// The output for this input. Matrix products use up to `threads` threads.
+    /// `Error::Mismatch` if the shape isn't that of the program.
+    pub fn run(&self, input: &Tensor, threads: usize) -> Result<Tensor, Error>
+        ensures run { specs.Runs self.now input.now result }
+    {
+        if !same(input.shape(), &self.shape) { return Err(Error::Mismatch); }
+        let mut tape = Tape::new();
+        let mut i = 0usize;
+        while i < self.parts.len() {
+            if let Err(error) = play(&mut tape, &self.parts[i], input, threads) { return Err(error); }
+            i += 1;
+        }
+        let Some(it) = tape.value(self.output) else { unreachable!() };
+        Ok(it.clone())
+    }
+
+    /// Bytes to keep in a file. They hold every number bit for bit.
+    pub fn to_bytes(&self) -> Vec<u8>
+        ensures written { result ≡ specs.program_bytes self.now }
+        /// `from_bytes` gives the same back. The one condition is about weights
+        /// without cells whose other axes overflow.
+        ensures again { specs.Counted self.now.parts → specs.loaded result ≡ Some self.now }
+    {
+        let mut bytes = vec![b'R', b'T', b'G', b'1'];
+        put_counts(&mut bytes, &self.shape);
+        put_size(&mut bytes, self.output);
+        put_size(&mut bytes, self.parts.len());
+        let mut i = 0usize;
+        while i < self.parts.len() {
+            put_part(&mut bytes, &self.parts[i]);
+            i += 1;
+        }
+        bytes
+    }
+
+    /// Read back what `to_bytes` wrote. Any other bytes give `Error::Mismatch`,
+    /// such as an unknown operation or one that needs a later one.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error>
+        ensures loaded { (it : _) → result ≡ Ok it → specs.loaded bytes.now ≡ Some it }
+        ensures refused { (error : _) → result ≡ Err error → (error ≡ tensor_types.Mismatch) × (specs.loaded bytes.now ≡ None) }
+    {
+        let mut from = Reader::new(bytes);
+        if !from.expect(&[b'R', b'T', b'G', b'1']) { return Err(Error::Mismatch); }
+        match Program::load(&mut from) {
+            Some(it) => if from.finished() { Ok(it) } else { Err(Error::Mismatch) },
+            None => Err(Error::Mismatch),
+        }
+    }
+
+    fn load(from: &mut Reader<'_>) -> Option<Self>
+        ensures told { saves.Reads result (specs.next_program from.old.left.now) from.new.left.now }
+    {
+        let Some(shape) = from.counts() else { return None; };
+        let Some(output) = from.size() else { return None; };
+        let Some(count) = from.size() else { return None; };
+        let mut parts = Vec::new();
+        while parts.len() < count {
+            let Some(part) = load_part(from) else { return None; };
+            if !comes_after(&part, parts.len()) { return None; }
+            parts.push(part);
+        }
+        if output >= count { return None; }
+        Some(Program { shape, parts, output })
+    }
+}
+
+/// The place of the first operation up to `output` that `Program::from_tape`
+/// can't export, if there is one. These are solving, inverses, determinants,
+/// singular values and eigenvalues, and their vectors.
+pub fn unsupported(tape: &Tape, output: usize) -> Option<usize>
+    ensures found { (k : _) → result ≡ Some k → (k ≤ output) × specs.Stands tape.now k None × ((j : ℕ) → j < k → specs.Stands tape.now j None → ⊥) }
+    ensures none { result ≡ None → (j : ℕ) → j ≤ output → specs.Stands tape.now j None → ⊥ }
+{
+    let mut k = 0usize;
+    while k <= output {
+        let Some(step) = tape.step(k) else { return None; };
+        let Some(value) = tape.value(k) else { return None; };
+        if part_of(step, value).is_none() { return Some(k); }
+        if k == output { return None; }
+        k += 1;
+    }
+    None
+}
+
+// The operation that made an array. The array tells what the step leaves out.
+fn part_of(step: Step, value: &Tensor) -> Option<Part>
+    ensures { result ≡ specs.part_of «step» value.now }
+{
+    match step {
+        Step::Input => Some(Part::Weight(value.clone())),
+        Step::Fixed => Some(Part::Weight(value.clone())),
+        Step::Cells(op, a) => Some(Part::Map(op, a)),
+        Step::Pairs(op, a, b) => Some(Part::Combine(op, a, b)),
+        Step::Product(a, b) => Some(Part::Product(a, b)),
+        Step::Matrices(a, b) => Some(Part::Each(a, b)),
+        Step::Along(axis, a) => Some(Part::Fold(Fold::Sum, axis, a)),
+        Step::Peaks(op, axis, a) => Some(Part::Fold(op, axis, a)),
+        Step::Shaped(a) => Some(Part::Reshape(value.shape().to_vec(), a)),
+        Step::Repeated(a) => Some(Part::Repeat(value.shape().to_vec(), a)),
+        Step::Turned(first, second, a) => Some(Part::Swap(first, second, a)),
+        Step::Joins(axis, a, b) => Some(Part::Join(axis, a, b)),
+        Step::Cuts(axis, start, end, step, a) => Some(Part::Slice(axis, start, end, step, a)),
+        Step::Views(axis, step, a) => Some(Part::Windows(axis, last(value.shape()), step, a)),
+        Step::Pads(axis, start, end, step, a) => Some(Part::Fill(axis, start, end, step, value.shape().to_vec(), a)),
+        Step::Solves(_, _) => None,
+        Step::Inverts(_) => None,
+        Step::Determines(_) => None,
+        Step::Values(_, _, _) => None,
+        Step::Logs(_) => None,
+        Step::Eigenvectors(_) => None,
+        Step::SingularVectors(_, _) => None,
+    }
+}
+
+fn last(counts: &[usize]) -> usize
+    ensures { result ≡ specs.last counts.now }
+{
+    if counts.len() == 0 { return 0; }
+    counts[counts.len() - 1]
+}
+
+// Whether the operation at place `k` only needs earlier ones.
+fn comes_after(part: &Part, k: usize) -> bool
+    ensures { result ≡ specs.comes_after part.now k }
+{
+    match part {
+        Part::Input => true,
+        Part::Weight(_) => true,
+        Part::Map(_, a) => *a < k,
+        Part::Combine(_, a, b) => *a < k && *b < k,
+        Part::Product(a, b) => *a < k && *b < k,
+        Part::Each(a, b) => *a < k && *b < k,
+        Part::Fold(_, _, a) => *a < k,
+        Part::Reshape(_, a) => *a < k,
+        Part::Repeat(_, a) => *a < k,
+        Part::Swap(_, _, a) => *a < k,
+        Part::Join(_, a, b) => *a < k && *b < k,
+        Part::Slice(_, _, _, _, a) => *a < k,
+        Part::Windows(_, _, _, a) => *a < k,
+        Part::Fill(_, _, _, _, _, a) => *a < k,
+    }
+}
+
+// Work out one operation. Its array goes to the end of the tape.
+fn play(tape: &mut Tape, part: &Part, input: &Tensor, threads: usize) -> Result<usize, Error>
+    ensures played {
+        (at : _) → result ≡ Ok at → (made : _) × specs.Makes part.now input.now tape.old.values made × (tape.new.values ≡ tape.old.values ++ made ∷ [])
+    }
+    ensures told { tensor_specs.Told (specs.Unmakes part.now tape.old.values) result }
+{
+    match part {
+        Part::Input => Ok(tape.constant(input.clone())),
+        Part::Weight(it) => Ok(tape.constant(it.clone())),
+        Part::Map(op, a) => tape.map(*op, *a),
+        Part::Combine(op, a, b) => tape.combine(*op, *a, *b),
+        Part::Product(a, b) => tape.matmul(*a, *b, threads),
+        Part::Each(a, b) => tape.matmul_each(*a, *b, threads),
+        Part::Fold(op, axis, a) => match op {
+            Fold::Sum => tape.sum(*a, *axis),
+            Fold::Largest => tape.largest(*a, *axis),
+            Fold::Smallest => tape.smallest(*a, *axis),
+        },
+        Part::Reshape(shape, a) => tape.reshape(*a, shape.clone()),
+        Part::Repeat(shape, a) => tape.broadcast_to(*a, shape.clone()),
+        Part::Swap(first, second, a) => tape.swap_axes(*a, *first, *second),
+        Part::Join(axis, a, b) => tape.join(*a, *b, *axis),
+        Part::Slice(axis, start, end, step, a) => tape.slice(*a, *axis, *start, *end, *step),
+        Part::Windows(axis, size, step, a) => tape.windows(*a, *axis, *size, *step),
+        Part::Fill(axis, start, end, step, shape, a) => tape.unslice(*a, *axis, *start, *end, *step, shape.clone()),
+    }
+}
+
+// The kind of an operation and its numbers. A shape comes last.
+fn coded(part: &Part) -> Vec<usize>
+    ensures { result ≡ specs.coded part.now }
+{
+    match part {
+        Part::Input => vec![0],
+        Part::Weight(_) => vec![1],
+        Part::Map(op, a) => vec![2, unary_code(*op), *a],
+        Part::Combine(op, a, b) => vec![3, binary_code(*op), *a, *b],
+        Part::Product(a, b) => vec![4, *a, *b],
+        Part::Each(a, b) => vec![5, *a, *b],
+        Part::Fold(op, axis, a) => vec![6, fold_code(*op), *axis, *a],
+        Part::Reshape(shape, a) => { let mut it = vec![7, *a]; it.extend_from_slice(shape); it }
+        Part::Repeat(shape, a) => { let mut it = vec![8, *a]; it.extend_from_slice(shape); it }
+        Part::Swap(first, second, a) => vec![9, *first, *second, *a],
+        Part::Join(axis, a, b) => vec![10, *axis, *a, *b],
+        Part::Slice(axis, start, end, step, a) => vec![11, *axis, *start, *end, *step, *a],
+        Part::Windows(axis, size, step, a) => vec![12, *axis, *size, *step, *a],
+        Part::Fill(axis, start, end, step, shape, a) => { let mut it = vec![13, *axis, *start, *end, *step, *a]; it.extend_from_slice(shape); it }
+    }
+}
+
+// The operation with this code. A weight isn't one, since its array comes after.
+fn uncoded(code: &[usize]) -> Option<Part>
+    ensures { result ≡ specs.uncoded code.now }
+{
+    let [kind, numbers @ ..] = code else { return None; };
+    match *kind {
+        0 => match numbers { [] => Some(Part::Input), _ => None },
+        2 => match numbers { [op, a] => match unary_of(*op) { Some(op) => Some(Part::Map(op, *a)), None => None }, _ => None },
+        3 => match numbers { [op, a, b] => match binary_of(*op) { Some(op) => Some(Part::Combine(op, *a, *b)), None => None }, _ => None },
+        4 => match numbers { [a, b] => Some(Part::Product(*a, *b)), _ => None },
+        5 => match numbers { [a, b] => Some(Part::Each(*a, *b)), _ => None },
+        6 => match numbers { [op, axis, a] => match fold_of(*op) { Some(op) => Some(Part::Fold(op, *axis, *a)), None => None }, _ => None },
+        7 => match numbers { [a, shape @ ..] => Some(Part::Reshape(shape.to_vec(), *a)), _ => None },
+        8 => match numbers { [a, shape @ ..] => Some(Part::Repeat(shape.to_vec(), *a)), _ => None },
+        9 => match numbers { [first, second, a] => Some(Part::Swap(*first, *second, *a)), _ => None },
+        10 => match numbers { [axis, a, b] => Some(Part::Join(*axis, *a, *b)), _ => None },
+        11 => match numbers { [axis, start, end, step, a] => Some(Part::Slice(*axis, *start, *end, *step, *a)), _ => None },
+        12 => match numbers { [axis, size, step, a] => Some(Part::Windows(*axis, *size, *step, *a)), _ => None },
+        13 => match numbers { [axis, start, end, step, a, shape @ ..] => Some(Part::Fill(*axis, *start, *end, *step, shape.to_vec(), *a)), _ => None },
+        _ => None,
+    }
+}
+
+fn unary_code(op: Unary) -> usize
+    ensures { result ≡ specs.unary_code «op» }
+{
+    match op {
+        Unary::Negate => 0, Unary::Abs => 1, Unary::Sqrt => 2, Unary::Exp => 3,
+        Unary::Ln => 4, Unary::Tanh => 5, Unary::Sigmoid => 6, Unary::Relu => 7,
+    }
+}
+
+fn unary_of(code: usize) -> Option<Unary>
+    ensures { result ≡ specs.unary_of code }
+{
+    match code {
+        0 => Some(Unary::Negate), 1 => Some(Unary::Abs), 2 => Some(Unary::Sqrt), 3 => Some(Unary::Exp),
+        4 => Some(Unary::Ln), 5 => Some(Unary::Tanh), 6 => Some(Unary::Sigmoid), 7 => Some(Unary::Relu),
+        _ => None,
+    }
+}
+
+fn binary_code(op: Binary) -> usize
+    ensures { result ≡ specs.binary_code «op» }
+{
+    match op {
+        Binary::Add => 0, Binary::Sub => 1, Binary::Mul => 2, Binary::Div => 3, Binary::Max => 4,
+        Binary::Min => 5, Binary::Less => 6, Binary::AtMost => 7, Binary::Equal => 8,
+    }
+}
+
+fn binary_of(code: usize) -> Option<Binary>
+    ensures { result ≡ specs.binary_of code }
+{
+    match code {
+        0 => Some(Binary::Add), 1 => Some(Binary::Sub), 2 => Some(Binary::Mul), 3 => Some(Binary::Div), 4 => Some(Binary::Max),
+        5 => Some(Binary::Min), 6 => Some(Binary::Less), 7 => Some(Binary::AtMost), 8 => Some(Binary::Equal),
+        _ => None,
+    }
+}
+
+fn fold_code(op: Fold) -> usize
+    ensures { result ≡ specs.fold_code «op» }
+{
+    match op { Fold::Sum => 0, Fold::Largest => 1, Fold::Smallest => 2 }
+}
+
+fn fold_of(code: usize) -> Option<Fold>
+    ensures { result ≡ specs.fold_of code }
+{
+    match code { 0 => Some(Fold::Sum), 1 => Some(Fold::Largest), 2 => Some(Fold::Smallest), _ => None }
+}
+
+fn put_part(bytes: &mut Vec<u8>, part: &Part)
+    ensures written { bytes.new ≡ bytes.old ++ specs.part_bytes part.now }
+    ensures whole { specs.Portable part.now }
+{
+    put_counts(bytes, &coded(part));
+    if let Part::Weight(it) = part { put_tensor(bytes, it); }
+}
+
+fn load_part(from: &mut Reader<'_>) -> Option<Part>
+    ensures told { saves.Reads result (specs.next_part from.old.left.now) from.new.left.now }
+{
+    let Some(code) = from.counts() else { return None; };
+    if is_weight(&code) {
+        return match from.tensor() { Some(it) => Some(Part::Weight(it)), None => None };
+    }
+    uncoded(&code)
+}
+
+fn is_weight(code: &[usize]) -> bool
+    ensures { result ≡ specs.is_weight code.now }
+{
+    match code { [1] => true, _ => false }
+}
+
+fn same(a: &[usize], b: &[usize]) -> bool
+    ensures yes { result ≡ true → a.now ≡ b.now }
+    ensures no { result ≡ false → a.now ≡ b.now → ⊥ }
+{
+    if a.len() != b.len() { return false; }
+    let mut i = 0usize;
+    while i < a.len() {
+        if a[i] != b[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+// Whether two arrays agree in shape and in every bit.
+fn alike(a: &Tensor, b: &Tensor) -> bool
+    ensures yes { result ≡ true → a.now ≡ b.now }
+    ensures no { result ≡ false → a.now ≡ b.now → ⊥ }
+{
+    if !same(a.shape(), b.shape()) { return false; }
+    let (a, b) = (a.data(), b.data());
+    if a.len() != b.len() { return false; }
+    let mut i = 0usize;
+    while i < a.len() {
+        if a[i].to_bits() != b[i].to_bits() { return false; }
+        i += 1;
+    }
+    true
+}

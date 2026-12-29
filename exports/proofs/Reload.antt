@@ -1,0 +1,131 @@
+-- A saved program reads back as the same one.
+mod Reload where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+use Rattle.saves.specs as saves
+from Rattle.saves.specs.Again use counts-again, Every, exact-again, size-again, Small, tensor-again
+from Rattle.exports.specs use
+    binary_code, binary_of, body_bytes, cells_bytes, coded, comes_after, Counted, fold_code, fold_of, is_weight, loaded, next_part, next_parts,
+      next_program, Ordered, part_bytes, parts_bytes, Portable, program_bytes, tag, unary_code, unary_of, uncoded, whole_file
+from Rattle.exports.types use
+    Combine, Each, Fill, Fold, Input, Join, Map, Part, Product, Program, Repeat, Reshape, Slice, Swap, Weight, Windows
+use Rattle.kernels.types as kernels
+from Rattle.kernels.types use
+    Abs, Add, AtMost, Binary, Div, Equal, Exp, Largest, Less, Ln, Max, Min, Mul, Negate, Relu, Sigmoid, Smallest, Sqrt, Sub, Sum, Tanh, Unary
+from Rattle.tensors.specs use Counts
+from Rattle.tensors.types use Tensor
+from RattleGenerated.Prelude use None, Option, Some, ⊤
+from native.Bool use ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+unary-again : (op : Unary) → unary_of (unary_code op) ≡ Some op
+unary-again Negate = refl
+unary-again Abs = refl
+unary-again Sqrt = refl
+unary-again Exp = refl
+unary-again Ln = refl
+unary-again Tanh = refl
+unary-again Sigmoid = refl
+unary-again Relu = refl
+
+binary-again : (op : Binary) → binary_of (binary_code op) ≡ Some op
+binary-again Add = refl
+binary-again Sub = refl
+binary-again Mul = refl
+binary-again Div = refl
+binary-again Max = refl
+binary-again Min = refl
+binary-again Less = refl
+binary-again AtMost = refl
+binary-again Equal = refl
+
+fold-again : (op : kernels.fold-Fold) → fold_of (fold_code op) ≡ Some op
+fold-again Sum = refl
+fold-again Largest = refl
+fold-again Smallest = refl
+
+-- The code comes first, and then the cells of a weight.
+start : (part : Part) (rest : List ℕ) → Small (length (coded part)) × Every Small (coded part)
+    → next_part (part_bytes part ++ rest)
+      ≡ cond (is_weight (coded part)) (saves.and_then (saves.next_tensor (cells_bytes part ++ rest)) (λ it. Some (Weight it.0, it.1)))
+          (saves.and_then (uncoded (coded part)) (λ made. Some (made, cells_bytes part ++ rest)))
+start part rest (long, small) =
+    ap next_part (append_assoc (saves.counts_bytes (coded part)) (cells_bytes part) rest)
+      ∙ ap (λ read. saves.and_then read (λ code. cond (is_weight code.0)
+          (saves.and_then (saves.next_tensor code.1) (λ it. Some (Weight it.0, it.1)))
+          (saves.and_then (uncoded code.0) (λ part. Some (part, code.1)))))
+          (counts-again (coded part) (cells_bytes part ++ rest) long small)
+
+pub part-again : (part : Part) (rest : List ℕ) → Portable part → ((it : Tensor) → part ≡ Weight it → Counts it.shape)
+    → next_part (part_bytes part ++ rest) ≡ Some (part, rest)
+part-again Input rest (long, small, _) counted = start Input rest (long, small)
+part-again (Weight it) rest (long, small, whole) counted =
+    start (Weight it) rest (long, small)
+      ∙ ap (λ (read : saves.Parsed Tensor). saves.and_then {B = Part × List ℕ} read (λ it. Some (Weight it.0, it.1))) (tensor-again it rest (whole it refl (counted it refl)))
+part-again (Map op a) rest (long, small, _) counted =
+    start (Map op a) rest (long, small) ∙ ap (λ found. saves.and_then (saves.and_then found (λ op. Some (Map op a))) (λ made. Some (made, rest))) (unary-again op)
+part-again (Combine op a b) rest (long, small, _) counted =
+    start (Combine op a b) rest (long, small)
+      ∙ ap (λ found. saves.and_then (saves.and_then found (λ op. Some (Combine op a b))) (λ made. Some (made, rest))) (binary-again op)
+part-again (Product a b) rest (long, small, _) counted = start (Product a b) rest (long, small)
+part-again (Each a b) rest (long, small, _) counted = start (Each a b) rest (long, small)
+part-again (Fold op axis a) rest (long, small, _) counted =
+    start (Fold op axis a) rest (long, small)
+      ∙ ap (λ found. saves.and_then (saves.and_then found (λ op. Some (Fold op axis a))) (λ made. Some (made, rest))) (fold-again op)
+part-again (Reshape shape a) rest (long, small, _) counted = start (Reshape shape a) rest (long, small)
+part-again (Repeat shape a) rest (long, small, _) counted = start (Repeat shape a) rest (long, small)
+part-again (Swap first second a) rest (long, small, _) counted = start (Swap first second a) rest (long, small)
+part-again (Join axis a b) rest (long, small, _) counted = start (Join axis a b) rest (long, small)
+part-again (Slice axis from to step a) rest (long, small, _) counted = start (Slice axis from to step a) rest (long, small)
+part-again (Windows axis size step a) rest (long, small, _) counted = start (Windows axis size step a) rest (long, small)
+part-again (Fill axis from to step shape a) rest (long, small, _) counted = start (Fill axis from to step shape a) rest (long, small)
+
+-- One operation read is one step of reading them all.
+pub next-one : (more : ℕ) (parts : List Part) (part : Part) (left rest : List ℕ) → next_part left ≡ Some (part, rest)
+    → comes_after part (length parts) ≡ true → next_parts (suc more) parts left ≡ next_parts more (parts ++ part ∷ []) rest
+next-one more parts part left rest read after =
+    ap (λ read. saves.and_then read (λ part. cond (comes_after part.0 (length parts)) (next_parts more (parts ++ part.0 ∷ []) part.1) None)) read
+      ∙ ap (λ fine. cond fine (next_parts more (parts ++ part ∷ []) rest) None) after
+
+here-at : (done : List Part) (x : Part) (rest : List Part) → get_elem? (done ++ x ∷ rest) (length done) ≡ Some x
+here-at [] x rest = refl
+here-at (_ ∷ done) x rest = here-at done x rest
+
+parts-again : (parts done : List Part) (rest : List ℕ) → ((k : ℕ) (part : Part) → get_elem? parts k ≡ Some part → Portable part) → Counted parts
+    → Ordered (done ++ parts) → next_parts (length parts) done (parts_bytes parts ++ rest) ≡ Some (done ++ parts, rest)
+parts-again [] done rest whole counted ordered = ap (λ it. Some (it, rest)) (sym (append-nil done))
+parts-again (part ∷ parts) done rest whole counted ordered =
+    let moved : (done ++ part ∷ []) ++ parts ≡ done ++ part ∷ parts = append_assoc done (part ∷ []) parts in
+    ap (next_parts (suc (length parts)) done) (append_assoc (part_bytes part) (parts_bytes parts) rest)
+      ∙ ap (λ read. saves.and_then read (λ part. cond (comes_after part.0 (length done)) (next_parts (length parts) (done ++ part.0 ∷ []) part.1) None))
+          (part-again part (parts_bytes parts ++ rest) (whole 0 part refl) (λ it is. counted 0 it (ap Some {y = Weight it} is)))
+      ∙ ap (λ fine. cond fine (next_parts (length parts) (done ++ part ∷ []) (parts_bytes parts ++ rest)) None) (ordered (length done) part (here-at done part parts))
+      ∙ parts-again parts (done ++ part ∷ []) rest (λ k it at. whole (suc k) it at) (λ k it at. counted (suc k) it at) (subst Ordered (sym moved) ordered)
+      ∙ ap (λ it. Some (it, rest)) moved
+
+pub program-again : (it : Program) → Small (length it.shape) → Every Small it.shape → Small it.output → Small (length it.parts)
+    → ((k : ℕ) (part : Part) → get_elem? it.parts k ≡ Some part → Portable part) → Counted it.parts → Ordered it.parts → it.output < length it.parts
+    → loaded (program_bytes it) ≡ Some it
+program-again it axes shape output count whole counted ordered inside =
+    let parts = parts_bytes it.parts in
+    let two = saves.word (length it.parts) ++ parts in
+    let one = saves.word it.output ++ two in
+    let all : next_parts (length it.parts) [] parts ≡ Some (it.parts, []) =
+      ap (next_parts (length it.parts) []) (sym (append-nil parts)) ∙ parts-again it.parts [] [] whole counted ordered in
+    let fine : ltb it.output (length it.parts) ≡ true = grind only inside in
+    ap (λ left. saves.and_then left (λ left. whole_file (next_program left))) (exact-again tag (body_bytes it))
+      ∙ ap (λ read. whole_file (saves.and_then {B = Program × List ℕ} read (λ shape. saves.and_then (saves.next_size shape.1) (λ output.
+          saves.and_then (saves.next_size output.1) (λ count. made shape.0 output.0 count.0 (next_parts count.0 [] count.1)))))) (counts-again it.shape one axes shape)
+      ∙ ap (λ read. whole_file (saves.and_then {B = Program × List ℕ} read (λ output.
+          saves.and_then (saves.next_size output.1) (λ count. made it.shape output.0 count.0 (next_parts count.0 [] count.1))))) (size-again it.output two output)
+      ∙ ap (λ read. whole_file (saves.and_then {B = Program × List ℕ} read (λ count. made it.shape it.output count.0 (next_parts count.0 [] count.1))))
+          (size-again (length it.parts) parts count)
+      ∙ ap (λ read. whole_file (made it.shape it.output (length it.parts) read))
+          all
+      ∙ ap (λ fine. whole_file (cond fine (Some (it, [])) None)) fine
+  where
+    made : List ℕ → ℕ → ℕ → saves.Parsed (List Part) → saves.Parsed Program
+    made shape output count read = saves.and_then read (λ parts.
+      cond (ltb output count) (Some (record { shape = shape; parts = parts.0; output = output; }, parts.1)) None)

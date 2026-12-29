@@ -1,0 +1,73 @@
+// Train a small image classifier, keep only what predicting needs in a file,
+// and run that file without the network's code.
+use tensor::{AdamModel, Error, Fit, Places, Program, Tape, Tensor, Unary, conv2d, cross_entropy, dense, export, flatten, learn, max_pool2d, mean_squares, predict, random};
+
+// Sixteen images of six by six cells, one channel. Half have a bright row and
+// half have a bright column. The targets are one for the right class.
+fn lines(from: u64) -> Result<(Tensor, Tensor), Error> {
+    let mut cells = random(vec![16, 1, 6, 6], 0.2, from)?.data().to_vec();
+    let mut classes = vec![0.0; 32];
+    for image in 0..16 {
+        let place = image / 2 % 6;
+        for k in 0..6 {
+            let cell = if image % 2 == 0 { place * 6 + k } else { k * 6 + place };
+            cells[image * 36 + cell] += 1.0;
+        }
+        classes[image * 2 + image % 2] = 1.0;
+    }
+    Ok((Tensor::new(vec![16, 1, 6, 6], cells)?, Tensor::new(vec![16, 2], classes)?))
+}
+
+fn pictures(tape: &mut Tape, places: Places<'_>, x: usize) -> Result<usize, Error> {
+    let seen = conv2d(tape, x, places.of(b"filters")?, places.of(b"filters.bias")?, 1, 0, 1)?;
+    let seen = tape.map(Unary::Relu, seen)?;
+    let seen = max_pool2d(tape, seen, 2, 2)?;
+    let flat = flatten(tape, seen, 1)?;
+    dense(tape, flat, places.of(b"out")?, places.of(b"out.bias")?, 1)
+}
+
+fn numbers(tape: &mut Tape, places: Places<'_>, x: usize) -> Result<usize, Error> {
+    let hidden = dense(tape, x, places.of(b"in")?, places.of(b"in.bias")?, 1)?;
+    let hidden = tape.map(Unary::Tanh, hidden)?;
+    dense(tape, hidden, places.of(b"out")?, places.of(b"out.bias")?, 1)
+}
+
+fn main() {
+    let (x, y) = lines(1).unwrap();
+    let mut model = AdamModel::new();
+    model.insert(b"filters", random(vec![4, 1, 3, 3], 0.5, 2).unwrap(), 0.02).unwrap();
+    model.insert(b"filters.bias", random(vec![4, 1, 1], 0.1, 3).unwrap(), 0.02).unwrap();
+    model.insert(b"out", random(vec![16, 2], 0.5, 4).unwrap(), 0.02).unwrap();
+    model.insert(b"out.bias", random(vec![1, 2], 0.1, 5).unwrap(), 0.02).unwrap();
+    let step = |model: &mut AdamModel, _: usize, x: Tensor, y: Tensor| Ok((learn(model, x, y, &pictures, &cross_entropy, 1)?, true));
+    let mut fit = Fit::new(&x, &y, 8, Some(6)).unwrap();
+    fit.run(&mut model, &x, &y, 60, &step, &|_: &mut AdamModel, _: usize, _: f64| Ok(true)).unwrap();
+
+    // The program takes inputs of the sample's shape, so of sixteen images.
+    let program = export(model.parameters(), &x, &pictures).unwrap();
+    let path = std::env::temp_dir().join("lines.program");
+    std::fs::write(&path, program.to_bytes()).unwrap();
+
+    // Elsewhere, with images that it hasn't seen.
+    let program = Program::from_bytes(&std::fs::read(&path).unwrap()).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let (new, wanted) = lines(99).unwrap();
+    let scores = program.run(&new, 1).unwrap();
+    assert_eq!(scores, predict(model.parameters(), &new, 16, &pictures).unwrap());
+    let right = (0..16).filter(|&k| (scores.data()[k * 2] > scores.data()[k * 2 + 1]) == (wanted.data()[k * 2] == 1.0)).count();
+    println!("{} operations, {} of 16 new images right", program.parts().len(), right);
+
+    // The same for a network of dense layers.
+    let x = Tensor::new(vec![8, 1], (0..8).map(|k| k as f64 / 4.0 - 1.0).collect()).unwrap();
+    let y = Tensor::new(vec![8, 1], x.data().iter().map(|v| v * v).collect()).unwrap();
+    let mut model = AdamModel::new();
+    model.insert(b"in", random(vec![1, 8], 1.0, 1).unwrap(), 0.02).unwrap();
+    model.insert(b"in.bias", random(vec![1, 8], 1.0, 2).unwrap(), 0.02).unwrap();
+    model.insert(b"out", random(vec![8, 1], 1.0, 3).unwrap(), 0.02).unwrap();
+    model.insert(b"out.bias", random(vec![1, 1], 1.0, 4).unwrap(), 0.02).unwrap();
+    for _ in 0..2000 { learn(&mut model, x.clone(), y.clone(), &numbers, &mean_squares, 1).unwrap(); }
+    let program = Program::from_bytes(&export(model.parameters(), &x, &numbers).unwrap().to_bytes()).unwrap();
+    let squares = program.run(&x, 1).unwrap();
+    assert_eq!(squares, predict(model.parameters(), &x, 8, &numbers).unwrap());
+    println!("{} operations, -0.75 squared is about {:.2}", program.parts().len(), squares.data()[1]);
+}

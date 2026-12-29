@@ -1,0 +1,10 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.exports.crate.needs {𝓁} as goal
+pub mod Lists
+pub mod Reload
+pub mod Making
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from native.List use length-append
+pub ruleset default_tactic = (auto, at_bound, length-append)

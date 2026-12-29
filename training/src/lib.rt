@@ -3,6 +3,7 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
+use exports::Program;
 use layers::{batch_end, mix, AdamModel, Epoch, Parameters};
 use saves::{put_counts, put_float, put_floats, put_size, put_text, Reader};
 use tapes::Tape;
@@ -473,6 +474,24 @@ where
     shape.push(rows);
     shape.extend_from_slice(&tail);
     Tensor::new(shape, values)
+}
+
+/// The network without what only training needs: a program that runs without
+/// `parameters` or `network`. It takes inputs of the sample's shape.
+///
+/// `Error::Mismatch` if `network` records something that can't be exported,
+/// such as solving.
+pub fn export<N>(parameters: &Parameters, sample: &Tensor, network: &N) -> Result<Program, Error>
+where
+    N: Fn<0>(&mut Tape, Places<'_>, usize) -> Result<usize, Error>,
+    requires accepts { (args : _) → N-Fn.pre network.now args }
+    requires never_panics { (call : _) (it : _) (args : _) → N-Fn.call-allows call it args panic → ⊥ }
+    ensures exported { specs.Exports (N-Fn.post network.now) parameters.now sample.now result }
+{
+    let mut tape = started(parameters, false);
+    let input = tape.constant(sample.clone());
+    let output = match network(&mut tape, Places { parameters }, input) { Ok(it) => it, Err(error) => return Err(error) };
+    Program::from_tape(&tape, input, output)
 }
 
 fn output<N>(parameters: &Parameters, inputs: &Tensor, start: usize, end: usize, network: &N) -> Result<Tensor, Error>

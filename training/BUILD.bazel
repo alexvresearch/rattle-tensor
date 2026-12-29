@@ -4,6 +4,7 @@ rattle_library(
     name = "training",
     visibility = ["//visibility:public"],
     deps = [
+        "//exports:exports",
         "//kernels:kernels",
         "//layers:layers",
         "//saves:saves",

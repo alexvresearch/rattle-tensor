@@ -42,8 +42,8 @@ pub enum Step {
     /// The axis, where the slice starts, its end and its step, and then the
     /// array.
     Cuts(usize, usize, usize, usize, usize),
-    /// The largest or smallest cells along an axis, and then the array.
-    Peaks(usize, usize),
+    /// The largest or smallest cells, the axis, and then the array.
+    Peaks(Fold, usize, usize),
     /// The axis and the step of windows, and then the array.
     Views(usize, usize, usize),
     /// Like `Cuts`, for an array that was put where a slice would take it from.
@@ -171,7 +171,7 @@ impl Tape {
     /// with length one. Cells that are equally large share the gradient equally.
     pub fn largest(&mut self, x: usize, axis: usize) -> Result<usize, Error>
         ensures picked {
-            (at : _) → result ≡ Ok at → specs.Recorded (Peaks axis x)
+            (at : _) → result ≡ Ok at → specs.Recorded (Peaks Largest axis x)
               (specs.Picks Largest axis x self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
         }
         ensures told { tensor_specs.Told (specs.Unadds axis x self.old.values) result }
@@ -179,14 +179,14 @@ impl Tape {
     {
         let Some(x_value) = self.values.get(x) else { return Err(Error::Mismatch); };
         let made = match x_value.fold(Fold::Largest, axis) { Ok(it) => it, Err(error) => return Err(error) };
-        Ok(self.record(Step::Peaks(axis, x), made))
+        Ok(self.record(Step::Peaks(Fold::Largest, axis, x), made))
     }
 
     /// The smallest number along an axis of the array at `x`. The axis stays,
     /// with length one. Cells that are equally small share the gradient equally.
     pub fn smallest(&mut self, x: usize, axis: usize) -> Result<usize, Error>
         ensures picked {
-            (at : _) → result ≡ Ok at → specs.Recorded (Peaks axis x)
+            (at : _) → result ≡ Ok at → specs.Recorded (Peaks Smallest axis x)
               (specs.Picks Smallest axis x self.old.values) self.old.steps self.old.values self.new.steps self.new.values at
         }
         ensures told { tensor_specs.Told (specs.Unadds axis x self.old.values) result }
@@ -194,7 +194,7 @@ impl Tape {
     {
         let Some(x_value) = self.values.get(x) else { return Err(Error::Mismatch); };
         let made = match x_value.fold(Fold::Smallest, axis) { Ok(it) => it, Err(error) => return Err(error) };
-        Ok(self.record(Step::Peaks(axis, x), made))
+        Ok(self.record(Step::Peaks(Fold::Smallest, axis, x), made))
     }
 
     /// The array at `x` with the same cells in another shape.
@@ -454,6 +454,14 @@ impl Tape {
         ensures { elim result [ Some it ↦ get_elem? self.now.values at ≡ Some it.now | None ↦ length self.now.values ≤ at ] }
     { self.values.get(at) }
 
+    /// How the array at this place was made.
+    pub fn step(&self, at: usize) -> Option<Step>
+        ensures { elim result [ Some it ↦ get_elem? self.now.steps at ≡ Some it | None ↦ length self.now.steps ≤ at ] }
+    {
+        if at >= self.steps.len() { return None; }
+        Some(self.steps[at])
+    }
+
     /// Pass a change of one back from the array at `from`, which must have one
     /// cell. The result has the gradient of each array that `from` depends on.
     pub fn backward(&self, from: usize, threads: usize) -> Result<Vec<Option<Tensor>>, Error>
@@ -556,7 +564,7 @@ fn send(steps: &[Step], values: &[Tensor], k: usize, grads: Vec<Option<Tensor>>,
             let change = match to_slice(steps, values, axis, start, end, step, x, g) { Ok(it) => it, Err(error) => return Err(error) };
             return pass(grads, x, change);
         }
-        Step::Peaks(axis, x) => {
+        Step::Peaks(_, axis, x) => {
             let change = match to_peak(steps, values, axis, x, &values[k], g, threads) { Ok(it) => it, Err(error) => return Err(error) };
             return pass(grads, x, change);
         }
@@ -621,7 +629,7 @@ fn fixed(step: Step) -> bool
         Step::Joins(_, _, _) => return false,
         Step::Matrices(_, _) => return false,
         Step::Cuts(_, _, _, _, _) => return false,
-        Step::Peaks(_, _) => return false,
+        Step::Peaks(_, _, _) => return false,
         Step::Views(_, _, _) => return false,
         Step::Pads(_, _, _, _, _) => return false,
         Step::Solves(_, _) => return false,

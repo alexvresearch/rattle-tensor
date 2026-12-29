@@ -1,0 +1,351 @@
+-- Running, exporting, saving and loading programs.
+from RattleGenerated.Prelude use ThisTarget
+mod Making {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.exports.crate.needs {𝓁} as goal
+use Rattle.exports.specs as specs
+use Rattle.saves.specs as saves
+use Rattle.exports.contracts {𝓁} as contracts
+use Rattle.tensors.contracts {𝓁} as tensor-copies
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Traits.Clone use all_equal, IsEquality, same as same-number
+from Rattle.saves.specs.Again use Every, same-bits, Small
+from Rattle.tapes.types use Step
+from Rattle.tensors.types use Error, Mismatch, Tensor
+from RattleIeee.Float use Float
+from RattleLanguage.Options use is_some
+from RattleOwnership.References use RefValue
+from std.Bool use cond, false, true
+from Rattle.exports.crate.proofs.Lists use
+    added-long, from-here, got, has-some, none-left, ordered-added, plays-long, plays-next, same-lists, snoc-cases, some-is, take-all, take-next
+from Rattle.exports.crate.proofs.Reload use next-one, program-again
+from Rattle.exports.types use Part, Program
+from native.Bool use ltb
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from native.List use drop, get_elem?, get_or, length, take
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+law : {A : Type 0} {R : A → A → Type 0} (exact : Option (IsEquality R)) → is_some exact ≡ true → IsEquality R
+law (Some it) is = it
+law None is = absurd (grind only is)
+
+-- What `value` and `step` say of their results.
+Found : List Tensor → ℕ → Option (RefValue Tensor) → Type 0
+Found values at (Some it) = get_elem? values at ≡ Some it.now
+Found values at None = length values ≤ at
+
+Stepped : List Step → ℕ → Option Step → Type 0
+Stepped steps at (Some it) = get_elem? steps at ≡ Some it
+Stepped steps at None = length steps ≤ at
+
+-- ---- Copies
+
+pub Program-impl-Clone-clone-invariant_of-result : goal.Program-impl-Clone-clone-invariant_of-result-goal
+Program-impl-Clone-clone-invariant_of-result known =
+    let old = known.args.self.now in
+    let parts : known.clone-2.result ≡ old.parts = all_equal (law contracts.Part-impl-Clone-members.exact refl) _ _ known.clone-2.ensures.value in
+    let output = known.clone-3.ensures.value in
+    record {
+      ordered = subst specs.Ordered (sym parts) known.ranges.self-invariant.ordered;
+      inside = subst (λ n. n < length known.clone-2.result) (sym output) (subst (λ list. old.output < length list) (sym parts) known.ranges.self-invariant.inside);
+    }
+
+-- ---- Running
+
+pub impl-Program-run-loop-i-preserved : goal.impl-Program-run-loop-i-preserved-goal
+impl-Program-run-loop-i-preserved known =
+    let parts = known.args.self.now.parts in
+    let i = known.loop-i.i in
+    let x = known.args.input.now in
+    let part = known.element-value.value in
+    let at : get_elem? parts i ≡ Some part = subst (λ list. get_elem? list i ≡ Some part) known.deref-2.ensures.value known.element-value.is in
+    let next : known.i.result ≡ suc i = omega only known.i.is in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let made = known.play.ensures.played known.in-Ok.field-0 known.in-Ok.is in
+    record {
+      inside = omega only (next, test, long);
+      plays = subst (specs.Plays x (take known.i.result parts) []) (sym made.2)
+        (subst (λ front. specs.Plays x front [] (known.loop-i.tape.values ++ made.0 ∷ [])) (sym (ap (λ n. take n parts) next ∙ take-next parts i part at))
+          (plays-next x (take i parts) part [] known.loop-i.tape.values made.0 known.loop-i.invariant.plays made.1));
+    }
+
+pub impl-Program-run-returns-clause-run : goal.impl-Program-run-returns-clause-run-goal
+unfolding Found
+impl-Program-run-returns-clause-run known =
+    let program = known.args.self.now in
+    let x = known.args.input.now in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let shape = known.same.ensures.yes known.if-not-same.is in
+    let all = take-all program.parts known.loop-i.i (omega only (test, long)) in
+    let plays = subst (λ front. specs.Plays x front [] known.loop-i.tape.values) all known.loop-i.invariant.plays in
+    let found = subst (Found known.loop-i.tape.values program.output) known.in-Some.is known.value-it.ensures.value in
+    let copy = law tensor-copies.Tensor-impl-Clone-members.exact refl _ _ known.clone.ensures.value in
+    inr (sym known.shape.ensures.value ∙ shape ∙ known.deref.ensures.value,
+      inr (known.loop-i.tape.values, known.in-Some.field-0.now, plays, found, ap Ok copy))
+
+pub impl-Program-run-unreachable!abort-allowed : goal.impl-Program-run-unreachable!abort-allowed-goal
+unfolding Found
+impl-Program-run-unreachable!abort-allowed known =
+    let program = known.args.self.now in
+    let x = known.args.input.now in
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let all = take-all program.parts known.loop-i.i (omega only (test, long)) in
+    let plays = subst (λ front. specs.Plays x front [] known.loop-i.tape.values) all known.loop-i.invariant.plays in
+    let count = plays-long x program.parts [] known.loop-i.tape.values plays in
+    let past = subst (Found known.loop-i.tape.values program.output) known.in-None.is known.value-it.ensures.value in
+    let inside = known.ranges.self-invariant.inside in
+    absurd (omega only (count, past, inside))
+
+-- ---- From a tape
+
+pub last-returns : goal.last-returns-goal
+last-returns known =
+    got known.args.counts.now (length known.args.counts.now - 1) known.element-counts.value
+      (subst (λ n. get_elem? known.args.counts.now (n - 1) ≡ Some known.element-counts.value) known.len-2.ensures.value known.element-counts.is)
+
+pub unsupported-overflow_add-k : goal.unsupported-overflow_add-k-goal
+unsupported-overflow_add-k known =
+    let test = known.loop-k-test.is in
+    let more = known.if-k-output.is in
+    let wide = known.ranges.output in
+    omega only (test, more, wide)
+
+pub unsupported-returns-else-step-clause-none : goal.unsupported-returns-else-step-clause-none-goal
+unfolding Stepped
+unsupported-returns-else-step-clause-none known is j within (step, value, at, there, none) =
+    let past = subst (Stepped known.args.tape.now.steps known.loop-k.k) known.in-None.is known.step-step.ensures.value in
+    known.loop-k.invariant.supported j (let less = has-some known.args.tape.now.steps j step at in omega only (less, past)) (step, value, at, there, none)
+
+pub impl-Program-from_tape-loop-k-preserved : goal.impl-Program-from_tape-loop-k-preserved-goal
+unfolding Found Stepped
+impl-Program-from_tape-loop-k-preserved known =
+    let tape = known.args.tape.now in
+    let k = known.loop-k.k in
+    let parts = known.loop-k.parts in
+    let part = known.if-k-input.part in
+    let next : known.k.result ≡ suc k = omega only known.k.is in
+    let long = known.loop-k.invariant.long in
+    let test = known.loop-k-test.is in
+    let more : known.borrow-push.new ≡ parts ++ part ∷ [] = known.push.ensures.value in
+    let after : specs.comes_after part (length parts) ≡ true =
+      ap (specs.comes_after part) long ∙ sym known.comes_after.ensures.value ∙ known.if-not-comes_after.is in
+    let made : specs.Written tape known.args.input k part = elim known.if-k-input.branch [
+      | inl way ↦ inl (way.if-k-input.is, way.part-is)
+      | inr way ↦ inr (way.if-k-input.is,
+          (way.in-Some-step.field-0, way.in-Some-value-2.field-0.now, subst (Stepped tape.steps k) way.in-Some-step.is way.step-step.ensures.value,
+            subst (Found tape.values k) way.in-Some-value-2.is way.value-value.ensures.value,
+            sym way.part_of-it.ensures.value ∙ way.in-Some-part_of.is ∙ ap Some (sym way.part-is)))
+      ] in
+    record {
+      inside = omega only (next, test);
+      long = ap length more ∙ added-long parts part ∙ ap suc long ∙ sym next;
+      listed = λ j other at. elim (snoc-cases parts part other j (subst (λ list. get_elem? list j ≡ Some other) more at)) [
+        | inl (_, here) ↦ known.loop-k.invariant.listed j other here
+        | inr (last, same) ↦ subst (λ n. specs.Written tape known.args.input n other) (sym (last ∙ long)) (subst (specs.Written tape known.args.input k) same made)
+        ];
+      ordered = subst specs.Ordered (sym more) (ordered-added parts part known.loop-k.invariant.ordered after);
+    }
+
+good : Tensor → Result Tensor Error
+good it = Ok it
+
+bad : {A : Type 0} → Error → Result A Error
+bad it = Err it
+
+ok-is : {x y : Tensor} → good x ≡ good y → x ≡ y
+unfolding good
+ok-is {x} {y} e = ap (λ it. elim it as (λ _. Tensor) [ | Ok a ↦ a | Err _ ↦ x ]) e
+
+err-is : {A : Type 0} {x y : Error} → bad {A = A} x ≡ bad y → x ≡ y
+unfolding bad
+err-is {A} {x} {y} e = ap (λ it. elim it as (λ _. Error) [ | Ok _ ↦ x | Err a ↦ a ]) e
+
+pub impl-Program-from_tape-returns-then-not-alike-clause-refused : goal.impl-Program-from_tape-returns-then-not-alike-clause-refused-goal
+unfolding Found good bad
+impl-Program-from_tape-returns-then-not-alike-clause-refused known error is =
+    let tape = known.args.tape.now in
+    let x = known.in-Some.field-0.now in
+    let y = known.in-Some-value.field-0.now in
+    let test = known.loop-k-test.is in
+    let inside = known.loop-k.invariant.inside in
+    let long = known.loop-k.invariant.long in
+    let at-x = subst (Found tape.values known.args.input) known.in-Some.is known.value-x.ensures.value in
+    let at-y = subst (Found tape.values known.args.output) known.in-Some-value.is known.value-y.ensures.value in
+    let shape : known.to_vec.result ≡ x.shape = all_equal same-number _ _ known.to_vec.ensures.value ∙ known.shape.ensures.value in
+    (sym (err-is is), inr (inr (inr (inr
+      (record { shape = known.to_vec.result; parts = known.loop-k.parts; output = known.args.output; }, x, y, Ok known.in-Ok.field-0, at-x, at-y,
+        (shape, refl, omega only (long, test, inside), known.loop-k.invariant.listed),
+        subst (specs.Runs _ x) known.in-Ok.is known.run.ensures.run, λ same. known.alike.ensures.no known.if-not-alike.is (ok-is same))))))
+
+pub impl-Program-from_tape-returns-in-Err-clause-refused : goal.impl-Program-from_tape-returns-in-Err-clause-refused-goal
+unfolding Found good bad
+impl-Program-from_tape-returns-in-Err-clause-refused known error is =
+    let tape = known.args.tape.now in
+    let x = known.in-Some.field-0.now in
+    let y = known.in-Some-value.field-0.now in
+    let test = known.loop-k-test.is in
+    let inside = known.loop-k.invariant.inside in
+    let long = known.loop-k.invariant.long in
+    let at-x = subst (Found tape.values known.args.input) known.in-Some.is known.value-x.ensures.value in
+    let at-y = subst (Found tape.values known.args.output) known.in-Some-value.is known.value-y.ensures.value in
+    let shape : known.to_vec.result ≡ x.shape = all_equal same-number _ _ known.to_vec.ensures.value ∙ known.shape.ensures.value in
+    (sym (err-is is), inr (inr (inr (inr
+      (record { shape = known.to_vec.result; parts = known.loop-k.parts; output = known.args.output; }, x, y, Err known.in-Err.field-0, at-x, at-y,
+        (shape, refl, omega only (long, test, inside), known.loop-k.invariant.listed),
+        subst (specs.Runs _ x) known.in-Err.is known.run.ensures.run, λ same. absurd (grind only same))))))
+
+-- ---- The same shape and bits
+
+pub same-returns-clause-yes : goal.same-returns-clause-yes-goal
+same-returns-clause-yes known _ =
+    let test = known.loop-i-test.is in
+    let end = known.len-3.ensures.value in
+    let equal = known.if-len-len.is in
+    let long = known.len.ensures.value in
+    let long-2 = known.len-2.ensures.value in
+    same-lists known.args.a.now known.args.b.now (omega only (equal, long, long-2)) (λ i less. known.loop-i.invariant.equal i (omega only (less, test, end)))
+
+pub alike-loop-i-preserved : goal.alike-loop-i-preserved-goal
+alike-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let next : known.i.result ≡ suc i = omega only known.i.is in
+    let test = known.loop-i-test.is in
+    let end = known.len-3.ensures.value in
+    let a = known.element-a.value in
+    let b = known.element-b.value in
+    let same = same-bits a b known.ranges-a.value.0 known.ranges-b.value.0
+      (sym known.to_bits.ensures.value ∙ known.if-to_bits-to_bits.is ∙ known.to_bits-2.ensures.value) in
+    record {
+      inside = omega only (next, test, end);
+      equal = λ k less. elim (split k i (omega only (less, next))) [
+        | inl before ↦ known.loop-i.invariant.equal k before
+        | inr here ↦ ap (get_elem? known.data-2.result.now) here ∙ known.element-b.is ∙ ap Some (sym same) ∙ sym known.element-a.is
+            ∙ ap (get_elem? known.«data».result.now) (sym here)
+        ];
+    }
+  where
+    split : (k i : ℕ) → k < suc i → (k < i) ⊎ (k ≡ i)
+    split k i less = omega
+
+pub alike-returns-clause-yes : goal.alike-returns-clause-yes-goal
+alike-returns-clause-yes known _ =
+    let test = known.loop-i-test.is in
+    let end = known.len-3.ensures.value in
+    let equal = known.if-len-len.is in
+    let long = known.len.ensures.value in
+    let long-2 = known.len-2.ensures.value in
+    let values = same-lists known.«data».result.now known.data-2.result.now (omega only (equal, long, long-2))
+      (λ i less. known.loop-i.invariant.equal i (omega only (less, test, end))) in
+    let shape = known.same.ensures.yes known.if-not-same.is in
+    ap₂ (λ (shape : List ℕ) (values : List Float). record { shape = shape; values = values; })
+      (sym known.shape.ensures.value ∙ shape ∙ known.shape-2.ensures.value) (sym known.«data».ensures.value ∙ values ∙ known.data-2.ensures.value)
+
+-- ---- Files
+
+pub put_part-returns-clause-written : goal.put_part-returns-clause-written-goal
+put_part-returns-clause-written known =
+    let part = known.args.part.now in
+    let old = known.args.bytes.old in
+    let code = saves.counts_bytes (specs.coded part) in
+    let first : known.borrow-put_counts.new ≡ old ++ code =
+      known.put_counts.ensures.value ∙ ap (λ list. old ++ saves.counts_bytes list) (known.deref.ensures.value ∙ known.coded.ensures.value) in
+    elim known.after-match-part.branch [
+      | inl way ↦
+          let is = way.in-Weight.is in
+          let cells : specs.cells_bytes part ≡ saves.tensor_bytes way.in-Weight.field-0 = ap specs.cells_bytes is in
+          way.put_tensor.ensures.value ∙ ap₂ (λ a b. a ++ b) first (sym cells) ∙ append_assoc old code (specs.cells_bytes part)
+      | inr way ↦ way.end-bytes ∙ first ∙ sym (append-nil (old ++ code)) ∙ ap (λ list. (old ++ code) ++ list) (sym (elim (way.in_default.is) [ | inl one ↦ ap specs.cells_bytes one.is | inr two ↦ elim (two) [ | inl one ↦ ap specs.cells_bytes one.is | inr two ↦ elim (two) [ | inl one ↦ ap specs.cells_bytes one.is | inr two ↦ elim (two) [ | inl one ↦ ap specs.cells_bytes one.is | inr two ↦ elim (two) [ | inl one ↦ ap specs.cells_bytes one.is | inr two ↦ elim (two) [ | inl one ↦ ap specs.cells_bytes one.is | inr two ↦ elim (two) [ | inl one ↦ ap specs.cells_bytes one.is | inr two ↦ elim (two) [ | inl one ↦ ap specs.cells_bytes one.is | inr two ↦ elim (two) [ | inl one ↦ ap specs.cells_bytes one.is | inr two ↦ elim (two) [ | inl one ↦ ap specs.cells_bytes one.is | inr two ↦ elim (two) [ | inl one ↦ ap specs.cells_bytes one.is | inr two ↦ elim (two) [ | inl one ↦ ap specs.cells_bytes one.is | inr two ↦ ap specs.cells_bytes two.is ] ] ] ] ] ] ] ] ] ] ] ]))
+          ∙ append_assoc old code (specs.cells_bytes part)
+      ]
+
+pub impl-Program-to_bytes-loop-i-init : goal.impl-Program-to_bytes-loop-i-init-goal
+impl-Program-to_bytes-loop-i-init known =
+    let it = known.args.self.now in
+    let a = saves.counts_bytes it.shape in
+    let b = saves.word it.output in
+    let c = saves.word (length it.parts) in
+    let d = specs.parts_bytes it.parts in
+    let bytes : known.borrow-put_size-2.new ≡ ((specs.tag ++ a) ++ b) ++ c =
+      known.put_size-2.ensures.value ∙ ap₂ (λ old n. old ++ saves.word n) (known.put_size.ensures.value
+        ∙ ap (λ old. old ++ b) (known.put_counts.ensures.value ∙ ap₂ (λ old list. old ++ saves.counts_bytes list) known.vec!from_array-bytes.ensures.value known.deref.ensures.value))
+        known.len.ensures.value in
+    record {
+      inside = omega;
+      written = ap (λ it. it ++ d) bytes ∙ append_assoc ((specs.tag ++ a) ++ b) c d ∙ append_assoc (specs.tag ++ a) b (c ++ d) ∙ append_assoc specs.tag a (b ++ (c ++ d));
+      whole = λ k part less at. absurd (omega only less);
+    }
+
+pub impl-Program-to_bytes-loop-i-preserved : goal.impl-Program-to_bytes-loop-i-preserved-goal
+impl-Program-to_bytes-loop-i-preserved known =
+    let parts = known.args.self.now.parts in
+    let i = known.loop-i.i in
+    let part = known.element-value.value in
+    let at : get_elem? parts i ≡ Some part = subst (λ list. get_elem? list i ≡ Some part) known.deref-2.ensures.value known.element-value.is in
+    let next : known.i.result ≡ suc i = omega only known.i.is in
+    let test = known.loop-i-test.is in
+    let long = known.len-2.ensures.value in
+    let rest = specs.parts_bytes (drop (suc i) parts) in
+    record {
+      inside = omega only (next, test, long);
+      written = ap₂ (λ bytes n. bytes ++ specs.parts_bytes (drop n parts)) known.put_part.ensures.written next
+        ∙ append_assoc known.loop-i.bytes (specs.part_bytes part) rest
+        ∙ ap (λ list. known.loop-i.bytes ++ specs.parts_bytes list) (sym (from-here parts i part at)) ∙ known.loop-i.invariant.written;
+      whole = λ k other less there. elim (split k i (omega only (less, next))) [
+        | inl before ↦ known.loop-i.invariant.whole k other before there
+        | inr here ↦ subst specs.Portable (some-is (sym at ∙ ap (get_elem? parts) (sym here) ∙ there)) known.put_part.ensures.whole
+        ];
+    }
+  where
+    split : (k i : ℕ) → k < suc i → (k < i) ⊎ (k ≡ i)
+    split k i less = omega
+
+pub impl-Program-to_bytes-returns-clause-written : goal.impl-Program-to_bytes-returns-clause-written-goal
+impl-Program-to_bytes-returns-clause-written known =
+    let parts = known.args.self.now.parts in
+    let test = known.loop-i-test.is in
+    let long = known.len-2.ensures.value in
+    sym (append-nil known.loop-i.bytes) ∙ ap (λ list. known.loop-i.bytes ++ specs.parts_bytes list) (sym (none-left parts known.loop-i.i (omega only (test, long))))
+      ∙ known.loop-i.invariant.written
+
+pub impl-Program-to_bytes-returns-clause-again : goal.impl-Program-to_bytes-returns-clause-again-goal
+impl-Program-to_bytes-returns-clause-again known counted =
+    let it = known.args.self.now in
+    let test = known.loop-i-test.is in
+    let long = known.len-2.ensures.value in
+    ap specs.loaded (impl-Program-to_bytes-returns-clause-written known)
+      ∙ program-again it (subst (λ list. length list < 2 ^ 64) known.deref.ensures.value known.put_counts.ensures.small)
+          (subst (Every Small) known.deref.ensures.value known.put_counts.ensures.each) known.put_size.ensures.small
+          (subst (λ n. n < 2 ^ 64) known.len.ensures.value known.put_size-2.ensures.small)
+          (λ k part at. let less = has-some it.parts k part at in known.loop-i.invariant.whole k part (omega only (less, test, long)) at)
+          counted known.ranges.self-invariant.ordered known.ranges.self-invariant.inside
+
+pub impl-Program-load-loop-parts-preserved : goal.impl-Program-load-loop-parts-preserved-goal
+impl-Program-load-loop-parts-preserved known =
+    let parts = known.loop-parts.parts in
+    let count = known.in-Some-size-2.field-0 in
+    let part = known.in-Some-load_part.field-0 in
+    let left = known.loop-parts.from.left.now in
+    let rest = known.borrow-load_part.new.left.now in
+    let test = known.loop-parts-test.is in
+    let long = known.len.ensures.value in
+    let more : known.borrow-push.new ≡ parts ++ part ∷ [] = known.push.ensures.value in
+    let longer : length known.borrow-push.new ≡ suc (length parts) = ap length more ∙ added-long parts part in
+    let less : length parts < count = omega only (test, long) in
+    let after : specs.comes_after part (length parts) ≡ true =
+      ap (specs.comes_after part) (sym known.len-2.ensures.value) ∙ sym known.comes_after.ensures.value ∙ known.if-not-comes_after.is in
+    let read : specs.next_part left ≡ Some (part, rest) =
+      subst (λ found. saves.Reads found (specs.next_part left) rest) known.in-Some-load_part.is known.load_part-part.ensures.told in
+    let one : count - length parts ≡ suc (count - length known.borrow-push.new) = omega only (less, longer) in
+    let step : specs.next_parts (count - length parts) parts left ≡ specs.next_parts (count - length known.borrow-push.new) known.borrow-push.new rest =
+      ap (λ n. specs.next_parts n parts left) one ∙ next-one (count - length known.borrow-push.new) parts part left rest read after
+        ∙ ap (λ list. specs.next_parts (count - length known.borrow-push.new) list rest) (sym more) in
+    record {
+      inside = omega only (less, longer);
+      ordered = subst specs.Ordered (sym more) (ordered-added parts part known.loop-parts.invariant.ordered after);
+      reads = known.loop-parts.invariant.reads ∙ ap (λ (read : saves.Parsed (List Part)). saves.and_then {B = Program × List ℕ} read (λ parts.
+          cond (ltb known.in-Some-size.field-0 count) (Some (record { shape = known.in-Some.field-0; parts = parts.0; output = known.in-Some-size.field-0; }, parts.1)) None)) step;
+    }

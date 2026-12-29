@@ -68,6 +68,7 @@ operation is proved as it is added.
 | Train over shuffled epochs, with a score after each and an early stop | [`Fit`, `learn`, `evaluate`](examples/training_loop.rt) (main) |
 | Predict in batches | [`predict`](examples/training_loop.rt) (main) |
 | Stop such a training and go on from a file | [`Snapshot`](examples/training_loop.rt) (main) |
+| Keep a trained network as a file that runs on its own | [`export` and `Program`](examples/export.rt) (main) |
 | Train or evaluate in ordered batches | [`Epoch::run`](examples/fit.rt) (main) |
 | Record a dense layer, layer normalization or a loss | `dense`, `layer_norm`, `mean_squares`, `cross_entropy` |
 | Record a convolution or pooling over images | `conv2d`, `max_pool2d`, `mean_pool2d`, `pad`, `flatten` |

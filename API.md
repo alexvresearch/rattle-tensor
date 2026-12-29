@@ -550,6 +550,65 @@ with a seed holds a second copy of the data while it runs.
 A snapshot has no data in it. Pass the same data after a restart: `run` checks
 only the shapes. The file is `RTR1`, the `Fit`, the note and the model.
 
+## Exported networks (main)
+
+[The example](examples/export.rt) trains an image classifier, exports it and
+runs the file without the network's code.
+
+| Call | Result |
+| --- | --- |
+| `export(&parameters, &sample, &network)` | The operations that `network` records for this sample, with the weights that they use. |
+| `Program::from_tape(&tape, input, output)` | The same from a tape of your own: the operations up to `output`, with the array at `input` as the input. |
+| `program.run(&input, threads)` | The output for this input, with the same bits as the network gives. |
+| `program.to_bytes()`, `Program::from_bytes(&bytes)` | The program as bytes, and back. |
+| `program.shape()`, `program.parts()`, `program.output()` | The shape of the input, each operation as a `Part`, and the place of the operation whose array is the output. |
+| `unsupported(&tape, output)` | The place of the first operation that can't be exported, if there is one. |
+
+Before you get a program, it is run once on the sample. If the output differs in
+any bit, the result is `Error::Mismatch`.
+
+- A program takes inputs of one shape, the batch size included. Export with a sample of the size that you will use.
+- Shapes and choices that `network` makes from the data are fixed to those for the sample.
+- Everything recorded before the output stays in the program, also what the output doesn't use. A loss after it is left out.
+- Solving, inverses, determinants, singular values and eigenvalues can't be exported.
+- Each run copies the weights once.
+
+### The file
+
+All numbers are whole numbers of eight bytes, lowest byte first. A list is its
+length and then its numbers. The file is `RTG1`, the list of the input's axis
+lengths, the place of the output, the number of operations and then each
+operation as a list. An operation's place is its position, from zero, and it only
+uses earlier places. After the list of a weight come its axis lengths as a
+list, the number of cells and each cell as a 64-bit float.
+
+| List | Operation |
+| --- | --- |
+| 0 | The input |
+| 1 | A weight, which follows |
+| 2, function, a | A function of each cell: 0 negate, 1 absolute value, 2 square root, 3 exponential, 4 natural logarithm, 5 tanh, 6 sigmoid, 7 relu |
+| 3, operation, a, b | Two arrays cell by cell, with broadcasting: 0 add, 1 subtract, 2 multiply, 3 divide, 4 larger, 5 smaller, 6 less, 7 at most, 8 equal |
+| 4, a, b | Matrix product |
+| 5, a, b | Matrix product of each pair in two stacks |
+| 6, fold, axis, a | Fold along an axis, which is dropped: 0 sum, 1 largest, 2 smallest |
+| 7, a, shape | The same cells in another shape |
+| 8, a, shape | Broadcast to a shape |
+| 9, first, second, a | Two axes swapped |
+| 10, axis, a, b | Joined along an axis |
+| 11, axis, start, end, step, a | Every `step`th part of an axis |
+| 12, axis, size, step, a | Windows of an axis. The cells of a window are a new last axis. |
+| 13, axis, start, end, step, a, shape | Zeros of a shape, with `a` in the places that operation 11 would read |
+
+[`read_program.py`](examples/read_program.py) reads and runs such a file with
+nothing but Python's standard library:
+
+```sh
+python3 examples/read_program.py FILE < numbers
+```
+
+A later layout will have another name than `RTG1`. A test keeps a file of
+this version and checks that it still loads and gives the same output.
+
 ## Optimizers
 
 Each takes an array and its gradient, and returns the changed array or writes over it.

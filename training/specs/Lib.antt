@@ -1,6 +1,8 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌, ◌%◌
 from Rattle.core.specs.Numbers.F64 use to_bits
 from Rattle.kernels.specs use none
+from Rattle.exports.specs use Exported, Unexported
+from Rattle.exports.types use Program
 from Rattle.layers.specs use Agrees, batch_end, Callback, Descended, Entries, Followed, mixed, model_bytes, next_model, PairedRows, Ran, Visit
 from Rattle.layers.types use AdamModel, Epoch, Parameters
 use Rattle.saves.specs as saves
@@ -340,3 +342,12 @@ Predicts network parameters inputs size result =
                       × (drop 1 piece.shape ≡ tail → ⊥) × (result ≡ Err Mismatch))
                   ⊎ ((seen ≡ rows) × Told (Unmade (rows ∷ tail) (length values)) result
                       × ((it : Tensor) → result ≡ Ok it → (it.shape ≡ rows ∷ tail) × (it.values ≡ values)))))))
+
+-- A program is what the network recorded, up to its output, with the sample as
+-- the input. On the sample it gives that output again.
+abbrev pub Exports : Network → Parameters → Tensor → Result Program Error → Type 0
+Exports network parameters sample result =
+    (tape : Tape) × (((error : Error) × Runs network parameters false sample tape (Err error) × (result ≡ Err error))
+      ⊎ ((output : ℕ) × Runs network parameters false sample tape (Ok output)
+          × ((it : Program) → result ≡ Ok it → Exported tape (length parameters.entries) output it)
+          × ((error : Error) → result ≡ Err error → (error ≡ Mismatch) × Unexported tape (length parameters.entries) output)))

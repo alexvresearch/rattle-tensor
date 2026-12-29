@@ -1,0 +1,325 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.exports.types use Combine, Each, Fill, Fold, Input, Join, Map, Part, Product, Program, Repeat, Reshape, Slice, Swap, Weight, Windows
+from Rattle.kernels.types use
+    Abs, Add, AtMost, Binary, Div, Equal, Exp, Largest, Less, Ln, Max, Min, Mul, Negate, Relu, Sigmoid, Smallest, Sqrt, Sub, Sum, Tanh, Unary
+use Rattle.kernels.types as kernels
+use Rattle.saves.specs as saves
+from Rattle.saves.specs.Again use Every, Small, Whole
+use Rattle.tapes.specs as tapes
+use Rattle.tapes.types as steps
+from Rattle.tapes.types use Step, Tape
+from Rattle.tensors.specs use Counts, Passes
+from Rattle.tensors.types use Error, Mismatch, Tensor
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- What an operation makes of the input `x` and the arrays before it.
+abbrev pub Makes : Part → Tensor → List Tensor → Tensor → Type 0
+Makes Input x values made = made ≡ x
+Makes (Weight it) x values made = made ≡ it
+Makes (Map op a) x values made = tapes.Maps op a values made
+Makes (Combine op a b) x values made = tapes.Combines op a b values made
+Makes (Product a b) x values made = tapes.Multiplies a b values made
+Makes (Each a b) x values made = tapes.MultipliesEach a b values made
+Makes (Fold op axis a) x values made = tapes.Picks op axis a values made
+Makes (Reshape shape a) x values made = tapes.Reshapes a shape values made
+Makes (Repeat shape a) x values made = tapes.Repeats a shape values made
+Makes (Swap first second a) x values made = tapes.Turns first second a values made
+Makes (Join axis a b) x values made = tapes.Connects axis a b values made
+Makes (Slice axis start end step a) x values made = tapes.Slices axis start end step a values made
+Makes (Windows axis size step a) x values made = tapes.Windows axis size step a values made
+Makes (Fill axis start end step shape a) x values made = tapes.Unslices axis start end step shape a values made
+
+-- Which errors it can meet.
+abbrev pub Unmakes : Part → List Tensor → Option Error → Type 0
+Unmakes Input values = Passes
+Unmakes (Weight it) values = Passes
+Unmakes (Map op a) values = tapes.Unmapped a values
+Unmakes (Combine op a b) values = tapes.Uncombines a b values
+Unmakes (Product a b) values = tapes.Unmultiplies a b values
+Unmakes (Each a b) values = tapes.UnmultipliesEach a b values
+Unmakes (Fold op axis a) values = tapes.Unadds axis a values
+Unmakes (Reshape shape a) values = tapes.Unreshapes a shape values
+Unmakes (Repeat shape a) values = tapes.Unrepeats a shape values
+Unmakes (Swap first second a) values = tapes.Unturns first second a values
+Unmakes (Join axis a b) values = tapes.Unconnects axis a b values
+Unmakes (Slice axis start end step a) values = tapes.Uncuts axis start end step a values
+Unmakes (Windows axis size step a) values = tapes.Unwindows axis size step a values
+Unmakes (Fill axis start end step shape a) values = tapes.Ununslices axis start end step shape a values
+
+-- One operation after the other, each on what is there by then.
+abbrev pub Plays : Tensor → List Part → (start end : List Tensor) → Type 0
+Plays x [] start end = end ≡ start
+Plays x (part ∷ parts) start end = (made : Tensor) × Makes part x start made × Plays x parts (start ++ made ∷ []) end
+
+abbrev pub Runs : Program → Tensor → Result Tensor Error → Type 0
+Runs program x result =
+    ((x.shape ≡ program.shape → ⊥) × (result ≡ Err Mismatch))
+      ⊎ ((x.shape ≡ program.shape)
+          × (((k : ℕ) × (part : Part) × (values : List Tensor) × (error : Error) × (get_elem? program.parts k ≡ Some part)
+                × Plays x (take k program.parts) [] values × Unmakes part values (Some error) × (result ≡ Err error))
+            ⊎ ((values : List Tensor) × (made : Tensor) × Plays x program.parts [] values × (get_elem? values program.output ≡ Some made)
+                × (result ≡ Ok made))))
+
+-- Whether the operation at place `k` only needs earlier ones.
+abbrev pub comes_after : Part → ℕ → Bool
+comes_after Input k = true
+comes_after (Weight it) k = true
+comes_after (Map op a) k = ltb a k
+comes_after (Combine op a b) k = ltb a k && ltb b k
+comes_after (Product a b) k = ltb a k && ltb b k
+comes_after (Each a b) k = ltb a k && ltb b k
+comes_after (Fold op axis a) k = ltb a k
+comes_after (Reshape shape a) k = ltb a k
+comes_after (Repeat shape a) k = ltb a k
+comes_after (Swap first second a) k = ltb a k
+comes_after (Join axis a b) k = ltb a k && ltb b k
+comes_after (Slice axis start end step a) k = ltb a k
+comes_after (Windows axis size step a) k = ltb a k
+comes_after (Fill axis start end step shape a) k = ltb a k
+
+-- So there are no cycles.
+abbrev pub Ordered : List Part → Type 0
+Ordered parts = (k : ℕ) (part : Part) → get_elem? parts k ≡ Some part → comes_after part k ≡ true
+
+-- ---- From a tape
+
+abbrev pub last : List ℕ → ℕ
+last counts = get_or counts (length counts - 1) 0
+
+-- The operation that a step stands for. Its array has the shape that the step leaves out.
+abbrev pub part_of : Step → Tensor → Option Part
+part_of steps.Input value = Some (Weight value)
+part_of steps.Fixed value = Some (Weight value)
+part_of (steps.Cells op a) value = Some (Map op a)
+part_of (steps.Pairs op a b) value = Some (Combine op a b)
+part_of (steps.Product a b) value = Some (Product a b)
+part_of (steps.Along axis a) value = Some (Fold Sum axis a)
+part_of (steps.Shaped a) value = Some (Reshape value.shape a)
+part_of (steps.Turned first second a) value = Some (Swap first second a)
+part_of (steps.Joins axis a b) value = Some (Join axis a b)
+part_of (steps.Matrices a b) value = Some (Each a b)
+part_of (steps.Cuts axis start end step a) value = Some (Slice axis start end step a)
+part_of (steps.Peaks op axis a) value = Some (Fold op axis a)
+part_of (steps.Views axis step a) value = Some (Windows axis (last value.shape) step a)
+part_of (steps.Pads axis start end step a) value = Some (Fill axis start end step value.shape a)
+part_of (steps.Solves a b) value = None
+part_of (steps.Inverts a) value = None
+part_of (steps.Determines a) value = None
+part_of (steps.Values a left right) value = None
+part_of (steps.Logs a) value = None
+part_of (steps.Eigenvectors a) value = None
+part_of (steps.Repeated a) value = Some (Repeat value.shape a)
+part_of (steps.SingularVectors a left) value = None
+
+abbrev pub Stands : Tape → ℕ → Option Part → Type 0
+Stands tape k part =
+    (step : Step) × (value : Tensor) × (get_elem? tape.steps k ≡ Some step) × (get_elem? tape.values k ≡ Some value) × (part_of step value ≡ part)
+
+abbrev pub Written : Tape → (input k : ℕ) → Part → Type 0
+Written tape input k part = ((k ≡ input) × (part ≡ Input)) ⊎ ((k ≡ input → ⊥) × Stands tape k (Some part))
+
+abbrev pub Listed : Tape → ℕ → List Part → Type 0
+Listed tape input parts = (k : ℕ) (part : Part) → get_elem? parts k ≡ Some part → Written tape input k part
+
+abbrev pub Copies : Tape → (input output : ℕ) → Tensor → Program → Type 0
+Copies tape input output x it =
+    (it.shape ≡ x.shape) × (it.output ≡ output) × (length it.parts ≡ suc output) × Listed tape input it.parts
+
+abbrev pub Exported : Tape → (input output : ℕ) → Program → Type 0
+Exported tape input output it =
+    (x y : Tensor) × (get_elem? tape.values input ≡ Some x) × (get_elem? tape.values output ≡ Some y)
+      × Copies tape input output x it × Runs it x (Ok y)
+
+-- Why a tape has no program: a place isn't there, an operation can't be
+-- exported or needs a later one, or the program gives something else.
+abbrev pub Unexported : Tape → (input output : ℕ) → Type 0
+Unexported tape input output =
+    (length tape.values ≤ input) ⊎ ((length tape.values ≤ output)
+      ⊎ (((k : ℕ) × (k ≤ output) × (k ≡ input → ⊥) × Stands tape k None)
+        ⊎ (((k : ℕ) × (part : Part) × (k ≤ output) × Written tape input k part × (comes_after part k ≡ false))
+          ⊎ ((it : Program) × (x y : Tensor) × (result : Result Tensor Error) × (get_elem? tape.values input ≡ Some x)
+              × (get_elem? tape.values output ≡ Some y) × Copies tape input output x it × Runs it x result × (result ≡ Ok y → ⊥)))))
+
+-- ---- Files
+
+abbrev pub unary_code : Unary → ℕ
+unary_code Negate = 0
+unary_code Abs = 1
+unary_code Sqrt = 2
+unary_code Exp = 3
+unary_code Ln = 4
+unary_code Tanh = 5
+unary_code Sigmoid = 6
+unary_code Relu = 7
+
+abbrev pub unary_of : ℕ → Option Unary
+unary_of code = get_elem? (Negate ∷ Abs ∷ Sqrt ∷ Exp ∷ Ln ∷ Tanh ∷ Sigmoid ∷ Relu ∷ []) code
+
+abbrev pub binary_code : Binary → ℕ
+binary_code Add = 0
+binary_code Sub = 1
+binary_code Mul = 2
+binary_code Div = 3
+binary_code Max = 4
+binary_code Min = 5
+binary_code Less = 6
+binary_code AtMost = 7
+binary_code Equal = 8
+
+abbrev pub binary_of : ℕ → Option Binary
+binary_of code = get_elem? (Add ∷ Sub ∷ Mul ∷ Div ∷ Max ∷ Min ∷ Less ∷ AtMost ∷ Equal ∷ []) code
+
+abbrev pub fold_code : kernels.fold-Fold → ℕ
+fold_code Sum = 0
+fold_code Largest = 1
+fold_code Smallest = 2
+
+abbrev pub fold_of : ℕ → Option kernels.fold-Fold
+fold_of code = get_elem? (Sum ∷ Largest ∷ Smallest ∷ []) code
+
+-- The kind of an operation and its numbers. A shape comes last.
+abbrev pub coded : Part → List ℕ
+coded Input = 0 ∷ []
+coded (Weight it) = 1 ∷ []
+coded (Map op a) = 2 ∷ unary_code op ∷ a ∷ []
+coded (Combine op a b) = 3 ∷ binary_code op ∷ a ∷ b ∷ []
+coded (Product a b) = 4 ∷ a ∷ b ∷ []
+coded (Each a b) = 5 ∷ a ∷ b ∷ []
+coded (Fold op axis a) = 6 ∷ fold_code op ∷ axis ∷ a ∷ []
+coded (Reshape shape a) = 7 ∷ a ∷ shape
+coded (Repeat shape a) = 8 ∷ a ∷ shape
+coded (Swap first second a) = 9 ∷ first ∷ second ∷ a ∷ []
+coded (Join axis a b) = 10 ∷ axis ∷ a ∷ b ∷ []
+coded (Slice axis start end step a) = 11 ∷ axis ∷ start ∷ end ∷ step ∷ a ∷ []
+coded (Windows axis size step a) = 12 ∷ axis ∷ size ∷ step ∷ a ∷ []
+coded (Fill axis start end step shape a) = 13 ∷ axis ∷ start ∷ end ∷ step ∷ a ∷ shape
+
+-- The operation of each kind with these numbers.
+abbrev pub input_of : List ℕ → Option Part
+input_of [] = Some Input
+input_of _ = None
+
+abbrev pub map_of : List ℕ → Option Part
+map_of (op ∷ a ∷ []) = saves.and_then (unary_of op) (λ op. Some (Map op a))
+map_of _ = None
+
+abbrev pub combine_of : List ℕ → Option Part
+combine_of (op ∷ a ∷ b ∷ []) = saves.and_then (binary_of op) (λ op. Some (Combine op a b))
+combine_of _ = None
+
+abbrev pub product_of : List ℕ → Option Part
+product_of (a ∷ b ∷ []) = Some (Product a b)
+product_of _ = None
+
+abbrev pub each_of : List ℕ → Option Part
+each_of (a ∷ b ∷ []) = Some (Each a b)
+each_of _ = None
+
+abbrev pub fold_of_numbers : List ℕ → Option Part
+fold_of_numbers (op ∷ axis ∷ a ∷ []) = saves.and_then (fold_of op) (λ op. Some (Fold op axis a))
+fold_of_numbers _ = None
+
+abbrev pub reshape_of : List ℕ → Option Part
+reshape_of (a ∷ shape) = Some (Reshape shape a)
+reshape_of _ = None
+
+abbrev pub repeat_of : List ℕ → Option Part
+repeat_of (a ∷ shape) = Some (Repeat shape a)
+repeat_of _ = None
+
+abbrev pub swap_of : List ℕ → Option Part
+swap_of (first ∷ second ∷ a ∷ []) = Some (Swap first second a)
+swap_of _ = None
+
+abbrev pub join_of : List ℕ → Option Part
+join_of (axis ∷ a ∷ b ∷ []) = Some (Join axis a b)
+join_of _ = None
+
+abbrev pub slice_of : List ℕ → Option Part
+slice_of (axis ∷ start ∷ end ∷ step ∷ a ∷ []) = Some (Slice axis start end step a)
+slice_of _ = None
+
+abbrev pub windows_of : List ℕ → Option Part
+windows_of (axis ∷ size ∷ step ∷ a ∷ []) = Some (Windows axis size step a)
+windows_of _ = None
+
+abbrev pub fill_of : List ℕ → Option Part
+fill_of (axis ∷ start ∷ end ∷ step ∷ a ∷ shape) = Some (Fill axis start end step shape a)
+fill_of _ = None
+
+-- A weight isn't read here, since its array comes after its code.
+abbrev pub none_of : List ℕ → Option Part
+none_of numbers = None
+
+abbrev pub kinds : List (List ℕ → Option Part)
+kinds =
+    input_of ∷ none_of ∷ map_of ∷ combine_of ∷ product_of ∷ each_of ∷ fold_of_numbers ∷ reshape_of ∷ repeat_of ∷ swap_of ∷ join_of ∷ slice_of
+      ∷ windows_of ∷ fill_of ∷ []
+
+abbrev pub uncoded : List ℕ → Option Part
+uncoded [] = None
+uncoded (kind ∷ numbers) = get_or kinds kind none_of numbers
+
+abbrev pub is_weight : List ℕ → Bool
+is_weight (kind ∷ []) = eqb kind 1
+is_weight _ = false
+
+abbrev pub cells_bytes : Part → List ℕ
+cells_bytes (Weight it) = saves.tensor_bytes it
+cells_bytes _ = []
+
+abbrev pub part_bytes : Part → List ℕ
+part_bytes part = saves.counts_bytes (coded part) ++ cells_bytes part
+
+abbrev pub parts_bytes : List Part → List ℕ
+parts_bytes [] = []
+parts_bytes (part ∷ parts) = part_bytes part ++ parts_bytes parts
+
+abbrev pub next_part : List ℕ → saves.Parsed Part
+next_part left =
+    saves.and_then (saves.next_counts left) (λ code. cond (is_weight code.0)
+      (saves.and_then (saves.next_tensor code.1) (λ it. Some (Weight it.0, it.1)))
+      (saves.and_then (uncoded code.0) (λ part. Some (part, code.1))))
+
+-- Then an operation reads back as the same.
+abbrev pub Portable : Part → Type 0
+Portable part = Small (length (coded part)) × Every Small (coded part) × ((it : Tensor) → part ≡ Weight it → Counts it.shape → Whole it)
+
+-- Each operation has to come after the ones that it needs.
+abbrev pub next_parts : ℕ → List Part → List ℕ → saves.Parsed (List Part)
+next_parts zero parts left = Some (parts, left)
+next_parts (suc more) parts left =
+    saves.and_then (next_part left) (λ part. cond (comes_after part.0 (length parts)) (next_parts more (parts ++ part.0 ∷ []) part.1) None)
+
+-- "RTG1"
+abbrev pub tag : List ℕ
+tag = 82 ∷ 84 ∷ 71 ∷ 49 ∷ []
+
+abbrev pub body_bytes : Program → List ℕ
+body_bytes it = saves.counts_bytes it.shape ++ (saves.word it.output ++ (saves.word (length it.parts) ++ parts_bytes it.parts))
+
+abbrev pub program_bytes : Program → List ℕ
+program_bytes it = tag ++ body_bytes it
+
+abbrev pub next_program : List ℕ → saves.Parsed Program
+next_program left =
+    saves.and_then (saves.next_counts left) (λ shape. saves.and_then (saves.next_size shape.1) (λ output.
+      saves.and_then (saves.next_size output.1) (λ count. saves.and_then (next_parts count.0 [] count.1) (λ parts.
+        cond (ltb output.0 count.0) (Some (record { shape = shape.0; parts = parts.0; output = output.0; }, parts.1)) None))))
+
+abbrev pub whole_file : saves.Parsed Program → Option Program
+whole_file None = None
+whole_file (Some read) = cond (saves.nothing_left read.1) (Some read.0) None
+
+abbrev pub loaded : List ℕ → Option Program
+loaded bytes = saves.and_then (saves.next_exact tag bytes) (λ left. whole_file (next_program left))
+
+-- Only a weight without cells can break this, if its other axes overflow.
+abbrev pub Counted : List Part → Type 0
+Counted parts = (k : ℕ) (it : Tensor) → get_elem? parts k ≡ Some (Weight it) → Counts it.shape

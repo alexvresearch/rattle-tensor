@@ -216,7 +216,7 @@ Exchanged first second a old new at =
     Recorded (Turned first second a) (Turns first second a old.values) old.steps old.values new.steps new.values at
 
 abbrev pub Highest : (axis a : ℕ) (old new : Tape) (at : ℕ) → Type 0
-Highest axis a old new at = Recorded (Peaks axis a) (Picks Largest axis a old.values) old.steps old.values new.steps new.values at
+Highest axis a old new at = Recorded (Peaks Largest axis a) (Picks Largest axis a old.values) old.steps old.values new.steps new.values at
 
 abbrev pub Reshaped : (shape : List ℕ) (a : ℕ) (old new : Tape) (at : ℕ) → Type 0
 Reshaped shape a old new at = Recorded (Shaped a) (Reshapes a shape old.values) old.steps old.values new.steps new.values at

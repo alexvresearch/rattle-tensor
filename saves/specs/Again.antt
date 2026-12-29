@@ -144,6 +144,10 @@ exact-again [] rest = refl
 exact-again (byte ∷ name) rest =
     ap (λ same. cond same (next_exact name (name ++ rest)) None) ((eqb-eq-true_iff byte byte).1 refl) ∙ exact-again name rest
 
+-- Floats with the same bits are the same.
+pub same-bits : (a b : Float) → Kept a → Kept b → to_bits a ≡ to_bits b → a ≡ b
+same-bits a b one two bits = sym (of_bits-to_bits binary64 a one) ∙ ap (of_bits binary64) bits ∙ of_bits-to_bits binary64 b two
+
 -- Arrays that a program can hold.
 abbrev pub Whole : Tensor → Type 0
 Whole it =
