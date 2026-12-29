@@ -465,6 +465,8 @@ run.
 | `model.step(name, &gradient, threads)` | Update one tensor and its Adam history. An unknown name or a different gradient shape gives `Error::Mismatch` without an update. |
 | `epoch.checkpoint(model)` | Move the model into an owned in-memory `AdamCheckpoint`. Pass `model.clone()` to keep training the current model. |
 | `epoch.resume(&mut model, saved)` | Consume the checkpoint. Restore the model, row position and weighted loss total together. |
+| `saved.to_bytes()` | The checkpoint as bytes, to keep in a file. |
+| `AdamCheckpoint::from_bytes(&bytes)` | The checkpoint that `to_bytes` wrote. Any other bytes give `Error::Mismatch`. |
 
 Save at a successful batch boundary, after both the parameter updates
 and the batch loss have been recorded. To resume, register the expected
@@ -477,7 +479,32 @@ The checkpoint restores the saved learning rates, both moment estimates
 and the two accumulated decay factors used for Adam's bias correction.
 It contains no dataset, random generator, shuffle order or other callback
 state. Equal shapes cannot detect changed data. Keep any such state
-separately. The checkpoint has no file encoding.
+separately.
+
+### Checkpoint files
+
+The [file example](examples/save_file.rt) saves after one batch, reads the
+file back and ends with the same weights as a run without a stop.
+
+Every number keeps its exact bits, negative zero and NaN included. Reading
+back gives the same checkpoint. The one exception is an array without cells
+whose other axes multiply past 64 bits, which is refused.
+
+`from_bytes` returns `Error::Mismatch` for a file that is cut short or has
+bytes left over, an unknown version, an empty or repeated name, a shape that
+does not fit its values, Adam moments of another length, or more rows seen
+than there are. Lengths are checked before memory is taken. There is no
+checksum, so a changed bit inside a number gives a different number.
+
+The file is `RTC1`, then these parts in order. Counts and floats take eight
+bytes with the lowest first. A list or a name starts with its length.
+
+| Part | Holds |
+| --- | --- |
+| Progress | Rows, batch size, rows seen, weighted loss total |
+| Shapes | The shape of the inputs, then of the targets |
+| Model | The number of parameters, then each one |
+| One parameter | Name, shape, values, rate, both decay factors, both moments |
 
 ## Optimizers
 

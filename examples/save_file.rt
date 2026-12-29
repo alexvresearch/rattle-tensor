@@ -1,0 +1,54 @@
+//! Stop training, keep the state in a file and carry on from it later.
+use std::fs;
+use tensor::{AdamCheckpoint, AdamModel, Epoch, Error, Tape, Tensor, mean_squares};
+
+fn model() -> Result<AdamModel, Error> {
+    let mut model = AdamModel::new();
+    model.insert(b"slope", Tensor::new(vec![1, 1], vec![0.0])?, 0.1)?;
+    Ok(model)
+}
+
+fn train(model: &mut AdamModel, x: Tensor, y: Tensor) -> Result<f64, Error> {
+    let mut tape = Tape::new();
+    let x = tape.constant(x);
+    let w = tape.input(model.parameters().get(b"slope").unwrap().clone());
+    let prediction = tape.matmul(x, w, 1)?;
+    let target = tape.constant(y);
+    let loss = mean_squares(&mut tape, prediction, target)?;
+    let grads = tape.backward(loss, 1)?;
+    model.step(b"slope", grads[w].as_ref().unwrap(), 1)?;
+    Ok(tape.value(loss).unwrap().data()[0])
+}
+
+fn main() -> Result<(), Error> {
+    let x = Tensor::new(vec![5, 1], vec![-1.0, -0.5, 0.0, 0.5, 1.0])?;
+    let y = Tensor::new(vec![5, 1], vec![-2.0, -1.0, 0.0, 1.0, 2.0])?;
+    let step = |m: &mut AdamModel, _: usize, a: Tensor, b: Tensor| Ok((train(m, a, b)?, true));
+
+    // Without a stop, to compare.
+    let mut whole = model()?;
+    Epoch::new(&x, &y, 2)?.run(&mut whole, &step)?;
+
+    // One batch, then save.
+    let mut first = model()?;
+    let mut epoch = Epoch::new(&x, &y, 2)?;
+    epoch.run(&mut first, &|m: &mut AdamModel, _, a, b| Ok((train(m, a, b)?, false)))?;
+    let path = std::env::temp_dir().join("slope.checkpoint");
+    fs::write(&path, epoch.checkpoint(first).to_bytes()).expect("the file can be written");
+
+    // A later program reads the file.
+    let bytes = fs::read(&path).expect("the file can be read");
+    let saved = AdamCheckpoint::from_bytes(&bytes)?;
+    let mut resumed = model()?;
+    let mut rest = Epoch::new(&x, &y, 2)?;
+    rest.resume(&mut resumed, saved)?;
+    println!("{} bytes, {} rows done", bytes.len(), rest.seen());
+    rest.run(&mut resumed, &step)?;
+    assert_eq!(resumed.parameters().get(b"slope"), whole.parameters().get(b"slope"));
+    println!("slope = {:.6}", resumed.parameters().get(b"slope").unwrap().data()[0]);
+
+    // A damaged file is an error, never a wrong model.
+    assert!(AdamCheckpoint::from_bytes(&bytes[..bytes.len() - 1]).is_err());
+    let _ = fs::remove_file(&path);
+    Ok(())
+}

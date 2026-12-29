@@ -2,9 +2,12 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.optimizers.crate.needs {𝓁} as goal
 use Rattle.optimizers.specs as specs
+use Rattle.saves.specs as saves
+from Rattle.saves.specs.Again use kept-of
+from Rattle.core.specs.Numbers.F64 use to_bits
 use Rattle.kernels.specs as kernel_specs
 use Rattle.workers.specs as worker_specs
-from Prim.Native.Nat use zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from RattleGenerated.Prelude use Some
@@ -14,7 +17,7 @@ from RattleIeee.Float use Float, binary64
 from native.List use
     drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-set-ne, get_or-set_same, get_or-take,
     length, length-append, length-set, set, take
-from std.List use List, [], ◌∷◌, ◌++◌
+from std.List use append_assoc, List, [], ◌∷◌, ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
 
@@ -175,3 +178,28 @@ adapt_on-returns known =
           let done = made.lower (omega only (inside, known.requires)) (omega only (inside, known.requires)) in
           (done.0, λ r less. done.1 r less ∙ ap₂ (λ a b. specs.adapt (kernel_specs.item old r) a b known.args.rate known.args.scale known.args.small) (within-cell first (length old) r known.args.m.now less)
               (within-cell first (length old) r known.args.s.now less))))
+
+five-on : {A : Type 0} (old a b c d e : List A) → ((((old ++ a) ++ b) ++ c) ++ d) ++ e ≡ old ++ (a ++ (b ++ (c ++ (d ++ e))))
+five-on old a b c d e =
+    append_assoc (((old ++ a) ++ b) ++ c) d e ∙ append_assoc ((old ++ a) ++ b) c (d ++ e) ∙ append_assoc (old ++ a) b (c ++ (d ++ e))
+      ∙ append_assoc old a (b ++ (c ++ (d ++ e)))
+
+pub impl-Adam-save-returns-clause-written : goal.impl-Adam-save-returns-clause-written-goal
+impl-Adam-save-returns-clause-written known =
+    let self = known.args.self.now in
+    let one = known.put_float.ensures.value in
+    let two = known.put_float-2.ensures.value ∙ ap (λ it. it ++ saves.word (to_bits self.kept)) one in
+    let three = known.put_float-3.ensures.value ∙ ap (λ it. it ++ saves.word (to_bits self.kept_squares)) two in
+    let fourth = known.put_floats.ensures.value ∙ ap (λ it. known.borrow-put_float-3.new ++ saves.floats_bytes it) known.deref.ensures.value ∙ ap (λ it. it ++ saves.floats_bytes self.means) three in
+    known.put_floats-2.ensures.value ∙ ap (λ it. known.borrow-put_floats.new ++ saves.floats_bytes it) known.deref-2.ensures.value ∙ ap (λ it. it ++ saves.floats_bytes self.squares) fourth
+      ∙ five-on known.args.bytes.old (saves.word (to_bits self.rate)) (saves.word (to_bits self.kept)) (saves.word (to_bits self.kept_squares))
+          (saves.floats_bytes self.means) (saves.floats_bytes self.squares)
+
+pub impl-Adam-save-returns-clause-whole : goal.impl-Adam-save-returns-clause-whole-goal
+impl-Adam-save-returns-clause-whole known =
+    let self = known.args.self.now in
+    let means = known.ranges.self-means-facts in
+    let squares = known.ranges.self-squares-facts in
+    ( known.ranges.self-rate.0, known.ranges.self-kept.0, known.ranges.self-kept_squares.0
+    , subst (λ it. length it < 2 ^ 64) known.deref.ensures.value known.put_floats.ensures.small, kept-of {𝓁} self.means means.1
+    , subst (λ it. length it < 2 ^ 64) known.deref-2.ensures.value known.put_floats-2.ensures.small, kept-of {𝓁} self.squares squares.1 )

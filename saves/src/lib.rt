@@ -1,0 +1,194 @@
+//! Arrays as bytes. Every number takes eight bytes, lowest byte first.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use tensors::Tensor;
+
+ghost { from Prim.Native.Nat use ◌<◌, ◌^◌ };
+ghost { from Rattle.core.specs.Numbers.F64 use to_bits };
+ghost { from Rattle.saves.specs.Again use Every, Kept, Small, Whole };
+ghost { from Rattle.tensors.specs use Counts };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from native.List use length };
+ghost { from std.Bool use false, true };
+ghost { from std.List use ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// Append a count.
+pub fn put_size(bytes: &mut Vec<u8>, value: usize)
+    ensures value { bytes.new ≡ bytes.old ++ specs.word value }
+    ensures small { value < 2 ^ 64 }
+{
+    bytes.extend_from_slice(&(value as u64).to_le_bytes());
+}
+
+/// Append one float, bit for bit.
+pub fn put_float(bytes: &mut Vec<u8>, value: f64)
+    ensures value { bytes.new ≡ bytes.old ++ specs.word (to_bits value) }
+{
+    bytes.extend_from_slice(&value.to_le_bytes());
+}
+
+fn put_sizes(bytes: &mut Vec<u8>, values: &[usize])
+    ensures { bytes.new ≡ bytes.old ++ specs.words values.now }
+{
+    let mut i = 0usize;
+    while i < values.len() {
+        put_size(bytes, values[i]);
+        i += 1;
+    }
+}
+
+fn put_packed(bytes: &mut Vec<u8>, values: &[f64])
+    ensures { bytes.new ≡ bytes.old ++ specs.packed values.now }
+{
+    let mut i = 0usize;
+    while i < values.len() {
+        put_float(bytes, values[i]);
+        i += 1;
+    }
+}
+
+/// Append a length and then that many counts.
+pub fn put_counts(bytes: &mut Vec<u8>, values: &[usize])
+    ensures value { bytes.new ≡ bytes.old ++ specs.counts_bytes values.now }
+    ensures small { length values.now < 2 ^ 64 }
+    ensures each { Every Small values.now }
+{
+    put_size(bytes, values.len());
+    put_sizes(bytes, values);
+}
+
+/// Append a length and then that many floats.
+pub fn put_floats(bytes: &mut Vec<u8>, values: &[f64])
+    ensures value { bytes.new ≡ bytes.old ++ specs.floats_bytes values.now }
+    ensures small { length values.now < 2 ^ 64 }
+    ensures each { Every Kept values.now }
+{
+    put_size(bytes, values.len());
+    put_packed(bytes, values);
+}
+
+/// Append a length and then these bytes.
+pub fn put_text(bytes: &mut Vec<u8>, text: &[u8])
+    ensures value { bytes.new ≡ bytes.old ++ specs.text_bytes text.now }
+    ensures small { length text.now < 2 ^ 64 }
+{
+    put_size(bytes, text.len());
+    bytes.extend_from_slice(text);
+}
+
+/// Append the shape and then the cells.
+pub fn put_tensor(bytes: &mut Vec<u8>, value: &Tensor)
+    ensures value { bytes.new ≡ bytes.old ++ specs.tensor_bytes value.now }
+    /// Then `Reader::tensor` gives the same array back. The product of the
+    /// axes can only overflow on the way in an array without cells.
+    ensures whole { Counts value.now.shape → Whole value.now }
+{
+    put_counts(bytes, value.shape());
+    put_floats(bytes, value.data());
+}
+
+/// Reads saved bytes from the front. A read gives nothing when the bytes
+/// run out or make no sense. Lengths are checked before space is taken.
+#[derive(Drop)]
+pub struct Reader<'a> {
+    pub left: &'a [u8],
+}
+
+impl<'a> Reader<'a> {
+    pub fn new(bytes: &'a [u8]) -> Self
+        ensures { result.left ≡ bytes }
+    { Reader { left: bytes } }
+
+    /// Whether every byte was read.
+    pub fn finished(&self) -> bool
+        ensures { result ≡ specs.nothing_left self.now.left.now }
+    { self.left.is_empty() }
+
+    /// Step over these very bytes.
+    pub fn expect(&mut self, name: &[u8]) -> bool
+        ensures told { elim result [ true ↦ specs.next_exact name.now self.old.left.now ≡ Some self.new.left.now | false ↦ specs.next_exact name.now self.old.left.now ≡ None ] }
+    {
+        let mut i = 0usize;
+        while i < name.len() {
+            if self.left.is_empty() { return false; }
+            if self.left[0] != name[i] { return false; }
+            self.left = &self.left[1..];
+            i += 1;
+        }
+        true
+    }
+
+    fn word(&mut self) -> Option<[u8; 8]>
+        ensures told { specs.Reads result (specs.next_word self.old.left.now) self.new.left.now }
+    {
+        let Some((head, rest)) = self.left.split_first_chunk::<8>() else { return None; };
+        let bytes = *head;
+        self.left = rest;
+        Some(bytes)
+    }
+
+    pub fn size(&mut self) -> Option<usize>
+        ensures told { specs.Reads result (specs.next_size self.old.left.now) self.new.left.now }
+    {
+        let Some(bytes) = self.word() else { return None; };
+        Some(u64::from_le_bytes(bytes) as usize)
+    }
+
+    pub fn float(&mut self) -> Option<f64>
+        ensures told { specs.Reads result (specs.next_float self.old.left.now) self.new.left.now }
+    {
+        let Some(bytes) = self.word() else { return None; };
+        Some(f64::from_le_bytes(bytes))
+    }
+
+    /// The counts that `put_counts` wrote.
+    pub fn counts(&mut self) -> Option<Vec<usize>>
+        ensures told { specs.Reads result (specs.next_counts self.old.left.now) self.new.left.now }
+    {
+        let Some(count) = self.size() else { return None; };
+        if count > self.left.len() / 8 { return None; }
+        let mut values = Vec::with_capacity(count);
+        while values.len() < count {
+            let Some(value) = self.size() else { return None; };
+            values.push(value);
+        }
+        Some(values)
+    }
+
+    /// The floats that `put_floats` wrote.
+    pub fn floats(&mut self) -> Option<Vec<f64>>
+        ensures told { specs.Reads result (specs.next_floats self.old.left.now) self.new.left.now }
+    {
+        let Some(count) = self.size() else { return None; };
+        if count > self.left.len() / 8 { return None; }
+        let mut values = Vec::with_capacity(count);
+        while values.len() < count {
+            let Some(value) = self.float() else { return None; };
+            values.push(value);
+        }
+        Some(values)
+    }
+
+    /// The bytes that `put_text` wrote.
+    pub fn text(&mut self) -> Option<Vec<u8>>
+        ensures told { specs.Reads result (specs.next_text self.old.left.now) self.new.left.now }
+    {
+        let Some(count) = self.size() else { return None; };
+        if self.left.len() < count { return None; }
+        let (head, rest) = self.left.split_at(count);
+        self.left = rest;
+        Some(head.to_vec())
+    }
+
+    /// The array that `put_tensor` wrote. Its cells must fill its shape.
+    pub fn tensor(&mut self) -> Option<Tensor>
+        ensures told { specs.Reads result (specs.next_tensor self.old.left.now) self.new.left.now }
+    {
+        let Some(shape) = self.counts() else { return None; };
+        let Some(values) = self.floats() else { return None; };
+        match Tensor::new(shape, values) { Ok(it) => Some(it), Err(_) => None }
+    }
+}

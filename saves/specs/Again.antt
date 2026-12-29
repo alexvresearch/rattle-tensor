@@ -1,0 +1,163 @@
+-- What was written is read back, whatever bytes come after it.
+mod Again where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.alloc.specs.Vec use All
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.core.specs.Numbers.F64 use to_bits
+from Rattle.saves.specs use and_then, filled, floats_bytes, counts_bytes, next_counts, next_exact, next_float, next_floats, next_many, next_size, next_tensor, next_text, packed, Parsed, Reads, tensor_bytes, text_bytes, word, words
+from Rattle.shapes.specs use counted
+from Rattle.tensors.types use Tensor
+from RattleGenerated.Prelude use None, Option, Some, ⊤
+from RattleIeee.Bits use of_bits, top
+from RattleIeee.Float use Float, binary64
+from RattleOwnership.Values use plain
+from RattleSep.Proofs.Ieee.Bits use of_bits-to_bits, to_bits-lt
+from RattleSep.Proofs.Ieee.Class use fits
+from RattleTriples.Tests use T
+from RattleTyping.Scalars use InRange, floats
+from native.Bool use eqb, eqb-eq-true_iff, ltb
+from native.List use drop, get_elem?, length, take
+from native.Nat use pow-suc
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌, append_assoc
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub read-some : {A : Type 0} {result : Option A} {parsed : Parsed A} {left : List ℕ} {it : A} → Reads result parsed left → result ≡ Some it
+    → parsed ≡ Some (it, left)
+read-some {parsed = parsed} {left = left} told is = subst (λ it. Reads it parsed left) is told
+
+-- What was read before, then the rest.
+abbrev pub joined : {A : Type 0} → List A → Parsed (List A) → Parsed (List A)
+joined before rest = and_then rest (λ more. Some (before ++ more.0, more.1))
+
+-- One more item read moves from the rest to what was read before.
+pub joined-step : {A : Type 0} (next : List ℕ → Parsed A) (before : List A) (more : ℕ) (left rest : List ℕ) (value : A)
+    → next left ≡ Some (value, rest)
+    → joined (before ++ [ value ]) (next_many next more rest) ≡ joined before (next_many next (suc more) left)
+joined-step {A = A} next before more left rest value is =
+    glue (next_many next more rest)
+      ∙ ap (λ it. joined before (and_then it (λ first. and_then (next_many next more first.1)
+          (λ rest. Some (first.0 ∷ rest.0, rest.1))))) (sym is)
+  where
+    glue : (parsed : Parsed (List A)) → joined (before ++ [ value ]) parsed
+        ≡ joined before (and_then parsed (λ rest. Some (value ∷ rest.0, rest.1)))
+    glue None = refl
+    glue (Some (list, bytes)) = ap (λ it. Some (it, bytes)) (append_assoc before [ value ] list)
+
+-- Counts that 64 bits hold, and floats that they hold.
+abbrev pub Small : ℕ → Type 0
+Small value = value < 2 ^ 64
+
+abbrev pub Kept : Float → Type 0
+Kept value = T (fits binary64 value)
+
+abbrev pub Every : {A : Type 0} → (A → Type 0) → List A → Type 0
+Every P [] = ⊤
+Every P (first ∷ rest) = P first × Every P rest
+
+pub every : {A : Type 0} (P : A → Type 0) (values : List A) → ((i : ℕ) (value : A) → get_elem? values i ≡ Some value → P value) → Every P values
+every P [] each = tt
+every P (first ∷ rest) each = (each 0 first refl, every P rest (λ i value at. each (suc i) value at))
+
+pub kept-of {𝓁} : (values : List Float) → All values (λ item. InRange {𝓁} (floats (plain binary64)) item) → Every Kept values
+kept-of values all = every Kept values (λ i value at. (all i value at).0)
+
+joined-bytes : (count n : ℕ) → n < 256 ^ count → of_little_endian (little_endian count n) ≡ n
+joined-bytes zero n fits = omega only fits
+joined-bytes (suc count) n fits =
+    let more = pow-suc 256 count in
+    ap (λ k. n % 256 + 256 * k) (joined-bytes count (n / 256) (omega only (fits, more))) ∙ omega
+
+pub word-again : (value : ℕ) → Small value → of_little_endian (word value) ≡ value
+word-again value less = joined-bytes 8 value (let same : 256 ^ 8 ≡ 2 ^ 64 = refl in omega only (less, same))
+
+enough : (value : ℕ) (rest : List ℕ) → ltb (length (word value ++ rest)) 8 ≡ false
+enough value rest = go (length rest)
+  where
+    go : (n : ℕ) → ltb (suc (suc (suc (suc (suc (suc (suc (suc n)))))))) 8 ≡ false
+    go n = grind
+
+pub size-again : (value : ℕ) (rest : List ℕ) → Small value → next_size (word value ++ rest) ≡ Some (value, rest)
+size-again value rest less =
+    ap (λ short. and_then {A = List ℕ × List ℕ} (cond short None (Some (word value, rest))) (λ it. Some (of_little_endian it.0, it.1))) (enough value rest)
+      ∙ ap (λ n. Some (n, rest)) (word-again value less)
+
+pub float-again : (value : Float) (rest : List ℕ) → Kept value → next_float (word (to_bits value) ++ rest) ≡ Some (value, rest)
+float-again value rest kept =
+    ap (λ short. and_then {A = List ℕ × List ℕ} (cond short None (Some (word (to_bits value), rest))) (λ it. Some (of_bits binary64 (of_little_endian it.0), it.1)))
+      (enough (to_bits value) rest)
+      ∙ ap (λ n. Some (of_bits binary64 n, rest)) (word-again (to_bits value) (let same : 2 * top binary64 ≡ 2 ^ 64 = refl in omega only (small, same)))
+      ∙ ap (λ x. Some (x, rest)) (of_bits-to_bits binary64 value kept)
+  where
+    small : to_bits value < 2 * top binary64
+    small = to_bits-lt binary64 value kept
+
+sizes-again : (values : List ℕ) (rest : List ℕ) → Every Small values
+    → next_many next_size (length values) (words values ++ rest) ≡ Some (values, rest)
+sizes-again [] rest small = refl
+sizes-again (first ∷ more) rest small =
+    ap (next_many next_size (suc (length more))) (append_assoc (word first) (words more) rest)
+      ∙ ap (λ it. and_then it (λ first. and_then (next_many next_size (length more) first.1) (λ rest. Some (first.0 ∷ rest.0, rest.1))))
+          (size-again first (words more ++ rest) small.0)
+      ∙ ap (λ it. and_then it (λ rest. Some (first ∷ rest.0, rest.1))) (sizes-again more rest small.1)
+
+packed-again : (values : List Float) (rest : List ℕ) → Every Kept values
+    → next_many next_float (length values) (packed values ++ rest) ≡ Some (values, rest)
+packed-again [] rest kept = refl
+packed-again (first ∷ more) rest kept =
+    ap (next_many next_float (suc (length more))) (append_assoc (word (to_bits first)) (packed more) rest)
+      ∙ ap (λ it. and_then it (λ first. and_then (next_many next_float (length more) first.1) (λ rest. Some (first.0 ∷ rest.0, rest.1))))
+          (float-again first (packed more ++ rest) kept.0)
+      ∙ ap (λ it. and_then it (λ rest. Some (first ∷ rest.0, rest.1))) (packed-again more rest kept.1)
+
+pub counts-again : (values : List ℕ) (rest : List ℕ) → Small (length values) → Every Small values
+    → next_counts (counts_bytes values ++ rest) ≡ Some (values, rest)
+counts-again values rest long small =
+    ap next_counts (append_assoc (word (length values)) (words values) rest)
+      ∙ ap (λ it. and_then it (λ count. next_many next_size count.0 count.1)) (size-again (length values) (words values ++ rest) long)
+      ∙ sizes-again values rest small
+
+pub floats-again : (values : List Float) (rest : List ℕ) → Small (length values) → Every Kept values
+    → next_floats (floats_bytes values ++ rest) ≡ Some (values, rest)
+floats-again values rest long kept =
+    ap next_floats (append_assoc (word (length values)) (packed values) rest)
+      ∙ ap (λ it. and_then it (λ count. next_many next_float count.0 count.1)) (size-again (length values) (packed values ++ rest) long)
+      ∙ packed-again values rest kept
+
+cut-off : {A : Type 0} (list rest : List A) → (ltb (length (list ++ rest)) (length list) ≡ false) × (take (length list) (list ++ rest) ≡ list) × (drop (length list) (list ++ rest) ≡ rest)
+cut-off [] rest = (grind, refl, refl)
+cut-off (first ∷ list) rest =
+    let more = cut-off list rest in
+    (let less = more.0 in grind only less, ap (λ (it : List _). first ∷ it) more.1, more.2)
+
+pub text-again : (text rest : List ℕ) → Small (length text) → next_text (text_bytes text ++ rest) ≡ Some (text, rest)
+text-again text rest long =
+    let part = cut-off text rest in
+    ap next_text (append_assoc (word (length text)) text rest)
+      ∙ ap (λ it. and_then it (λ count. cond (ltb (length count.1) count.0) None (Some (take count.0 count.1, drop count.0 count.1))))
+          (size-again (length text) (text ++ rest) long)
+      ∙ ap (λ short. cond short None (Some (take (length text) (text ++ rest), drop (length text) (text ++ rest)))) part.0
+      ∙ ap (λ it. Some (it, drop (length text) (text ++ rest))) part.1 ∙ ap (λ it. Some (text, it)) part.2
+
+pub exact-again : (name rest : List ℕ) → next_exact name (name ++ rest) ≡ Some rest
+exact-again [] rest = refl
+exact-again (byte ∷ name) rest =
+    ap (λ same. cond same (next_exact name (name ++ rest)) None) ((eqb-eq-true_iff byte byte).1 refl) ∙ exact-again name rest
+
+-- Arrays that a program can hold.
+abbrev pub Whole : Tensor → Type 0
+Whole it =
+    Small (length it.shape) × Every Small it.shape × Small (length it.values) × Every Kept it.values
+      × (counted 1 it.shape ≡ Some (length it.values))
+
+pub tensor-again : (it : Tensor) (rest : List ℕ) → Whole it → next_tensor (tensor_bytes it ++ rest) ≡ Some (it, rest)
+tensor-again it rest (axes, small, long, kept, fill) =
+    ap next_tensor (append_assoc (counts_bytes it.shape) (floats_bytes it.values) rest)
+      ∙ ap (λ read. and_then read (λ shape. and_then (next_floats shape.1) (λ values.
+          cond (filled (counted 1 shape.0) (length values.0)) (Some (record { shape = shape.0; values = values.0; }, values.1)) None)))
+          (counts-again it.shape (floats_bytes it.values ++ rest) axes small)
+      ∙ ap (λ read. and_then read (λ values.
+          cond (filled (counted 1 it.shape) (length values.0)) (Some (record { shape = it.shape; values = values.0; }, values.1)) None))
+          (floats-again it.values rest long kept)
+      ∙ ap (λ fine. cond fine (Some (it, rest)) None)
+          (ap (λ cells. filled cells (length it.values)) fill ∙ (eqb-eq-true_iff (length it.values) (length it.values)).1 refl)

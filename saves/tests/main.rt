@@ -1,0 +1,54 @@
+use saves::{put_counts, put_float, put_floats, put_size, put_tensor, put_text, Reader};
+use tensors::Tensor;
+
+fn main() {
+    let mut bytes = Vec::new();
+    put_size(&mut bytes, 258);
+    // Eight bytes, the lowest first.
+    assert_eq!(bytes, [2, 1, 0, 0, 0, 0, 0, 0]);
+    put_float(&mut bytes, -2.0);
+    assert_eq!(&bytes[8..], [0, 0, 0, 0, 0, 0, 0, 192]);
+    put_counts(&mut bytes, &[3, 0]);
+    put_floats(&mut bytes, &[f64::NAN, -0.0, 0.1]);
+    put_text(&mut bytes, b"name");
+    let table = Tensor::new(vec![2, 1], vec![1.5, f64::INFINITY]).unwrap();
+    put_tensor(&mut bytes, &table);
+
+    let mut from = Reader::new(&bytes);
+    assert_eq!(from.size(), Some(258));
+    assert_eq!(from.float(), Some(-2.0));
+    assert_eq!(from.counts(), Some(vec![3, 0]));
+    let floats = from.floats().unwrap();
+    assert!(floats[0].is_nan());
+    assert_eq!(floats[0].to_bits(), f64::NAN.to_bits());
+    assert_eq!(floats[1].to_bits(), (-0.0f64).to_bits());
+    assert_eq!(floats[2], 0.1);
+    assert_eq!(from.text(), Some(b"name".to_vec()));
+    assert!(!from.finished());
+    assert_eq!(from.tensor(), Some(table));
+    assert!(from.finished());
+    assert_eq!(from.size(), None);
+
+    // Short input at every place.
+    for len in 0..bytes.len() {
+        let mut from = Reader::new(&bytes[..len]);
+        let all = from.size().is_some() && from.float().is_some() && from.counts().is_some()
+            && from.floats().is_some() && from.text().is_some() && from.tensor().is_some();
+        assert!(!all);
+    }
+    // A length with nothing behind it.
+    let mut huge = Vec::new();
+    put_size(&mut huge, usize::MAX);
+    assert_eq!(Reader::new(&huge).floats(), None);
+    assert_eq!(Reader::new(&huge).counts(), None);
+    assert_eq!(Reader::new(&huge).text(), None);
+    // A shape for another number of cells.
+    let mut wrong = Vec::new();
+    put_counts(&mut wrong, &[2, 2]);
+    put_floats(&mut wrong, &[1.0, 2.0, 3.0]);
+    assert_eq!(Reader::new(&wrong).tensor(), None);
+    let mut tag = Reader::new(b"abc");
+    assert!(tag.expect(b"ab"));
+    assert!(!tag.expect(b"cd"));
+    println!("saves ok");
+}

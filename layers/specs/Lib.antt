@@ -5,12 +5,16 @@ from Rattle.tapes.specs use
     Unturns, Ununslices, Unwindows, Windows
 from Rattle.layers.types use AdamCheckpoint, AdamModel, Epoch
 from Rattle.optimizers.types use Adam
-from Rattle.optimizers.specs use Adapted
+from Rattle.optimizers.specs use Adapted, adam_bytes, fits, next_adam
+use Rattle.optimizers.specs as optimizing
+use Rattle.saves.specs as saves
+from Rattle.saves.specs.Again use Small, Whole
 from RattleOwnership.References use MutValue
 from Rattle.tapes.types use Along, Cells, Fixed, Matrices, Pads, Pairs, Peaks, Product, Repeated, Shaped, Step, Tape, Turned, Views
 from Rattle.tensors.specs use Products, Spread, UnmultipliedEach, Unspread, After, Sliced, Unsliced, Combined, Counts, Folded, Folds, Passes, Steps, Unfolded, Unless
 from Rattle.shapes.specs use Broadcast, cells, place
 from Rattle.tensors.types use Error, Mismatch, NonFinite, Shape, Tensor
+from Rattle.core.specs.Numbers.F64 use to_bits
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
 from RattleIeee.Arithmetic use add, div, mul, sub
 from RattleIeee.Bits use of_bits
@@ -20,11 +24,11 @@ from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64, neg
 from RattleIntegers.Integer use pos
 from native.List use drop, get_elem?, get_or, length, replicate, set, take
-from native.Bool use ltb
+from native.Bool use eqb, ltb
 from std.Bool use cond
 from RattleIeee.Compare use le
 from RattleIeee.Float use fin, inf, nan, with_sign
-from std.Bool use Bool, false, true
+from std.Bool use Bool, false, not, true, ◌&&◌
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
@@ -723,3 +727,106 @@ Ready epoch saved =
 abbrev pub Unresumed : Epoch → AdamModel → AdamCheckpoint → Option Error → Type 0
 Unresumed epoch model saved =
     Unless (Ready epoch saved) Mismatch (Unrestored model.parameters.entries saved.model.parameters.entries)
+
+-- No name is empty, and none is taken by an earlier entry.
+abbrev pub Titled : Entries → Type 0
+Titled entries =
+    (i : ℕ) (name : List ℕ) (it : Tensor) → get_elem? entries i ≡ Some (name, it) → (0 < length name) × Skipped entries name i
+
+-- Each history has one mean and one square for each cell.
+abbrev pub Matched : Entries → List Adam → Type 0
+Matched entries slots =
+    (i : ℕ) (name : List ℕ) (it : Tensor) (slot : Adam) → get_elem? entries i ≡ Some (name, it) → get_elem? slots i ≡ Some slot
+      → fits slot (length it.values) ≡ true
+
+-- ---- Saved models
+
+abbrev pub same_text : List ℕ → List ℕ → Bool
+same_text [] [] = true
+same_text [] (_ ∷ _) = false
+same_text (_ ∷ _) [] = false
+same_text (a ∷ more) (b ∷ rest) = eqb a b && same_text more rest
+
+abbrev pub fresh : Entries → List ℕ → Bool
+fresh [] name = true
+fresh (entry ∷ entries) name = not (same_text entry.0 name) && fresh entries name
+
+abbrev pub titled : List ℕ → Bool
+titled [] = false
+titled (_ ∷ _) = true
+
+abbrev pub adopted : AdamModel → List ℕ → Tensor → Adam → Option AdamModel
+adopted model name it slot =
+    cond (fits slot (length it.values) && (titled name && fresh model.parameters.entries name))
+      (Some (record { parameters = record { entries = model.parameters.entries ++ (name, it) ∷ []; }; slots = model.slots ++ slot ∷ []; })) None
+
+abbrev pub entry_bytes : List ℕ → Tensor → Adam → List ℕ
+entry_bytes name it slot = saves.text_bytes name ++ (saves.tensor_bytes it ++ adam_bytes slot)
+
+abbrev pub entries_bytes : Entries → List Adam → List ℕ
+entries_bytes [] _ = []
+entries_bytes (_ ∷ _) [] = []
+entries_bytes (entry ∷ entries) (slot ∷ slots) = entry_bytes entry.0 entry.1 slot ++ entries_bytes entries slots
+
+abbrev pub model_bytes : AdamModel → List ℕ
+model_bytes model = saves.word (length model.slots) ++ entries_bytes model.parameters.entries model.slots
+
+abbrev pub next_entry : List ℕ → saves.Parsed (List ℕ × Tensor × Adam)
+next_entry left =
+    saves.and_then (saves.next_text left) (λ name. saves.and_then (saves.next_tensor name.1) (λ it.
+      saves.and_then (next_adam it.1) (λ slot. Some ((name.0, it.0, slot.0), slot.1))))
+
+-- One entry after another joins the model.
+abbrev pub next_entries : ℕ → AdamModel → List ℕ → saves.Parsed AdamModel
+next_entries zero model left = Some (model, left)
+next_entries (suc more) model left =
+    saves.and_then (next_entry left) (λ entry. saves.and_then (adopted model entry.0.0 entry.0.1 entry.0.2) (λ model.
+      next_entries more model entry.1))
+
+abbrev pub no_model : AdamModel
+no_model = record { parameters = record { entries = []; }; slots = []; }
+
+abbrev pub next_model : List ℕ → saves.Parsed AdamModel
+next_model left = saves.and_then (saves.next_size left) (λ count. next_entries count.0 no_model count.1)
+
+-- The one kind of array that does not load again has no cells, and the
+-- product of its other axes does not fit in 64 bits.
+abbrev pub Portable : List ℕ → Tensor → Adam → Type 0
+Portable name it slot = Small (length name) × (Counts it.shape → Whole it) × optimizing.Whole slot
+
+abbrev pub Loadable : AdamModel → Type 0
+Loadable model =
+    Small (length model.slots)
+      × ((i : ℕ) (name : List ℕ) (it : Tensor) (slot : Adam) → get_elem? model.parameters.entries i ≡ Some (name, it)
+          → get_elem? model.slots i ≡ Some slot → Portable name it slot)
+
+abbrev pub Counted : AdamModel → Type 0
+Counted model = (i : ℕ) (name : List ℕ) (it : Tensor) → get_elem? model.parameters.entries i ≡ Some (name, it) → Counts it.shape
+
+abbrev pub progress_bytes : AdamCheckpoint → List ℕ
+progress_bytes it =
+    saves.word it.rows ++ (saves.word it.size ++ (saves.word it.seen ++ (saves.word (to_bits it.total)
+      ++ (saves.counts_bytes it.inputs ++ (saves.counts_bytes it.targets ++ model_bytes it.model)))))
+
+-- "RTC1"
+abbrev pub checkpoint_tag : List ℕ
+checkpoint_tag = 82 ∷ 84 ∷ 67 ∷ 49 ∷ []
+
+abbrev pub checkpoint_bytes : AdamCheckpoint → List ℕ
+checkpoint_bytes it = checkpoint_tag ++ progress_bytes it
+
+abbrev pub next_checkpoint : List ℕ → saves.Parsed AdamCheckpoint
+next_checkpoint left =
+    saves.and_then (saves.next_size left) (λ rows. saves.and_then (saves.next_size rows.1) (λ size.
+      saves.and_then (saves.next_size size.1) (λ seen. saves.and_then (saves.next_float seen.1) (λ total.
+        saves.and_then (saves.next_counts total.1) (λ inputs. saves.and_then (saves.next_counts inputs.1) (λ targets.
+          saves.and_then (next_model targets.1) (λ model.
+            cond (ltb rows.0 seen.0) None
+              (Some (record { model = model.0; inputs = inputs.0; targets = targets.0; rows = rows.0; size = size.0; seen = seen.0; total = total.0; }
+                , model.1)))))))))
+
+abbrev pub whole_file : {A : Type 0} → A × List ℕ → Option A
+whole_file read = cond (saves.nothing_left read.1) (Some read.0) None
+
+abbrev pub loaded : List ℕ → Option AdamCheckpoint
+loaded bytes = saves.and_then (saves.next_exact checkpoint_tag bytes) (λ left. saves.and_then (next_checkpoint left) whole_file)

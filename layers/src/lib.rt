@@ -8,9 +8,11 @@ use std::num::casts::FloatCast;
 use std::num::MaybeNan;
 use tapes::Tape;
 use optimizers::Adam;
+use saves::{put_counts, put_float, put_size, put_tensor, put_text, Reader};
 use tensors::{Error, Tensor};
 
 ghost { use Rattle.kernels.specs as kernel_specs };
+ghost { use Rattle.saves.specs as saves };
 ghost { use Rattle.layers.specs as specs };
 ghost { use Rattle.shapes.specs as shape_specs };
 ghost { use Rattle.tensors.specs as tensor_specs };
@@ -641,6 +643,7 @@ fn pause(again: bool, seen: usize, rows: usize) -> bool
 #[derive(Clone, Debug, Drop)]
 pub struct Parameters {
     entries: Vec<(Vec<u8>, Tensor)>,
+    ghost titled: { specs.Titled entries },
 }
 
 impl Parameters {
@@ -747,6 +750,7 @@ pub struct AdamModel {
     parameters: Parameters,
     slots: Vec<Adam>,
     ghost aligned: { length parameters.entries ≡ length slots },
+    ghost matched: { specs.Matched parameters.entries slots },
 }
 
 impl AdamModel {
@@ -786,6 +790,62 @@ impl AdamModel {
         let weight = &mut self.parameters.entries[i].1;
         self.slots[i].step_in_place(weight, gradient, threads)
     }
+
+    /// Add a parameter whose history already began. Nothing changes when the
+    /// name is empty or taken, or when the history belongs to another size.
+    fn adopt(&mut self, name: &[u8], value: Tensor, slot: Adam) -> bool
+        ensures yes { result ≡ true → specs.adopted self.old name.now «value» «slot» ≡ Some self.new }
+        ensures no { result ≡ false → specs.adopted self.old name.now «value» «slot» ≡ None }
+    {
+        if !slot.fits(value.data().len()) { return false; }
+        if let Err(_) = self.parameters.insert(name, value) { return false; }
+        self.slots.push(slot);
+        true
+    }
+
+    fn save(&self, bytes: &mut Vec<u8>)
+        ensures written { bytes.new ≡ bytes.old ++ specs.model_bytes self.now }
+        ensures whole { specs.Loadable self.now }
+    {
+        put_size(bytes, self.slots.len());
+        let mut i = 0usize;
+        while i < self.slots.len() {
+            save_entry(bytes, &self.parameters.entries[i].0, &self.parameters.entries[i].1, &self.slots[i]);
+            i += 1;
+        }
+    }
+
+    fn load(from: &mut Reader<'_>) -> Option<Self>
+        ensures told { saves.Reads result (specs.next_model from.old.left.now) from.new.left.now }
+    {
+        let Some(count) = from.size() else { return None; };
+        let mut model = AdamModel::new();
+        let mut i = 0usize;
+        while i < count {
+            let Some((name, value, slot)) = load_entry(from) else { return None; };
+            if !model.adopt(&name, value, slot) { return None; }
+            i += 1;
+        }
+        Some(model)
+    }
+}
+
+fn save_entry(bytes: &mut Vec<u8>, name: &[u8], value: &Tensor, slot: &Adam)
+    ensures written { bytes.new ≡ bytes.old ++ specs.entry_bytes name.now value.now slot.now }
+    ensures whole { specs.Portable name.now value.now slot.now }
+{
+    put_text(bytes, name);
+    put_tensor(bytes, value);
+    slot.save(bytes);
+}
+
+fn load_entry(from: &mut Reader<'_>) -> Option<(Vec<u8>, Tensor, Adam)>
+    ensures told { saves.Reads result (specs.next_entry from.old.left.now) from.new.left.now }
+{
+    let Some(name) = from.text() else { return None; };
+    let Some(value) = from.tensor() else { return None; };
+    let Some(slot) = Adam::load(from) else { return None; };
+    Some((name, value, slot))
 }
 
 /// In-memory training state at a batch boundary. The dataset stays with
@@ -800,6 +860,54 @@ pub struct AdamCheckpoint {
     seen: usize,
     total: f64,
     ghost inside: { seen ≤ rows },
+}
+
+impl AdamCheckpoint {
+    /// Bytes to keep in a file. They hold every number bit for bit.
+    pub fn to_bytes(&self) -> Vec<u8>
+        ensures written { result ≡ specs.checkpoint_bytes self.now }
+        /// `from_bytes` gives the same checkpoint back. The one condition is
+        /// about parameters without cells whose other axes overflow.
+        ensures again { specs.Counted self.now.model → specs.loaded result ≡ Some self.now }
+    {
+        let mut bytes = vec![b'R', b'T', b'C', b'1'];
+        put_size(&mut bytes, self.rows);
+        put_size(&mut bytes, self.size);
+        put_size(&mut bytes, self.seen);
+        put_float(&mut bytes, self.total);
+        put_counts(&mut bytes, &self.inputs);
+        put_counts(&mut bytes, &self.targets);
+        self.model.save(&mut bytes);
+        bytes
+    }
+
+    /// Read back what `to_bytes` wrote. Any other bytes, a repeated name or a
+    /// history of the wrong length give `Error::Mismatch`.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error>
+        ensures loaded { (it : _) → result ≡ Ok it → specs.loaded bytes.now ≡ Some it }
+        ensures refused { (error : _) → result ≡ Err error → (error ≡ tensor_types.Mismatch) × (specs.loaded bytes.now ≡ None) }
+    {
+        let mut from = Reader::new(bytes);
+        if !from.expect(&[b'R', b'T', b'C', b'1']) { return Err(Error::Mismatch); }
+        match AdamCheckpoint::load(&mut from) {
+            Some(it) => if from.finished() { Ok(it) } else { Err(Error::Mismatch) },
+            None => Err(Error::Mismatch),
+        }
+    }
+
+    fn load(from: &mut Reader<'_>) -> Option<Self>
+        ensures told { saves.Reads result (specs.next_checkpoint from.old.left.now) from.new.left.now }
+    {
+        let Some(rows) = from.size() else { return None; };
+        let Some(size) = from.size() else { return None; };
+        let Some(seen) = from.size() else { return None; };
+        let Some(total) = from.float() else { return None; };
+        let Some(inputs) = from.counts() else { return None; };
+        let Some(targets) = from.counts() else { return None; };
+        let Some(model) = AdamModel::load(from) else { return None; };
+        if seen > rows { return None; }
+        Some(AdamCheckpoint { model, inputs, targets, rows, size, seen, total })
+    }
 }
 
 impl<'a> Epoch<'a> {

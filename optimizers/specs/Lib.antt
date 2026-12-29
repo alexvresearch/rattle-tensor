@@ -1,12 +1,18 @@
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+use Rattle.saves.specs as saves
+from Rattle.saves.specs.Again use every, Every, float-again, floats-again, Kept, Small
+from Rattle.core.specs.Numbers.F64 use to_bits
+from RattleGenerated.Prelude use Some
+from native.Bool use eqb
 from Rattle.kernels.specs use Each, item, number, one
 from Rattle.optimizers.types use Adam
 from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
 from RattleIeee.Bits use of_bits
 from RattleIeee.Float use Float, binary64
 from native.List use length
-from std.List use List
-from std.Path use ◌≡◌
+from std.Bool use Bool, ◌&&◌
+from std.List use List, append_assoc, ◌++◌
+from std.Path use ap, refl, ◌≡◌, ◌∙◌
 
 -- A cell `w` less `rate` times its gradient. Each step is rounded once.
 abbrev pub descend : (w g rate : Float) → Float
@@ -66,3 +72,63 @@ Adapted weights gradient old new out =
     (rate : Float) × (scale : Float)
       × Learned gradient old new rate scale
       × Each (each_adapt weights new.means new.squares rate scale small) (length weights) out
+
+-- ---- Saved state
+
+abbrev pub fits : Adam → ℕ → Bool
+fits it count = eqb (length it.means) count && eqb (length it.squares) count
+
+abbrev pub adam_bytes : Adam → List ℕ
+adam_bytes it =
+    saves.word (to_bits it.rate) ++ (saves.word (to_bits it.kept) ++ (saves.word (to_bits it.kept_squares)
+      ++ (saves.floats_bytes it.means ++ saves.floats_bytes it.squares)))
+
+abbrev pub next_adam : List ℕ → saves.Parsed Adam
+next_adam left =
+    saves.and_then (saves.next_float left) (λ rate. saves.and_then (saves.next_float rate.1) (λ kept.
+      saves.and_then (saves.next_float kept.1) (λ squared. saves.and_then (saves.next_floats squared.1) (λ means.
+        saves.and_then (saves.next_floats means.1) (λ squares.
+          Some (record { rate = rate.0; kept = kept.0; kept_squares = squared.0; means = means.0; squares = squares.0; }, squares.1))))))
+
+-- State that a program can hold.
+abbrev pub Whole : Adam → Type 0
+Whole it =
+    Kept it.rate × Kept it.kept × Kept it.kept_squares × Small (length it.means) × Every Kept it.means
+      × Small (length it.squares) × Every Kept it.squares
+
+pub adam-again : (it : Adam) (rest : List ℕ) → Whole it → next_adam (adam_bytes it ++ rest) ≡ Some (it, rest)
+adam-again it rest (rate, kept, squared, long, means, long-2, squares) =
+    ap next_adam (append_assoc one (two ++ (three ++ (four ++ five))) rest
+        ∙ ap (λ more. one ++ more) (append_assoc two (three ++ (four ++ five)) rest
+          ∙ ap (λ more. two ++ more) (append_assoc three (four ++ five) rest ∙ ap (λ more. three ++ more) (append_assoc four five rest))))
+      ∙ ap (λ read. saves.and_then read (λ rate. saves.and_then (saves.next_float rate.1) (λ kept.
+          saves.and_then (saves.next_float kept.1) (λ squared. saves.and_then (saves.next_floats squared.1) (λ means.
+            saves.and_then (saves.next_floats means.1) (λ squares.
+              Some (record { rate = rate.0; kept = kept.0; kept_squares = squared.0; means = means.0; squares = squares.0; }, squares.1)))))))
+          (float-again it.rate (two ++ (three ++ (four ++ (five ++ rest)))) rate)
+      ∙ ap (λ read. saves.and_then read (λ kept.
+          saves.and_then (saves.next_float kept.1) (λ squared. saves.and_then (saves.next_floats squared.1) (λ means.
+            saves.and_then (saves.next_floats means.1) (λ squares.
+              Some (record { rate = it.rate; kept = kept.0; kept_squares = squared.0; means = means.0; squares = squares.0; }, squares.1))))))
+          (float-again it.kept (three ++ (four ++ (five ++ rest))) kept)
+      ∙ ap (λ read. saves.and_then read (λ squared. saves.and_then (saves.next_floats squared.1) (λ means.
+            saves.and_then (saves.next_floats means.1) (λ squares.
+              Some (record { rate = it.rate; kept = it.kept; kept_squares = squared.0; means = means.0; squares = squares.0; }, squares.1)))))
+          (float-again it.kept_squares (four ++ (five ++ rest)) squared)
+      ∙ ap (λ read. saves.and_then read (λ means. saves.and_then (saves.next_floats means.1) (λ squares.
+              Some (record { rate = it.rate; kept = it.kept; kept_squares = it.kept_squares; means = means.0; squares = squares.0; }, squares.1))))
+          (floats-again it.means (five ++ rest) long means)
+      ∙ ap (λ read. saves.and_then read (λ squares.
+              Some (record { rate = it.rate; kept = it.kept; kept_squares = it.kept_squares; means = it.means; squares = squares.0; }, squares.1)))
+          (floats-again it.squares rest long-2 squares)
+  where
+    one : List ℕ
+    one = saves.word (to_bits it.rate)
+    two : List ℕ
+    two = saves.word (to_bits it.kept)
+    three : List ℕ
+    three = saves.word (to_bits it.kept_squares)
+    four : List ℕ
+    four = saves.floats_bytes it.means
+    five : List ℕ
+    five = saves.floats_bytes it.squares

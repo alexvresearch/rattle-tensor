@@ -9,7 +9,7 @@ proofs.
 2. Proofs that the slopes of the functions are their true derivatives.
 3. Avoid storing both expanded stacks for [broadcast matrix products](API.md#broadcast-matrix-products-main). The tape now records both expansions and sums repeated gradients back to each input shape.
 4. Compose [read-only views](API.md#read-only-views-main) and let products consume strided inputs directly.
-5. Build on [ordered batches](API.md#ordered-batches-main) to report validation results after each epoch. Add versioned files for [Adam checkpoints](API.md#resuming-adam-main), shuffle order and callback state.
+5. Build on [ordered batches](API.md#ordered-batches-main) to report validation results after each epoch. [Adam checkpoints](API.md#checkpoint-files) can be kept in files. Add shuffle order and callback state to them.
 
 Where something can only be tested, the
 [proof coverage](CONTRIBUTING.md#proof-coverage) says so.

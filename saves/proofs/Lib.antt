@@ -1,0 +1,164 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+use Rattle.saves.crate.needs {𝓁} as goal
+use Rattle.saves.specs as specs
+from Rattle.shapes.specs use cells, counted, scaled
+from Rattle.tensors.types use Error, Tensor
+use Rattle.tensors.specs as tensor_specs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌^◌
+from Rattle.saves.specs.Again use every, Every, Kept, kept-of, read-some, Small
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from native.Bool use eqb, eqb-eq-true_iff, ltb
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from RattleIeee.Bits use of_bits
+from RattleIeee.Float use Float, binary64
+from native.List use drop, drop-drop, drop_of_length-le, length, length-append, length-drop, take
+from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌
+
+pub ruleset default_tactic = (auto, drop_next, drop_of_length-le, drop-drop, append-nil, append_assoc, length-append)
+
+-- A reader that takes eight bytes or fails.
+abbrev Eight : {A : Type 0} → (List ℕ → specs.Parsed A) → Type 0
+Eight {A} next = (left : List ℕ) → (next left ≡ None) ⊎ ((it : A × List ℕ) × (next left ≡ Some it) × (length it.1 + 8 ≡ length left))
+
+too-long : {A : Type 0} (next : List ℕ → specs.Parsed A) → Eight next → (count : ℕ) (left : List ℕ) → length left < 8 * count
+    → specs.next_many next count left ≡ None
+too-long next eight zero left short = absurd (omega only short)
+too-long next eight (suc count) left short = elim (eight left) [
+    | inl none ↦ ap (λ it. specs.and_then it (λ first. specs.and_then (specs.next_many next count first.1) (λ rest. Some (first.0 ∷ rest.0, rest.1)))) none
+    | inr (it, is, less) ↦
+        let rest = too-long next eight count it.1 (omega only (short, less)) in
+        ap (λ it. specs.and_then it (λ first. specs.and_then (specs.next_many next count first.1) (λ rest. Some (first.0 ∷ rest.0, rest.1)))) is
+          ∙ ap (λ more. specs.and_then more (λ rest. Some (it.0 ∷ rest.0, rest.1))) rest
+    ]
+
+after-word : {A : Type 0} (value : List ℕ → A) → Eight (λ left. specs.and_then {B = A × List ℕ} (specs.next_word left) (λ it. Some (value it.0, it.1)))
+after-word {A = A} value left = cases (ltb (length left) 8) refl
+  where
+    cases : (short : Bool) → ltb (length left) 8 ≡ short
+      → (specs.and_then {B = A × List ℕ} (specs.next_word left) (λ it. Some (value it.0, it.1)) ≡ None)
+        ⊎ ((it : A × List ℕ) × (specs.and_then {B = A × List ℕ} (specs.next_word left) (λ it. Some (value it.0, it.1)) ≡ Some it) × (length it.1 + 8 ≡ length left))
+    cases true is = inl (ap (λ it. specs.and_then {A = List ℕ × List ℕ} {B = A × List ℕ} (cond it None (Some (take 8 left, drop 8 left))) (λ it. Some (value it.0, it.1))) is)
+    cases false is = inr ((value (take 8 left), drop 8 left),
+      ap (λ it. specs.and_then {A = List ℕ × List ℕ} {B = A × List ℕ} (cond it None (Some (take 8 left, drop 8 left))) (λ it. Some (value it.0, it.1))) is,
+      let long = length-drop 8 left in grind (is, long))
+
+size-eight : Eight specs.next_size
+size-eight = after-word of_little_endian
+
+float-eight : Eight specs.next_float
+float-eight = after-word (λ it. of_bits binary64 (of_little_endian it))
+
+pub impl-Reader-a-counts-returns-then-count-len-clause-told : goal.impl-Reader-a-counts-returns-then-count-len-clause-told-goal
+impl-Reader-a-counts-returns-then-count-len-clause-told known =
+    let count = read-some known.size-count.ensures.told known.in-Some.is in
+    ap (λ it. specs.and_then it (λ count. specs.next_many specs.next_size count.0 count.1)) count
+      ∙ too-long specs.next_size size-eight known.in-Some.field-0 known.borrow-size.new.left.now
+          (let long = known.len.ensures.value in let test = known.if-count-len.is in omega only (long, test))
+
+pub impl-Reader-a-floats-returns-then-count-len-clause-told : goal.impl-Reader-a-floats-returns-then-count-len-clause-told-goal
+impl-Reader-a-floats-returns-then-count-len-clause-told known =
+    let count = read-some known.size-count.ensures.told known.in-Some.is in
+    ap (λ it. specs.and_then it (λ count. specs.next_many specs.next_float count.0 count.1)) count
+      ∙ too-long specs.next_float float-eight known.in-Some.field-0 known.borrow-size.new.left.now
+          (let long = known.len.ensures.value in let test = known.if-count-len.is in omega only (long, test))
+
+-- ---- Arrays
+
+counted-is : (total : ℕ) (shape : List ℕ) (count : ℕ) → counted total shape ≡ Some count → scaled total shape ≡ count
+counted-is total [] count is = grind only is
+counted-is total (size ∷ sizes) count is = go (ltb (total * size) (2 ^ 64)) is (counted-is (total * size) sizes count)
+  where
+    go : (fine : Bool) → cond fine (counted (total * size) sizes) None ≡ Some count
+      → (counted (total * size) sizes ≡ Some count → scaled (total * size) sizes ≡ count) → scaled (total * size) sizes ≡ count
+    go true is rest = rest is
+    go false is rest = absurd (grind only is)
+
+fills : (shape : List ℕ) (count : ℕ) → tensor_specs.Counts shape → cells shape ≡ count → specs.filled (counted 1 shape) count ≡ true
+fills shape count counts full = go (counted 1 shape) refl
+  where
+    go : (it : Option ℕ) → counted 1 shape ≡ it → specs.filled it count ≡ true
+    go None is = absurd (counts is)
+    go (Some found) is = (eqb-eq-true_iff found count).1 (sym (counted-is 1 shape found is) ∙ full)
+
+unfilled : (shape : List ℕ) (count : ℕ) → (tensor_specs.Counts shape × (cells shape ≡ count) → ⊥) → specs.filled (counted 1 shape) count ≡ false
+unfilled shape count bad = go (counted 1 shape) refl
+  where
+    go : (it : Option ℕ) → counted 1 shape ≡ it → specs.filled it count ≡ false
+    go None is = refl
+    go (Some found) is = no (eqb found count) refl
+      where
+        no : (same : Bool) → eqb found count ≡ same → eqb found count ≡ false
+        no false same = same
+        no true same = absurd (bad ((λ none. let both = sym is ∙ none in absurd (grind only both)), counted-is 1 shape found is ∙ (eqb-eq-true_iff found count).0 same))
+
+array-read : (left middle rest : List ℕ) (shape : List ℕ) (values : List Float) → specs.next_counts left ≡ Some (shape, middle)
+    → specs.next_floats middle ≡ Some (values, rest)
+    → specs.next_tensor left ≡ cond (specs.filled (counted 1 shape) (length values)) (Some (record { shape = shape; values = values; }, rest)) None
+array-read left middle rest shape values first second =
+    ap (λ read. specs.and_then read (λ shape. specs.and_then (specs.next_floats shape.1) (λ values.
+        cond (specs.filled (counted 1 shape.0) (length values.0)) (Some (record { shape = shape.0; values = values.0; }, values.1)) None))) first
+      ∙ ap (λ read. specs.and_then read (λ values.
+        cond (specs.filled (counted 1 shape) (length values.0)) (Some (record { shape = shape; values = values.0; }, values.1)) None)) second
+
+abbrev given : Result Tensor Error → Option Tensor
+given (Ok it) = Some it
+given (Err _) = None
+
+array-told : (made : Result Tensor Error) (left middle rest : List ℕ) (shape : List ℕ) (values : List Float)
+    → specs.next_counts left ≡ Some (shape, middle) → specs.next_floats middle ≡ Some (values, rest)
+    → ((it : Tensor) → made ≡ Ok it → (it.shape ≡ shape) × (it.values ≡ values)) → tensor_specs.Told (tensor_specs.Unmade shape (length values)) made
+    → specs.Reads (given made) (specs.next_tensor left) rest
+array-told (Ok it) left middle rest shape values first second kept (inl (_, bad)) = absurd (grind only bad)
+array-told (Ok it) left middle rest shape values first second kept (inr ((counts, full), _)) =
+    let same = kept it refl in
+    array-read left middle rest shape values first second
+      ∙ ap (λ fine. cond fine (Some (record { shape = shape; values = values; }, rest)) None) (fills shape (length values) counts full)
+      ∙ ap (λ made. Some (made, rest)) (let a = same.0 in let b = same.1 in
+          ap (λ s. record { shape = s; values = values; }) (sym a) ∙ ap (λ v. record { shape = it.shape; values = v; }) (sym b))
+array-told (Err error) left middle rest shape values first second kept (inl (bad, _)) =
+    array-read left middle rest shape values first second
+      ∙ ap (λ fine. cond fine (Some (record { shape = shape; values = values; }, rest)) None) (unfilled shape (length values) bad)
+array-told (Err error) left middle rest shape values first second kept (inr (_, none)) = absurd (grind only none)
+
+pub impl-Reader-a-tensor-returns-clause-told : goal.impl-Reader-a-tensor-returns-clause-told-goal
+impl-Reader-a-tensor-returns-clause-told known =
+    let first = read-some known.counts-shape.ensures.told known.in-Some.is in
+    let second = read-some known.floats-values.ensures.told known.in-Some-floats.is in
+    let whole = array-told known.new.result known.args.self.old.left.now known.borrow-counts.new.left.now known.args.self.new.left.now
+          known.in-Some.field-0 known.in-Some-floats.field-0 first second known.new.ensures.kept known.new.ensures.told in
+    elim known.match-new.branch [
+      | inl way ↦
+          subst (λ it. specs.Reads it (specs.next_tensor known.args.self.old.left.now) known.args.self.new.left.now) (sym way.value-is)
+            (subst (λ made. specs.Reads (given made) (specs.next_tensor known.args.self.old.left.now) known.args.self.new.left.now) way.in-Ok.is whole)
+      | inr way ↦
+          subst (λ it. specs.Reads it (specs.next_tensor known.args.self.old.left.now) known.args.self.new.left.now) (sym way.value-is)
+            (subst (λ made. specs.Reads (given made) (specs.next_tensor known.args.self.old.left.now) known.args.self.new.left.now) way.in-Err.is whole)
+      ]
+
+pub put_counts-returns-clause-each : goal.put_counts-returns-clause-each-goal
+put_counts-returns-clause-each known = every Small known.args.values.now (λ i value at. let small = known.ranges.values-items i value at in let space = known.wide_words.address_space in omega only (small, space))
+
+pub put_floats-returns-clause-each : goal.put_floats-returns-clause-each-goal
+put_floats-returns-clause-each known = every Kept known.args.values.now (λ i value at. (known.ranges.values-items i value at).0)
+
+pub put_tensor-returns-clause-whole : goal.put_tensor-returns-clause-whole-goal
+put_tensor-returns-clause-whole known = λ counts.
+    let it = known.args.value.now in
+    let shape = known.shape.ensures.value in
+    let values = known.data.ensures.value in
+    let axes = known.put_counts.ensures in
+    let cells = known.put_floats.ensures in
+    ( subst (λ list. length list < 2 ^ 64) shape axes.small, subst (Every Small) shape axes.each
+    , subst (λ list. length list < 2 ^ 64) values cells.small, subst (Every Kept) values cells.each
+    , go {shape = it.shape} {count = length it.values} (counted 1 it.shape) refl counts known.ranges.value-invariant.full )
+  where
+    go : {shape : List ℕ} {count : ℕ} (found : Option ℕ) → counted 1 shape ≡ found → (counted 1 shape ≡ None → ⊥) → cells shape ≡ count
+      → counted 1 shape ≡ Some count
+    go None is counts full = absurd (counts is)
+    go {shape} (Some found) is counts full = is ∙ ap Some (sym (counted-is 1 shape found is) ∙ full)

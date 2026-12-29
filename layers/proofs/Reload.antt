@@ -1,0 +1,337 @@
+-- A saved checkpoint reads back as the same one.
+mod Reload where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Numbers.F64 use to_bits
+from Rattle.layers.specs use
+    adopted, checkpoint_bytes, checkpoint_tag, entries_bytes, Entries, entry_bytes, fresh, loaded, Matched, model_bytes, next_checkpoint,
+      next_entries, next_entry, next_model, no_model, progress_bytes, same_text, Skipped, Absent, Titled, titled, whole_file
+from Rattle.layers.types use AdamCheckpoint, AdamModel
+from Rattle.optimizers.specs use adam-again, adam_bytes, fits, next_adam
+use Rattle.optimizers.specs as optimizing
+from Rattle.optimizers.types use Adam
+use Rattle.saves.specs as saves
+from Rattle.saves.specs.Again use counts-again, Every, exact-again, float-again, Kept, size-again, Small, tensor-again, text-again, Whole
+from Rattle.tensors.types use Tensor
+from RattleGenerated.Prelude use None, Option, Some, ⊤
+from RattleIeee.Float use Float
+from native.Bool use eqb, eqb-eq-true_iff, ltb
+from native.List use get_elem?, length, replicate, set
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+some-is : {A : Type 0} {x y : A} → Some x ≡ Some y → x ≡ y
+some-is {A} {x} {y} e = ap (λ it. elim it as (λ _. A) [ | Some a ↦ a | None ↦ x ]) e
+
+both : (a b : Bool) → a ≡ true → b ≡ true → a && b ≡ true
+both a b one two = ap₂ (λ a b. a && b) one two
+
+both-first : (a b : Bool) → a && b ≡ true → a ≡ true
+both-first true b is = refl
+both-first false b is = is
+
+both-second : (a b : Bool) → a && b ≡ true → b ≡ true
+both-second true b is = is
+both-second false b is = absurd (grind only is)
+
+-- ---- Lists
+
+pub snoc-cases : {A : Type 0} (list : List A) (x y : A) (i : ℕ) → get_elem? (list ++ x ∷ []) i ≡ Some y
+    → ((i < length list) × (get_elem? list i ≡ Some y)) ⊎ ((i ≡ length list) × (x ≡ y))
+snoc-cases [] x y zero at = inr (refl, some-is at)
+snoc-cases [] x y (suc i) at = absurd (grind only at)
+snoc-cases (first ∷ list) x y zero at = inl (omega, at)
+snoc-cases (first ∷ list) x y (suc i) at = elim (snoc-cases list x y i at) [
+    | inl (less, here) ↦ inl (omega only less, here)
+    | inr (last, same) ↦ inr (ap suc last, same)
+    ]
+
+pub set-cases : {A : Type 0} (list : List A) (i k : ℕ) (x y : A) → get_elem? (set list i x) k ≡ Some y
+    → ((k ≡ i) × (x ≡ y)) ⊎ (get_elem? list k ≡ Some y)
+set-cases [] i k x y at = absurd (grind only at)
+set-cases (first ∷ list) zero zero x y at = inl (refl, some-is at)
+set-cases (first ∷ list) zero (suc k) x y at = inr at
+set-cases (first ∷ list) (suc i) zero x y at = inr at
+set-cases (first ∷ list) (suc i) (suc k) x y at = elim (set-cases list i k x y at) [
+    | inl (here, same) ↦ inl (ap suc here, same)
+    | inr there ↦ inr there
+    ]
+
+here-at : {A : Type 0} (done : List A) (x : A) (rest : List A) → get_elem? (done ++ x ∷ rest) (length done) ≡ Some x
+here-at [] x rest = refl
+here-at (_ ∷ done) x rest = here-at done x rest
+
+before-at : {A : Type 0} (done rest : List A) (i : ℕ) (y : A) → get_elem? done i ≡ Some y → get_elem? (done ++ rest) i ≡ Some y
+before-at [] rest i y at = absurd (grind only at)
+before-at (_ ∷ done) rest zero y at = at
+before-at (_ ∷ done) rest (suc i) y at = before-at done rest i y at
+
+pub replicate-long : {A : Type 0} (count : ℕ) (x : A) → length (replicate count x) ≡ count
+unfolding replicate
+replicate-long zero x = refl
+replicate-long (suc count) x = ap suc (replicate-long count x)
+
+-- ---- Names
+
+itself : (name : List ℕ) → same_text name name ≡ true
+itself [] = refl
+itself (a ∷ rest) = both (eqb a a) (same_text rest rest) ((eqb-eq-true_iff a a).1 refl) (itself rest)
+
+same-is : (a b : List ℕ) → same_text a b ≡ true → a ≡ b
+same-is [] [] is = refl
+same-is [] (_ ∷ _) is = absurd (grind only is)
+same-is (_ ∷ _) [] is = absurd (grind only is)
+same-is (a ∷ more) (b ∷ rest) is =
+    ap₂ (λ (x : ℕ) (list : List ℕ). x ∷ list) ((eqb-eq-true_iff a b).0 (both-first (eqb a b) (same_text more rest) is))
+      (same-is more rest (both-second (eqb a b) (same_text more rest) is))
+
+pub fresh-yes : (entries : Entries) (name : List ℕ) → Absent entries name → fresh entries name ≡ true
+fresh-yes [] name absent = refl
+fresh-yes (entry ∷ entries) name absent =
+    both (not (same_text entry.0 name)) (fresh entries name) (other (same_text entry.0 name) refl)
+      (fresh-yes entries name (λ i less it at. absent (suc i) (omega only less) it at))
+  where
+    other : (b : Bool) → same_text entry.0 name ≡ b → not (same_text entry.0 name) ≡ true
+    other false is = ap not is
+    other true is = absurd (absent 0 omega entry.1 (ap (λ it. Some (it, entry.1)) (same-is entry.0 name is)))
+
+pub fresh-absent : (entries : Entries) (name : List ℕ) → fresh entries name ≡ true → Absent entries name
+fresh-absent [] name is i less it at = grind only at
+fresh-absent (entry ∷ entries) name is zero less it at =
+    let same : entry.0 ≡ name = ap (λ it. it.0) (some-is at) in
+    let taken = ap (λ n. same_text n name) same ∙ itself name in
+    let free = both-first (not (same_text entry.0 name)) (fresh entries name) is in
+    let bad : not true ≡ true = sym (ap not taken) ∙ free in grind only bad
+fresh-absent (entry ∷ entries) name is (suc i) less it at =
+    fresh-absent entries name (both-second (not (same_text entry.0 name)) (fresh entries name) is) i (omega only less) it at
+
+pub titled-yes : (name : List ℕ) → 0 < length name → titled name ≡ true
+titled-yes [] some = absurd (omega only some)
+titled-yes (_ ∷ _) some = refl
+
+pub titled-some : (name : List ℕ) → titled name ≡ true → 0 < length name
+titled-some [] is = absurd (grind only is)
+titled-some (_ ∷ _) is = omega
+
+pub titled-added : (entries : Entries) (name : List ℕ) (it : Tensor) → Titled entries → 0 < length name → Absent entries name
+    → Titled (entries ++ (name, it) ∷ [])
+titled-added entries name it old some absent i other found at = elim (snoc-cases entries (name, it) (other, found) i at) [
+    | inl (less, here) ↦
+        let before = old i other found here in
+        (before.0, λ k small value there. elim (snoc-cases entries (name, it) (other, value) k there) [
+          | inl (_, near) ↦ before.1 k small value near
+          | inr (last, _) ↦ omega only (last, small, less)
+          ])
+    | inr (last, same) ↦
+        let names : name ≡ other = ap (λ it. it.0) same in
+        (subst (λ it. 0 < length it) names some, λ k small value there. elim (snoc-cases entries (name, it) (other, value) k there) [
+          | inl (near, here) ↦ absent k near value (here ∙ ap (λ it. Some (it, value)) (sym names))
+          | inr (end, _) ↦ omega only (end, small, last)
+          ])
+    ]
+
+pub titled-set : (entries : Entries) (i : ℕ) (name : List ℕ) (old new : Tensor) → get_elem? entries i ≡ Some (name, old) → Titled entries
+    → Titled (set entries i (name, new))
+titled-set entries i name old new at before k other found there =
+    let source = back k other found there in
+    let was = before k other source.0 source.1 in
+    (was.0, λ j less value near. let first = back j other value near in was.1 j less first.0 first.1)
+  where
+    back : (k : ℕ) (other : List ℕ) (found : Tensor) → get_elem? (set entries i (name, new)) k ≡ Some (other, found)
+        → (it : Tensor) × (get_elem? entries k ≡ Some (other, it))
+    back k other found there = elim (set-cases entries i k (name, new) (other, found) there) [
+        | inl (here, same) ↦ (old, ap (get_elem? entries) here ∙ at ∙ ap (λ it. Some (it, old)) (ap (λ it. it.0) same))
+        | inr near ↦ (found, near)
+        ]
+
+-- ---- Histories
+
+pub fits-both : (slot : Adam) (count : ℕ) → length slot.means ≡ count → length slot.squares ≡ count → fits slot count ≡ true
+fits-both slot count means squares =
+    both (eqb (length slot.means) count) (eqb (length slot.squares) count) ((eqb-eq-true_iff (length slot.means) count).1 means)
+      ((eqb-eq-true_iff (length slot.squares) count).1 squares)
+
+pub fits-split : (slot : Adam) (count : ℕ) → fits slot count ≡ true → (length slot.means ≡ count) × (length slot.squares ≡ count)
+fits-split slot count is =
+    ( (eqb-eq-true_iff (length slot.means) count).0 (both-first (eqb (length slot.means) count) (eqb (length slot.squares) count) is)
+    , (eqb-eq-true_iff (length slot.squares) count).0 (both-second (eqb (length slot.means) count) (eqb (length slot.squares) count) is) )
+
+pub matched-added : (entries : Entries) (slots : List Adam) (name : List ℕ) (it : Tensor) (slot : Adam) → length entries ≡ length slots
+    → Matched entries slots → fits slot (length it.values) ≡ true → Matched (entries ++ (name, it) ∷ []) (slots ++ slot ∷ [])
+matched-added entries slots name it slot long old right i other found kept at at-slot =
+    elim (snoc-cases entries (name, it) (other, found) i at) [
+      | inl (less, here) ↦ elim (snoc-cases slots slot kept i at-slot) [
+        | inl (_, near) ↦ old i other found kept here near
+        | inr (end, _) ↦ absurd (omega only (end, less, long))
+        ]
+      | inr (last, same) ↦ elim (snoc-cases slots slot kept i at-slot) [
+        | inl (near, _) ↦ absurd (omega only (near, last, long))
+        | inr (_, is) ↦ ap₂ (λ (a : Adam) (b : Tensor). fits a (length b.values)) (sym is) (sym (ap (λ it. it.1) same)) ∙ right
+        ]
+      ]
+
+pub matched-set : (entries : Entries) (slots : List Adam) (i : ℕ) (name : List ℕ) (new : Tensor) (slot : Adam) → i < length entries
+    → i < length slots → Matched entries slots → fits slot (length new.values) ≡ true → Matched (set entries i (name, new)) (set slots i slot)
+matched-set entries slots i name new slot inside inside-2 old right k other found kept at at-slot =
+    elim (k-is k i) [
+      | inl here ↦
+          let one = some-is (sym (set-here entries i (name, new) inside) ∙ ap (get_elem? (set entries i (name, new))) (sym here) ∙ at) in
+          let two = some-is (sym (set-here slots i slot inside-2) ∙ ap (get_elem? (set slots i slot)) (sym here) ∙ at-slot) in
+          ap₂ (λ (a : Adam) (b : Tensor). fits a (length b.values)) (sym two) (sym (ap (λ it. it.1) one)) ∙ right
+      | inr away ↦ elim (set-cases entries i k (name, new) (other, found) at) [
+        | inl (here, _) ↦ absurd (away here)
+        | inr there ↦ elim (set-cases slots i k slot kept at-slot) [
+          | inl (here, _) ↦ absurd (away here)
+          | inr near ↦ old k other found kept there near
+          ]
+        ]
+      ]
+  where
+    k-is : (k i : ℕ) → (k ≡ i) ⊎ (k ≡ i → ⊥)
+    k-is k i = omega
+    set-here : {A : Type 0} (list : List A) (i : ℕ) (x : A) → i < length list → get_elem? (set list i x) i ≡ Some x
+    set-here [] i x inside = absurd (omega only inside)
+    set-here (_ ∷ _) zero x inside = refl
+    set-here (_ ∷ list) (suc i) x inside = set-here list i x (omega only inside)
+
+-- ---- Entries
+
+abbrev pub Ready : List ℕ → Tensor → Adam → Type 0
+Ready name it slot = Small (length name) × Whole it × optimizing.Whole slot × (fits slot (length it.values) ≡ true)
+
+abbrev pub AllReady : Entries → List Adam → Type 0
+AllReady [] _ = ⊤
+AllReady (_ ∷ _) [] = ⊥
+AllReady (entry ∷ entries) (slot ∷ slots) = Ready entry.0 entry.1 slot × AllReady entries slots
+
+pub all-ready : (entries : Entries) (slots : List Adam) → length entries ≡ length slots
+    → ((i : ℕ) (name : List ℕ) (it : Tensor) (slot : Adam) → get_elem? entries i ≡ Some (name, it) → get_elem? slots i ≡ Some slot
+        → Small (length name) × Whole it × optimizing.Whole slot × (fits slot (length it.values) ≡ true)) → AllReady entries slots
+all-ready [] slots long each = tt
+all-ready (_ ∷ _) [] long each = absurd (omega only long)
+all-ready (entry ∷ entries) (slot ∷ slots) long each =
+    (each 0 entry.0 entry.1 slot refl refl, all-ready entries slots (omega only long) (λ i name it slot at near. each (suc i) name it slot at near))
+
+entry-again : (name : List ℕ) (it : Tensor) (slot : Adam) (rest : List ℕ) → Ready name it slot
+    → next_entry (entry_bytes name it slot ++ rest) ≡ Some ((name, it, slot), rest)
+entry-again name it slot rest (small, whole, kept, _) =
+    ap next_entry (append_assoc (saves.text_bytes name) (saves.tensor_bytes it ++ adam_bytes slot) rest
+        ∙ ap (λ more. saves.text_bytes name ++ more) (append_assoc (saves.tensor_bytes it) (adam_bytes slot) rest))
+      ∙ ap (λ read. saves.and_then read (λ name. saves.and_then (saves.next_tensor name.1) (λ it.
+          saves.and_then (next_adam it.1) (λ slot. Some ((name.0, it.0, slot.0), slot.1)))))
+          (text-again name (saves.tensor_bytes it ++ (adam_bytes slot ++ rest)) small)
+      ∙ ap (λ read. saves.and_then read (λ it. saves.and_then (next_adam it.1) (λ slot. Some ((name, it.0, slot.0), slot.1))))
+          (tensor-again it (adam_bytes slot ++ rest) whole)
+      ∙ ap (λ read. saves.and_then read (λ slot. Some ((name, it, slot.0), slot.1))) (adam-again slot rest kept)
+
+pub joins : (model : AdamModel) (name : List ℕ) (it : Tensor) (slot : Adam) → fits slot (length it.values) ≡ true → 0 < length name
+    → Absent model.parameters.entries name
+    → adopted model name it slot
+      ≡ Some (record { parameters = record { entries = model.parameters.entries ++ (name, it) ∷ []; }; slots = model.slots ++ slot ∷ []; })
+joins model name it slot right some absent =
+    ap (λ b. cond b (Some (record { parameters = record { entries = model.parameters.entries ++ (name, it) ∷ []; }; slots = model.slots ++ slot ∷ []; })) None)
+      (both (fits slot (length it.values)) (titled name && fresh model.parameters.entries name) right
+        (both (titled name) (fresh model.parameters.entries name) (titled-yes name some) (fresh-yes model.parameters.entries name absent)))
+
+pub stays-out : (model : AdamModel) (name : List ℕ) (it : Tensor) (slot : Adam) → ((0 < length name) × Absent model.parameters.entries name → ⊥)
+    → adopted model name it slot ≡ None
+stays-out model name it slot bad = go (fits slot (length it.values) && (titled name && fresh model.parameters.entries name)) refl
+  where
+    go : (b : Bool) → (fits slot (length it.values) && (titled name && fresh model.parameters.entries name)) ≡ b → adopted model name it slot ≡ None
+    go false is =
+        ap (λ b. cond b (Some (record { parameters = record { entries = model.parameters.entries ++ (name, it) ∷ []; }; slots = model.slots ++ slot ∷ []; })) None) is
+    go true is =
+        let names = both-second (fits slot (length it.values)) (titled name && fresh model.parameters.entries name) is in
+        absurd (bad (titled-some name (both-first (titled name) (fresh model.parameters.entries name) names),
+          fresh-absent model.parameters.entries name (both-second (titled name) (fresh model.parameters.entries name) names)))
+
+model-of : Entries → List Adam → AdamModel
+model-of entries slots = record { parameters = record { entries = entries; }; slots = slots; }
+
+entries-again : (entries done : Entries) (slots kept : List Adam) (rest : List ℕ) → AllReady entries slots → length entries ≡ length slots
+    → Titled (done ++ entries)
+    → next_entries (length entries) (record { parameters = record { entries = done; }; slots = kept; }) (entries_bytes entries slots ++ rest)
+      ≡ Some (record { parameters = record { entries = done ++ entries; }; slots = kept ++ slots; }, rest)
+entries-again [] done [] kept rest ready long names =
+    ap₂ (λ (a : Entries) (b : List Adam). Some (record { parameters = record { entries = a; }; slots = b; }, rest)) (sym (append-nil done)) (sym (append-nil kept))
+entries-again [] done (_ ∷ _) kept rest ready long names = absurd (omega only long)
+entries-again (_ ∷ _) done [] kept rest ready long names = absurd (omega only long)
+entries-again (entry ∷ entries) done (slot ∷ slots) kept rest (first, more) long names =
+    let place = names (length done) entry.0 entry.1 (here-at done entry entries) in
+    let absent : Absent done entry.0 = λ i less it at. place.1 i less it (before-at done (entry ∷ entries) i (entry.0, it) at) in
+    let moved : (done ++ entry ∷ []) ++ entries ≡ done ++ entry ∷ entries = append_assoc done (entry ∷ []) entries in
+    let model : AdamModel = record { parameters = record { entries = done; }; slots = kept; } in
+    ap (next_entries (suc (length entries)) model) (append_assoc (entry_bytes entry.0 entry.1 slot) (entries_bytes entries slots) rest)
+      ∙ ap (λ read. saves.and_then read (λ entry. saves.and_then (adopted model entry.0.0 entry.0.1 entry.0.2) (λ model.
+          next_entries (length entries) model entry.1)))
+          (entry-again entry.0 entry.1 slot (entries_bytes entries slots ++ rest) first)
+      ∙ ap (λ read. saves.and_then read (λ model. next_entries (length entries) model (entries_bytes entries slots ++ rest)))
+          (joins model entry.0 entry.1 slot first.3 place.0 absent)
+      ∙ entries-again entries (done ++ entry ∷ []) slots (kept ++ slot ∷ []) rest more (omega only long) (subst Titled (sym moved) names)
+      ∙ ap₂ (λ (a : Entries) (b : List Adam). Some (record { parameters = record { entries = a; }; slots = b; }, rest)) moved
+          (append_assoc kept (slot ∷ []) slots)
+
+pub model-again : (model : AdamModel) (rest : List ℕ) → Small (length model.slots) → AllReady model.parameters.entries model.slots
+    → length model.parameters.entries ≡ length model.slots → Titled model.parameters.entries
+    → next_model (model_bytes model ++ rest) ≡ Some (model, rest)
+model-again model rest small ready long names =
+    ap next_model (append_assoc (saves.word (length model.slots)) (entries_bytes model.parameters.entries model.slots) rest)
+      ∙ ap (λ read. saves.and_then read (λ count. next_entries count.0 no_model count.1))
+          (size-again (length model.slots) (entries_bytes model.parameters.entries model.slots ++ rest) small)
+      ∙ ap (λ n. next_entries n no_model (entries_bytes model.parameters.entries model.slots ++ rest)) (sym long)
+      ∙ entries-again model.parameters.entries [] model.slots [] rest ready long names
+
+-- ---- The whole file
+
+pub checkpoint-again : (it : AdamCheckpoint) → Small it.rows → Small it.size → Small it.seen → Kept it.total → Small (length it.inputs)
+    → Every Small it.inputs → Small (length it.targets) → Every Small it.targets → Small (length it.model.slots)
+    → AllReady it.model.parameters.entries it.model.slots → length it.model.parameters.entries ≡ length it.model.slots
+    → Titled it.model.parameters.entries → it.seen ≤ it.rows → loaded (checkpoint_bytes it) ≡ Some it
+checkpoint-again it rows size seen total long-in inputs long-out targets count ready long names inside =
+    ap (λ left. saves.and_then left (λ left. saves.and_then (next_checkpoint left) whole_file)) (exact-again checkpoint_tag (progress_bytes it))
+      ∙ ap (λ read. saves.and_then read whole_file) read-all
+  where
+    Next : Type 0
+    Next = saves.Parsed AdamCheckpoint
+    made : ℕ → ℕ → ℕ → Float → List ℕ → List ℕ → saves.Parsed AdamModel → Next
+    made rows size seen total inputs targets read = saves.and_then read (λ model. cond (ltb rows seen) None
+      (Some (record { model = model.0; inputs = inputs; targets = targets; rows = rows; size = size; seen = seen; total = total; }, model.1)))
+    seven : List ℕ
+    seven = model_bytes it.model
+    six : List ℕ
+    six = saves.counts_bytes it.targets ++ seven
+    five : List ℕ
+    five = saves.counts_bytes it.inputs ++ six
+    four : List ℕ
+    four = saves.word (to_bits it.total) ++ five
+    three : List ℕ
+    three = saves.word it.seen ++ four
+    two : List ℕ
+    two = saves.word it.size ++ three
+    last : next_model seven ≡ Some (it.model, [])
+    last = ap next_model (sym (append-nil seven)) ∙ model-again it.model [] count ready long names
+    in-order : ltb it.rows it.seen ≡ false
+    in-order = grind only inside
+    read-all : next_checkpoint (progress_bytes it) ≡ Some (it, [])
+    read-all =
+        ap (λ read. saves.and_then {B = AdamCheckpoint × List ℕ} read (λ rows. saves.and_then (saves.next_size rows.1) (λ size.
+            saves.and_then (saves.next_size size.1) (λ seen. saves.and_then (saves.next_float seen.1) (λ total.
+              saves.and_then (saves.next_counts total.1) (λ inputs. saves.and_then (saves.next_counts inputs.1) (λ targets.
+                made rows.0 size.0 seen.0 total.0 inputs.0 targets.0 (next_model targets.1)))))))) (size-again it.rows two rows)
+          ∙ ap (λ read. saves.and_then {B = AdamCheckpoint × List ℕ} read (λ size.
+              saves.and_then (saves.next_size size.1) (λ seen. saves.and_then (saves.next_float seen.1) (λ total.
+                saves.and_then (saves.next_counts total.1) (λ inputs. saves.and_then (saves.next_counts inputs.1) (λ targets.
+                  made it.rows size.0 seen.0 total.0 inputs.0 targets.0 (next_model targets.1))))))) (size-again it.size three size)
+          ∙ ap (λ read. saves.and_then {B = AdamCheckpoint × List ℕ} read (λ seen. saves.and_then (saves.next_float seen.1) (λ total.
+                saves.and_then (saves.next_counts total.1) (λ inputs. saves.and_then (saves.next_counts inputs.1) (λ targets.
+                  made it.rows it.size seen.0 total.0 inputs.0 targets.0 (next_model targets.1)))))) (size-again it.seen four seen)
+          ∙ ap (λ read. saves.and_then {B = AdamCheckpoint × List ℕ} read (λ total.
+                saves.and_then (saves.next_counts total.1) (λ inputs. saves.and_then (saves.next_counts inputs.1) (λ targets.
+                  made it.rows it.size it.seen total.0 inputs.0 targets.0 (next_model targets.1))))) (float-again it.total five total)
+          ∙ ap (λ read. saves.and_then {B = AdamCheckpoint × List ℕ} read (λ inputs. saves.and_then (saves.next_counts inputs.1) (λ targets.
+                  made it.rows it.size it.seen it.total inputs.0 targets.0 (next_model targets.1)))) (counts-again it.inputs six long-in inputs)
+          ∙ ap (λ read. saves.and_then {B = AdamCheckpoint × List ℕ} read (λ targets.
+                  made it.rows it.size it.seen it.total it.inputs targets.0 (next_model targets.1))) (counts-again it.targets seven long-out targets)
+          ∙ ap (made it.rows it.size it.seen it.total it.inputs it.targets) last
+          ∙ ap (λ late. cond late None (Some (it, []))) in-order

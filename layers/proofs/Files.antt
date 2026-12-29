@@ -1,0 +1,299 @@
+-- Names and histories stay in step, and files read back what was written.
+from RattleGenerated.Prelude use ThisTarget
+mod Files {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.layers.crate.needs {𝓁} as goal
+use Rattle.layers.contracts {𝓁} as contracts
+use Rattle.layers.specs as specs
+use Rattle.optimizers.contracts {𝓁} as slot-copies
+use Rattle.optimizers.specs as optimizing
+use Rattle.saves.specs as saves
+from Rattle.saves.specs.Again use Every, Small
+use Rattle.tensors.contracts {𝓁} as tensor-copies
+use Rattle.kernels.specs as kernel_specs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, has_some
+from Rattle.core.specs.Numbers.F64 use to_bits
+from Rattle.core.specs.Traits.Clone use all_equal, both_equal, IsEquality, same as same-number
+from Rattle.layers.crate.proofs.Reload use
+    all-ready, checkpoint-again, fits-both, fits-split, joins, matched-added, matched-set, replicate-long, stays-out, titled-added, titled-set
+from Rattle.layers.types use AdamCheckpoint, AdamModel
+from Rattle.optimizers.types use Adam
+from Rattle.tensors.specs.Faults use told-err
+from Rattle.tensors.types use Error, Tensor
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, ⊤
+from RattleLanguage.Options use is_some
+from RattleIeee.Float use Float
+from RattleOwnership.References use RefValue
+from native.List use drop, drop_of_length-le, get_elem?, length, set
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+
+law : {A : Type 0} {R : A → A → Type 0} (exact : Option (IsEquality R)) → is_some exact ≡ true → IsEquality R
+law (Some it) is = it
+law None is = absurd (grind only is)
+
+some-is : {A : Type 0} {x y : A} → Some x ≡ Some y → x ≡ y
+some-is {A} {x} {y} e = ap (λ it. elim it as (λ _. A) [ | Some a ↦ a | None ↦ x ]) e
+
+pub Parameters-impl-Clone-clone-invariant_of-result : goal.Parameters-impl-Clone-clone-invariant_of-result-goal
+Parameters-impl-Clone-clone-invariant_of-result known =
+    let same : known.clone.result ≡ known.args.self.now.entries =
+      all_equal (both_equal (all_equal same-number) (law tensor-copies.Tensor-impl-Clone-members.exact refl)) _ _ known.clone.ensures.value in
+    record { titled = subst specs.Titled (sym same) known.ranges.self-invariant.titled; }
+
+pub AdamModel-impl-Clone-clone-invariant_of-result : goal.AdamModel-impl-Clone-clone-invariant_of-result-goal
+AdamModel-impl-Clone-clone-invariant_of-result known =
+    let old = known.args.self.now in
+    let model = law contracts.Parameters-impl-Clone-members.exact refl _ _ known.clone.ensures.value in
+    let entries : known.clone.result.entries ≡ old.parameters.entries = ap (λ it. it.entries) model in
+    let slots : known.clone-2.result ≡ old.slots = all_equal (law slot-copies.Adam-impl-Clone-members.exact refl) _ _ known.clone-2.ensures.value in
+    record {
+      aligned = ap length entries ∙ known.ranges.self-invariant.aligned ∙ ap length (sym slots);
+      matched = subst (λ it. specs.Matched it known.clone-2.result) (sym entries) (subst (specs.Matched old.parameters.entries) (sym slots) known.ranges.self-invariant.matched);
+    }
+
+pub impl-Parameters-insert-invariant_of-self : goal.impl-Parameters-insert-invariant_of-self-goal
+impl-Parameters-insert-invariant_of-self known =
+    let old = known.args.self.old in
+    let name = all_equal same-number _ _ known.to_vec.ensures.value in
+    let some : 0 < length known.args.name.now = let test = known.if-len-eq0.is in let long = known.len.ensures.value in omega only (test, long) in
+    record {
+      titled = subst specs.Titled (sym (known.push.ensures.value ∙ ap (λ it. old.entries ++ (it, known.args.value) ∷ []) name))
+        (titled-added old.entries known.args.name.now known.args.value known.ranges.self-invariant.titled some (known.index.ensures.missing known.in-None.is));
+    }
+
+pub impl-Parameters-replace-invariant_of-self : goal.impl-Parameters-replace-invariant_of-self-goal
+impl-Parameters-replace-invariant_of-self known =
+    let old = known.args.self.old in
+    let i = known.in-Some.field-0 in
+    let at = known.index-i.ensures.found i known.in-Some.is in
+    let name = all_equal same-number _ _ known.to_vec.ensures.value in
+    let entries = sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ it. set it i (known.to_vec.result, known.args.value)) known.deref_mut.ensures.before
+      ∙ ap (λ it. set old.entries i (it, known.args.value)) name in
+    record { titled = subst specs.Titled (sym entries) (titled-set old.entries i known.args.name.now at.2 known.args.value at.3 known.ranges.self-invariant.titled); }
+
+added-long : {A : Type 0} (list : List A) (x : A) → length (list ++ x ∷ []) ≡ suc (length list)
+added-long [] x = refl
+added-long (y ∷ list) x = ap suc (added-long list x)
+
+pub impl-AdamModel-insert-invariant_of-self-2 : goal.impl-AdamModel-insert-invariant_of-self-2-goal
+impl-AdamModel-insert-invariant_of-self-2 known =
+    let old = known.args.self.old in
+    let it = known.args.value in
+    let added = known.insert.ensures.added known.in-Ok.field-0 known.in-Ok.is in
+    let started = known.new-slot.ensures.value in
+    let count = length it.values in
+    let right = fits-both known.new-slot.result count (ap length started.3 ∙ replicate-long count kernel_specs.none) (ap length started.4 ∙ replicate-long count kernel_specs.none) in
+    let slots = known.push.ensures.value in
+    let before = known.ranges.self-invariant in
+    record {
+      aligned = ap length added.2 ∙ added-long old.parameters.entries (known.args.name.now, it) ∙ ap suc before.aligned
+        ∙ sym (added-long old.slots known.new-slot.result) ∙ ap length (sym slots);
+      matched = subst (λ list. specs.Matched list known.borrow-push.new) (sym added.2)
+        (subst (specs.Matched (old.parameters.entries ++ (known.args.name.now, it) ∷ [])) (sym slots)
+          (matched-added old.parameters.entries old.slots known.args.name.now it known.new-slot.result before.aligned before.matched right));
+    }
+
+pub impl-AdamModel-step-invariant_of-parameters : goal.impl-AdamModel-step-invariant_of-parameters-goal
+impl-AdamModel-step-invariant_of-parameters known =
+    let old = known.args.self.old.parameters in
+    let i = known.in-Some.field-0 in
+    let at = known.index-i.ensures.found i known.in-Some.is in
+    let pair = known.element-value-2.value in
+    let here = ap (λ it. get_elem? it i) (sym known.deref_mut-weight.ensures.before) ∙ known.element-value-2.is in
+    let entries = sym known.deref_mut-weight.ensures.after ∙ known.end-value ∙ ap (λ it. set it i (pair.0, known.borrow-weight.new)) known.deref_mut-weight.ensures.before in
+    record { titled = subst specs.Titled (sym entries) (titled-set old.entries i pair.0 pair.1 known.borrow-weight.new here known.ranges.self-parameters-invariant.titled); }
+
+set-long : {A : Type 0} (list : List A) (i : ℕ) (x : A) → length (set list i x) ≡ length list
+set-long [] i x = refl
+set-long (y ∷ list) zero x = refl
+set-long (y ∷ list) (suc i) x = ap suc (set-long list i x)
+
+-- A step keeps the lengths, and a failed one keeps everything.
+still : (weight next : Tensor) (old new : Adam) (gradient : Tensor) (result : Result ⊤ Error)
+    → ((it : ⊤) → result ≡ Ok it → optimizing.Adapted weight.values gradient.values old new next.values)
+    → ((error : Error) → result ≡ Err error → (next.values ≡ weight.values) × (new ≡ old))
+    → optimizing.fits old (length weight.values) ≡ true → optimizing.fits new (length next.values) ≡ true
+still weight next old new gradient (Ok it) moved kept was =
+    let step = moved it refl in
+    let split = fits-split old (length weight.values) was in
+    fits-both new (length next.values) (step.2.9.0 ∙ split.0 ∙ sym step.3.0) (step.2.10.0 ∙ split.1 ∙ sym step.3.0)
+still weight next old new gradient (Err error) moved kept was =
+    let same = kept error refl in ap₂ (λ (a : Adam) (b : List Float). optimizing.fits a (length b)) same.1 same.0 ∙ was
+
+pub impl-AdamModel-step-invariant_of-self : goal.impl-AdamModel-step-invariant_of-self-goal
+impl-AdamModel-step-invariant_of-self known =
+    let old = known.args.self.old in
+    let before = known.ranges.self-invariant in
+    let i = known.in-Some.field-0 in
+    let pair = known.element-value-2.value in
+    let weight = known.borrow-weight.new in
+    let slot = known.borrow-step_in_place-2.new in
+    let here = ap (λ it. get_elem? it i) (sym known.deref_mut-weight.ensures.before) ∙ known.element-value-2.is in
+    let there = ap (λ it. get_elem? it i) (sym known.deref_mut.ensures.before) ∙ known.element-value-3.is in
+    let entries = sym known.deref_mut-weight.ensures.after ∙ known.end-value ∙ ap (λ it. set it i (pair.0, weight)) known.deref_mut-weight.ensures.before in
+    let slots = sym known.deref_mut.ensures.after ∙ known.end-value-2 ∙ ap (λ it. set it i slot) known.deref_mut.ensures.before in
+    let was = before.matched i pair.0 pair.1 known.element-value-3.value here there in
+    let right = still pair.1 weight known.element-value-3.value slot known.args.gradient.now known.step_in_place.result
+          known.step_in_place.ensures.moved known.step_in_place.ensures.kept was in
+    let one = at_bound old.parameters.entries i here in
+    let two = at_bound old.slots i there in
+    record {
+      aligned = ap length entries ∙ set-long old.parameters.entries i (pair.0, weight) ∙ before.aligned
+        ∙ sym (set-long old.slots i slot) ∙ ap length (sym slots);
+      matched = subst (λ list. specs.Matched list known.borrow-deref_mut-2.new) (sym entries)
+        (subst (specs.Matched (set old.parameters.entries i (pair.0, weight))) (sym slots)
+          (matched-set old.parameters.entries old.slots i pair.0 weight slot one two before.matched right));
+    }
+
+pub impl-AdamModel-adopt-returns-in-Err-clause-no : goal.impl-AdamModel-adopt-returns-in-Err-clause-no-goal
+impl-AdamModel-adopt-returns-in-Err-clause-no known _ =
+    let why = told-err (specs.Unregistered known.args.self.old.parameters.entries known.args.name.now) known.insert.result known.in-Err.field-0
+          known.insert.ensures.told known.in-Err.is in
+    stays-out known.args.self.old known.args.name.now known.args.value known.args.slot
+      (elim why [ | inl (bad, _) ↦ bad | inr (_, none) ↦ absurd (grind only none) ])
+
+pub impl-AdamModel-adopt-invariant_of-self-2 : goal.impl-AdamModel-adopt-invariant_of-self-2-goal
+impl-AdamModel-adopt-invariant_of-self-2 known =
+    let old = known.args.self.old in
+    let it = known.args.value in
+    let added = known.insert.ensures.added known.in-Ok.field-0 known.in-Ok.is in
+    let slots = known.push.ensures.value in
+    let before = known.ranges.self-invariant in
+    record {
+      aligned = ap length added.2 ∙ added-long old.parameters.entries (known.args.name.now, it) ∙ ap suc before.aligned
+        ∙ sym (added-long old.slots known.args.slot) ∙ ap length (sym slots);
+      matched = subst (λ list. specs.Matched list known.borrow-push.new) (sym added.2)
+        (subst (specs.Matched (old.parameters.entries ++ (known.args.name.now, it) ∷ [])) (sym slots)
+          (matched-added old.parameters.entries old.slots known.args.name.now it known.args.slot before.aligned before.matched (ap (optimizing.fits known.args.slot) (sym (known.len.ensures.value ∙ ap length known.«data».ensures.value)) ∙ sym known.fits.ensures.value ∙ known.if-not-fits.is)));
+    }
+
+pub impl-AdamModel-adopt-returns-clause-yes : goal.impl-AdamModel-adopt-returns-clause-yes-goal
+impl-AdamModel-adopt-returns-clause-yes known _ =
+    let old = known.args.self.old in
+    let added = known.insert.ensures.added known.in-Ok.field-0 known.in-Ok.is in
+    joins old known.args.name.now known.args.value known.args.slot (ap (optimizing.fits known.args.slot) (sym (known.len.ensures.value ∙ ap length known.«data».ensures.value)) ∙ sym known.fits.ensures.value ∙ known.if-not-fits.is) added.0 added.1
+      ∙ ap Some (ap₂ (λ entries slots. record { parameters = record { entries = entries; }; slots = slots; }) (sym added.2) (sym known.push.ensures.value) ∙ sym known.end-self)
+
+from-here : {A : Type 0} (list : List A) (i : ℕ) (x : A) → get_elem? list i ≡ Some x → drop i list ≡ x ∷ drop (suc i) list
+from-here [] i x at = absurd (grind only at)
+from-here (y ∷ list) zero x at = ap (λ it. it ∷ list) (some-is at)
+from-here (y ∷ list) (suc i) x at = from-here list i x at
+
+none-left : {A : Type 0} (list : List A) (i : ℕ) → length list ≤ i → drop i list ≡ []
+none-left [] zero past = refl
+none-left [] (suc i) past = refl
+none-left (y ∷ list) zero past = absurd (omega only past)
+none-left (y ∷ list) (suc i) past = none-left list i (omega only past)
+
+pub impl-AdamModel-save-loop-i-init : goal.impl-AdamModel-save-loop-i-init-goal
+impl-AdamModel-save-loop-i-init known =
+    let self = known.args.self.now in
+    record {
+      inside = omega;
+      done = ap (λ it. it ++ specs.entries_bytes self.parameters.entries self.slots)
+          (known.put_size.ensures.value ∙ ap (λ n. known.args.bytes.old ++ saves.word n) known.len.ensures.value)
+        ∙ append_assoc known.args.bytes.old (saves.word (length self.slots)) (specs.entries_bytes self.parameters.entries self.slots);
+      whole = λ k name it slot less. absurd (omega only less);
+    }
+
+pub impl-AdamModel-save-loop-i-preserved : goal.impl-AdamModel-save-loop-i-preserved-goal
+impl-AdamModel-save-loop-i-preserved known =
+    let self = known.args.self.now in
+    let i = known.loop-i.i in
+    let entry = known.element-value-2.value in
+    let slot = known.element-value-3.value in
+    let found : get_elem? self.parameters.entries i ≡ Some entry = ap (λ list. get_elem? list i) (sym known.deref-3.ensures.value) ∙ known.element-value-2.is in
+    let same = some-is (sym known.element-value.is ∙ ap (λ list. get_elem? list i) known.deref.ensures.value ∙ found) in
+    let name-is : known.deref-2.result.now ≡ entry.0 = known.deref-2.ensures.value ∙ ap (λ it. it.0) same in
+    let met : get_elem? self.slots i ≡ Some slot = ap (λ list. get_elem? list i) (sym known.deref-4.ensures.value) ∙ known.element-value-3.is in
+    let entries = from-here self.parameters.entries i entry found in
+    let slots = from-here self.slots i slot met in
+    let bytes = known.loop-i.bytes in
+    let next : known.i.result ≡ suc i = omega only known.i.is in
+    let part = specs.entry_bytes entry.0 entry.1 slot in
+    let more = specs.entries_bytes (drop (suc i) self.parameters.entries) (drop (suc i) self.slots) in
+    let test = known.loop-i-test.is in
+    let long = known.len-2.ensures.value in
+    record {
+      inside = omega only (next, test, long);
+      done = ap (λ n. known.borrow-save_entry.new ++ specs.entries_bytes (drop n self.parameters.entries) (drop n self.slots)) next
+        ∙ ap (λ it. it ++ more) (known.save_entry.ensures.written ∙ ap (λ it. bytes ++ specs.entry_bytes it entry.1 slot) name-is)
+        ∙ append_assoc bytes part more ∙ ap₂ (λ a b. bytes ++ specs.entries_bytes a b) (sym entries) (sym slots) ∙ known.loop-i.invariant.done;
+      whole = λ k name it kept less at near. elim (split k i (omega only (less, next))) [
+        | inl before ↦ known.loop-i.invariant.whole k name it kept before at near
+        | inr here ↦
+            let one = some-is (sym found ∙ ap (get_elem? self.parameters.entries) (sym here) ∙ at) in
+            let two = some-is (sym met ∙ ap (get_elem? self.slots) (sym here) ∙ near) in
+            subst (λ (e : List ℕ × Tensor). specs.Portable e.0 e.1 kept) one
+              (subst (specs.Portable entry.0 entry.1) two (subst (λ it. specs.Portable it entry.1 slot) name-is known.save_entry.ensures.whole))
+        ];
+    }
+  where
+    split : (k i : ℕ) → k < suc i → (k < i) ⊎ (k ≡ i)
+    split k i less = omega
+
+pub impl-AdamModel-save-returns-clause-written : goal.impl-AdamModel-save-returns-clause-written-goal
+impl-AdamModel-save-returns-clause-written known =
+    let self = known.args.self.now in
+    let i = known.loop-i.i in
+    let test = known.loop-i-test.is in
+    let long = known.len-2.ensures.value in
+    let aligned = known.ranges.self-invariant.aligned in
+    let none = none-left self.parameters.entries i (omega only (test, long, aligned)) in
+    known.end-bytes ∙ sym (append-nil known.loop-i.bytes)
+      ∙ ap (λ it. known.loop-i.bytes ++ specs.entries_bytes it (drop i self.slots)) (sym none) ∙ known.loop-i.invariant.done
+
+pub impl-AdamModel-save-returns-clause-whole : goal.impl-AdamModel-save-returns-clause-whole-goal
+impl-AdamModel-save-returns-clause-whole known =
+    ( subst (λ n. n < 2 ^ 64) known.len.ensures.value known.put_size.ensures.small
+    , λ i name it slot at near. known.loop-i.invariant.whole i name it slot
+        (let bound = at_bound known.args.self.now.slots i near in let test = known.loop-i-test.is in let long = known.len-2.ensures.value in omega only (bound, test, long)) at near )
+
+pub save_entry-returns-clause-written : goal.save_entry-returns-clause-written-goal
+save_entry-returns-clause-written known =
+    let a = saves.text_bytes known.args.name.now in
+    let b = saves.tensor_bytes known.args.value.now in
+    let c = optimizing.adam_bytes known.args.slot.now in
+    let old = known.args.bytes.old in
+    known.save.ensures.written ∙ ap (λ it. it ++ c) (known.put_tensor.ensures.value ∙ ap (λ it. it ++ b) known.put_text.ensures.value)
+      ∙ append_assoc (old ++ a) b c ∙ append_assoc old a (b ++ c)
+
+seven-on : {A : Type 0} (old a b c d e f g : List A) → ((((((old ++ a) ++ b) ++ c) ++ d) ++ e) ++ f) ++ g ≡ old ++ (a ++ (b ++ (c ++ (d ++ (e ++ (f ++ g))))))
+seven-on old a b c d e f g =
+    append_assoc (((((old ++ a) ++ b) ++ c) ++ d) ++ e) f g ∙ append_assoc ((((old ++ a) ++ b) ++ c) ++ d) e (f ++ g)
+      ∙ append_assoc (((old ++ a) ++ b) ++ c) d (e ++ (f ++ g)) ∙ append_assoc ((old ++ a) ++ b) c (d ++ (e ++ (f ++ g)))
+      ∙ append_assoc (old ++ a) b (c ++ (d ++ (e ++ (f ++ g)))) ∙ append_assoc old a (b ++ (c ++ (d ++ (e ++ (f ++ g)))))
+
+pub impl-AdamCheckpoint-to_bytes-returns-clause-written : goal.impl-AdamCheckpoint-to_bytes-returns-clause-written-goal
+impl-AdamCheckpoint-to_bytes-returns-clause-written known = let it = known.args.self.now in
+    known.save.ensures.written
+      ∙ ap (λ old. old ++ specs.model_bytes it.model) (known.put_counts-2.ensures.value
+        ∙ ap₂ (λ old list. old ++ saves.counts_bytes list) (known.put_counts.ensures.value
+          ∙ ap₂ (λ old list. old ++ saves.counts_bytes list) (known.put_float.ensures.value
+            ∙ ap (λ old. old ++ saves.word (to_bits it.total)) (known.put_size-3.ensures.value
+              ∙ ap (λ old. old ++ saves.word it.seen) (known.put_size-2.ensures.value
+                ∙ ap (λ old. old ++ saves.word it.size) (known.put_size.ensures.value
+                  ∙ ap (λ old. old ++ saves.word it.rows) known.vec!from_array-bytes.ensures.value))))
+            known.deref.ensures.value) known.deref-2.ensures.value)
+      ∙ seven-on specs.checkpoint_tag (saves.word it.rows) (saves.word it.size) (saves.word it.seen) (saves.word (to_bits it.total))
+          (saves.counts_bytes it.inputs) (saves.counts_bytes it.targets) (specs.model_bytes it.model)
+
+pub impl-AdamCheckpoint-to_bytes-returns-clause-again : goal.impl-AdamCheckpoint-to_bytes-returns-clause-again-goal
+impl-AdamCheckpoint-to_bytes-returns-clause-again known counted =
+    let it = known.args.self.now in
+    let model = known.ranges.self-model-invariant in
+    let whole = known.save.ensures.whole in
+    let entries = it.model.parameters.entries in
+    let ready = all-ready entries it.model.slots model.aligned (λ i name value slot at near.
+          let part = whole.1 i name value slot at near in
+          (part.0, part.1 (counted i name value at), part.2, model.matched i name value slot at near)) in
+    ap specs.loaded (impl-AdamCheckpoint-to_bytes-returns-clause-written known)
+      ∙ checkpoint-again it known.put_size.ensures.small known.put_size-2.ensures.small known.put_size-3.ensures.small known.ranges.self-total.0
+          (subst (λ list. length list < 2 ^ 64) known.deref.ensures.value known.put_counts.ensures.small)
+          (subst (Every Small) known.deref.ensures.value known.put_counts.ensures.each)
+          (subst (λ list. length list < 2 ^ 64) known.deref-2.ensures.value known.put_counts-2.ensures.small)
+          (subst (Every Small) known.deref-2.ensures.value known.put_counts-2.ensures.each)
+          whole.0 ready model.aligned known.ranges.self-model-parameters-invariant.titled known.ranges.self-invariant.inside

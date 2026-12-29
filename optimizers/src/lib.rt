@@ -3,9 +3,11 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
+use saves::{put_float, put_floats, Reader};
 use std::num::MaybeNan;
 use tensors::{Error, Tensor};
 
+ghost { use Rattle.saves.specs as saves };
 ghost { use Rattle.kernels.specs as kernel_specs };
 ghost { use Rattle.optimizers.specs as specs };
 ghost { use Rattle.tensors.specs as tensor_specs };
@@ -16,6 +18,7 @@ ghost { from RattleGenerated.Prelude use Err, Ok };
 ghost { from RattleIeee.Arithmetic use div, mul, sqrt, sub };
 ghost { from RattleIeee.Float use binary64 };
 ghost { from native.List use length, replicate };
+ghost { from std.List use ◌++◌ };
 ghost { from std.Path use ◌≡◌ };
 
 /// A plain float with the same value. Which NaN it gives isn't promised.
@@ -365,6 +368,35 @@ impl Adam {
         let (rate, scale) = self.learn(gradient.data(), threads);
         adapt_on(weights.data_mut(), &self.means, &self.squares, rate, scale, SMALL, threads);
         Ok(())
+    }
+
+    /// Whether this belongs to an array of `count` cells.
+    pub fn fits(&self, count: usize) -> bool
+        ensures { result ≡ specs.fits self.now count }
+    { self.means.len() == count && self.squares.len() == count }
+
+    /// Append the rate, the decay so far and both moments, bit for bit.
+    pub fn save(&self, bytes: &mut Vec<u8>)
+        ensures written { bytes.new ≡ bytes.old ++ specs.adam_bytes self.now }
+        ensures whole { specs.Whole self.now }
+    {
+        put_float(bytes, self.rate);
+        put_float(bytes, self.kept);
+        put_float(bytes, self.kept_squares);
+        put_floats(bytes, &self.means);
+        put_floats(bytes, &self.squares);
+    }
+
+    /// Read back what `save` wrote, or nothing if the bytes run out.
+    pub fn load(from: &mut Reader<'_>) -> Option<Self>
+        ensures told { saves.Reads result (specs.next_adam from.old.left.now) from.new.left.now }
+    {
+        let Some(rate) = from.float() else { return None; };
+        let Some(kept) = from.float() else { return None; };
+        let Some(kept_squares) = from.float() else { return None; };
+        let Some(means) = from.floats() else { return None; };
+        let Some(squares) = from.floats() else { return None; };
+        Some(Self { rate, kept, kept_squares, means, squares })
     }
 
     /// Take in a gradient. Returns the rate and the scale for this step.
