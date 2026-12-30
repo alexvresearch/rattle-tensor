@@ -10,6 +10,8 @@
 - [`Single`](API.md#32-bit-floats-main) holds 32-bit floats, with products, broadcasting, folds, slices, windows
   and joins. Products and additions take [about half the time](API.md#32-bit-floats-main) of 64 bits. `Array` is for
   data whose type is known only at run time, and never mixes two types. Gradients still need 64 bits.
+- The backward pass of a tape is [proved to give its derivatives](docs/calculus.md) on real numbers.
+  This covers every step that a tape records, away from ties and kinks.
 - [`Half`](API.md#16-bit-storage-main) stores 16-bit floats, and its products add up in 32 bits. `Scaler` enlarges
   a loss and skips a step whose gradient overflowed, with every bit of the weights and moments kept.
   `SingleAdam` and `SingleMomentum` move 32-bit weights.

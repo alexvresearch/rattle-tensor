@@ -248,8 +248,10 @@ Each function that can fail is also proved to fail exactly when its rules say so
 and with the error that they name.
 
 For `Tape`, they cover each recorded operation and the whole walk backwards.
-That the slope formula of each operation is its true derivative is only tested,
-against small numeric steps.
+On real numbers, the backward pass is [proved to give the derivatives](docs/calculus.md)
+of a tape, with solving, determinants, eigenvectors and singular vectors, at places
+where they exist. How far rounding takes a gradient from them is only tested, against
+small numeric steps.
 
 ## Speed
 

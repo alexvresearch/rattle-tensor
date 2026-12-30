@@ -26,6 +26,9 @@ exports kernels,saves,shapes,tapes,tensors
 training exports,kernels,layers,saves,shapes,tapes,tensors
 coordinates kernels,shapes,tensors'
 
+# Crates with proofs alone. Nothing links to them.
+proofs=calculus
+
 names=$(echo "$crates" | cut -d' ' -f1)
 sources=$(for name in $names; do echo "$name/src"; done)
 all=$(echo $names | tr ' ' ,)

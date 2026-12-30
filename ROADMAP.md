@@ -15,14 +15,16 @@ The [CPU error table](docs/errors.md) and [downstream orders project](docs/insta
 and saved files still use 64 bits. [16-bit storage](API.md#16-bit-storage-main) has products in 32 bits, loss scaling
 and 32-bit optimizers, with gradients that you write yourself.
 
+The [backward pass](docs/calculus.md) on main is proved to give the derivatives of a
+tape on real numbers. Bounds on its rounding are open.
+
 The optional [Threads adapter](tiles/README.md) on main shares forward
 matrix products across row tiles. Convolution and pooling don't use it.
 
 1. A convolution that doesn't store every window on the tape. Its gradients and those of pooling are [faster on main](README.md#speed), but the windows still take memory.
-2. Proofs that the slopes of the functions are their true derivatives.
-3. Avoid storing both expanded stacks for [broadcast matrix products](API.md#broadcast-matrix-products-main). The tape now records both expansions and sums repeated gradients back to each input shape.
-4. Compose [read-only views](API.md#read-only-views-main) and let products consume strided inputs directly.
-5. [Exported networks](API.md#exported-networks-main) that take any batch size and leave out operations that the output doesn't use. They are on main for one input shape.
+2. Avoid storing both expanded stacks for [broadcast matrix products](API.md#broadcast-matrix-products-main). The tape now records both expansions and sums repeated gradients back to each input shape.
+3. Compose [read-only views](API.md#read-only-views-main) and let products consume strided inputs directly.
+4. [Exported networks](API.md#exported-networks-main) that take any batch size and leave out operations that the output doesn't use. They are on main for one input shape.
 
 Where something can only be tested, the
 [proof coverage](CONTRIBUTING.md#proof-coverage) says so.

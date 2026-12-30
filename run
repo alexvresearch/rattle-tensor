@@ -54,10 +54,10 @@ case "${1-example}" in
             trap 'rm -rf "$unpacked"' EXIT
             tar -xf "$package" -C "$unpacked"
             prove_from_source --override_module=rattle_linear_algebra="$unpacked/linear-algebra" \
-                $(for name in $names; do echo "//$name:$name"; done) //:tensor
+                $(for name in $names $proofs; do echo "//$name:$name"; done) //:tensor
             exit
         fi
-        COPYFILE_DISABLE=1 tar -cf - MODULE.bazel BUILD.bazel crates.sh src $names "$package" |
+        COPYFILE_DISABLE=1 tar -cf - MODULE.bazel BUILD.bazel crates.sh src $names $proofs "$package" |
             with_rattle sh -ec '
                 work=$(mktemp -d)
                 cd "$work"
@@ -80,7 +80,7 @@ case "${1-example}" in
                 tar -xf "$1" -C ../packages.$$
                 exec bazel --batch build --override_module=rattle="$work/toolchain/rattle" \
                     --override_module=rattle_linear_algebra="$PWD/../packages.$$/linear-algebra" \
-                    $(for name in $names; do echo "//$name:$name"; done) //:tensor
+                    $(for name in $names $proofs; do echo "//$name:$name"; done) //:tensor
             ' sh "$package"
         ;;
     check) ./run test; ./run example; exec ./run prove ;;
