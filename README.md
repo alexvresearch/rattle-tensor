@@ -52,6 +52,7 @@ or check [which errors leave state unchanged](docs/errors.md).
 | Take a range of an axis, with a step, or put it back | `slice`, `unslice` |
 | Take windows along an axis, or add them back up | `windows`, `unwindow` |
 | Join two arrays along an axis | `join` |
+| Compare the fast kernels with plain ones | [`matmul_with`, `fold_with`](examples/backends.rt) (main) |
 | Take sums, extremes or means along an axis | `fold`, `mean` |
 | Fold all cells into one | `fold_all`, `sum` |
 | Add an array up into a smaller shape | `sum_to` |

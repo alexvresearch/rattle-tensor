@@ -22,7 +22,7 @@ pub enum Fold {
 }
 
 #[inline(always)]
-fn start(op: Fold) -> f64
+pub(crate) fn start(op: Fold) -> f64
     ensures { specs.number result ≡ specs.first op }
 {
     match op {
@@ -33,7 +33,7 @@ fn start(op: Fold) -> f64
 }
 
 #[inline(always)]
-fn step(op: Fold, so_far: f64, cell: f64) -> f64
+pub(crate) fn step(op: Fold, so_far: f64, cell: f64) -> f64
     ensures { specs.number result ≡ specs.next op (specs.number so_far) cell }
 {
     match op {
@@ -134,7 +134,7 @@ fn eight(list: &[f64], at: usize) -> f64x8
 
 /// Fold each cell into a number, from the first to the last.
 #[inline(always)]
-fn in_order(op: Fold, start: f64, values: &[f64]) -> f64
+pub(crate) fn in_order(op: Fold, start: f64, values: &[f64]) -> f64
     ensures { specs.number result ≡ specs.in_order op (specs.number start) values.now }
 {
     let mut so_far = start;

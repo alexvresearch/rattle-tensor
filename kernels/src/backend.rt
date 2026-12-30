@@ -1,0 +1,53 @@
+//! Which kernels to run.
+
+use crate::{Fold, scalar};
+
+ghost { use Rattle.kernels.specs as specs };
+ghost { from Prim.Native.Nat use ◌*◌, ◌<◌, ◌^◌ };
+ghost { from native.List use length };
+ghost { from std.Path use ◌≡◌ };
+
+/// The kernels for the product and the folds. Both give the same numbers.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub enum Backend {
+    /// One number at a time. Slow, for comparing.
+    Scalar,
+    /// Four and eight numbers at a time with AVX2 and FMA.
+    Avx2,
+}
+
+impl Backend {
+    /// The kernels with this name, `scalar` or `avx2`. Any other name is refused.
+    pub fn named(name: &str) -> Option<Backend>
+        ensures { specs.Named name.now result }
+    {
+        if name == "scalar" { return Some(Backend::Scalar); }
+        if name == "avx2" { return Some(Backend::Avx2); }
+        None
+    }
+
+    /// The matrix product of `rows` x `inner` and `inner` x `cols` cells.
+    pub fn matmul(self, left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usize) -> Vec<f64>
+        requires left { length left.now ≡ rows * inner }
+        requires right { length right.now ≡ inner * cols }
+        requires fits { rows * cols < 2 ^ 64 }
+        ensures { specs.Product rows inner cols left.now right.now result }
+    {
+        match self {
+            Backend::Scalar => scalar::matmul(left, right, rows, inner, cols),
+            Backend::Avx2 => crate::matmul(left, right, rows, inner, cols),
+        }
+    }
+
+    /// Fold the middle axis of a table with `outer * count * inner` cells.
+    pub fn fold(self, op: Fold, values: &[f64], outer: usize, count: usize, inner: usize) -> Vec<f64>
+        requires full { length values.now ≡ outer * count * inner }
+        requires fits { outer * inner < 2 ^ 64 }
+        ensures { specs.Folded op values.now outer count inner result }
+    {
+        match self {
+            Backend::Scalar => scalar::fold(op, values, outer, count, inner),
+            Backend::Avx2 => crate::fold(op, values, outer, count, inner),
+        }
+    }
+}

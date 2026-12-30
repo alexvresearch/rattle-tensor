@@ -14,5 +14,5 @@ pub use solving::{
     determinant, determinant_gradient, eigen, eigenvector_gradient, inverse, left_singular_vector_gradient, least_squares, pseudo_inverse, rank, right_singular_vector_gradient, slogdet, solve, svd,
 };
 pub use tapes::Tape;
-pub use tensors::{Binary, Error, Fold, Tensor, Unary, View};
+pub use tensors::{Backend, Binary, Error, Fold, Tensor, Unary, View};
 pub use training::{evaluate, export, learn, learn_by_descent, predict, shuffled, take_rows, Fit, Outcome, Places, Snapshot};

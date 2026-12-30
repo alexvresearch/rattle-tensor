@@ -6,7 +6,7 @@
 use std::num::MaybeNan;
 use std::num::casts::FloatCast;
 
-pub use kernels::{Binary, Fold, Unary};
+pub use kernels::{Backend, Binary, Fold, Unary};
 
 ghost { use Rattle.shapes.specs as shape_specs };
 ghost { use Rattle.kernels.specs as kernel_specs };
@@ -234,6 +234,30 @@ impl Tensor {
         if other.shape[0] != inner { return Err(Error::Mismatch); }
         if !product_fits(1, rows, cols) { return Err(Error::Shape); }
         let values = workers::matmul(&self.values, &other.values, rows, inner, cols, threads);
+        let mut shape = Vec::new();
+        shape.push(rows);
+        shape.push(cols);
+        Ok(Self { shape, values })
+    }
+
+    /// The same product with the kernels of your choice, on one thread. The numbers
+    /// are the same.
+    pub fn matmul_with(&self, other: &Tensor, backend: Backend) -> Result<Self, Error>
+        ensures product {
+            (it : _) → result ≡ Ok it
+              → (rows : ℕ) × (inner : ℕ) × (cols : ℕ)
+                × (self.now.shape ≡ rows ∷ inner ∷ []) × (other.now.shape ≡ inner ∷ cols ∷ []) × (it.shape ≡ rows ∷ cols ∷ [])
+                × kernel_specs.Product rows inner cols self.now.values other.now.values it.values
+        }
+        ensures told { specs.Told (specs.Unmultiplied self.now.shape other.now.shape) result }
+    {
+        if self.shape.len() != 2 || other.shape.len() != 2 { return Err(Error::Mismatch); }
+        let rows = self.shape[0];
+        let inner = self.shape[1];
+        let cols = other.shape[1];
+        if other.shape[0] != inner { return Err(Error::Mismatch); }
+        if !product_fits(1, rows, cols) { return Err(Error::Shape); }
+        let values = backend.matmul(&self.values, &other.values, rows, inner, cols);
         let mut shape = Vec::new();
         shape.push(rows);
         shape.push(cols);
@@ -534,6 +558,14 @@ impl Tensor {
             (it : _) → result ≡ Ok it → specs.Folded op axis self.now.shape self.now.values it.shape it.values
         }
         ensures told { specs.Told (specs.Unfolded axis self.now.shape) result }
+    { self.fold_with(op, axis, Backend::Avx2) }
+
+    /// The same fold with the kernels of your choice. The numbers are the same.
+    pub fn fold_with(&self, op: Fold, axis: usize, backend: Backend) -> Result<Self, Error>
+        ensures folded {
+            (it : _) → result ≡ Ok it → specs.Folded op axis self.now.shape self.now.values it.shape it.values
+        }
+        ensures told { specs.Told (specs.Unfolded axis self.now.shape) result }
     {
         if axis >= self.shape.len() { return Err(Error::Mismatch); }
         let (front, rest) = self.shape.split_at(axis);
@@ -542,7 +574,7 @@ impl Tensor {
         if outer.checked_mul(inner).is_none() { return Err(Error::Shape); }
         let mut shape = self.shape.clone();
         shape[axis] = 1;
-        Ok(Self { shape, values: kernels::fold(op, &self.values, outer, rest[0], inner) })
+        Ok(Self { shape, values: backend.fold(op, &self.values, outer, rest[0], inner) })
     }
 
     /// The mean along an axis: its sum over its length, rounded once more. The

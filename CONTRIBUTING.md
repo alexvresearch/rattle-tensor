@@ -33,7 +33,7 @@ and `./run prove` checks those as well.
 | `Tensor::new`, `shape`, `data`, `reshape` | The shape and cells are the ones given. An array always holds as many cells as its shape says. |
 | `same_shape` | It says yes exactly when the two shapes are equal. |
 | `get` | The cell at the index's row-major place, and `None` exactly when the index is outside the shape. |
-| `matmul`, `matmul_on`, `turned_matmul_on` | Both shapes fit, and each cell is its row times its column, summed from the first term to the last. Each step multiplies and adds with one rounding. The number of threads never changes a result. |
+| `matmul`, `matmul_on`, `matmul_with`, `turned_matmul_on` | Both shapes fit, and each cell is its row times its column, summed from the first term to the last. Each step multiplies and adds with one rounding. The number of threads never changes a result. |
 | `Tape::broadcast_to` | Record a copy at the requested shape. During the reverse walk, `sum_to` reduces the incoming change to the original shape, skipping constant inputs. |
 | `matmul_broadcast_on_tape` | The tape records an expansion of each input to the common batch axes and then a matched product. The reverse walk multiplies by the transposed matrices before reducing each change. |
 | `matmul_broadcast` | Only the leading axes broadcast. Both stacks repeat their source cells at the broadcast indices, then `matmul_each` gives the ordered products. The output and both expanded counts are checked before copying. |

@@ -3,6 +3,26 @@
 Import from the `tensor` crate. See the [CPU error table](docs/errors.md) for
 check order and what you can reuse after an error.
 
+## Backends (main)
+
+`Backend` picks the kernels for one call of `matmul_with` or `fold_with`.
+
+| Backend | Name | Kernels |
+| --- | --- | --- |
+| `Backend::Avx2` | `avx2` | Four and eight numbers at a time. `matmul`, `matmul_on` and `fold` use these |
+| `Backend::Scalar` | `scalar` | One number at a time, in short loops. Slow, for comparing |
+
+`Backend::named(name)` gives the backend with that exact name. It is `None` for any other name, such
+as `neon` or `cuda`, so a setting never falls back to something else without telling you.
+
+Both have the same contract, down to the order of the steps and each rounding. So do the products on
+several threads. The theorems [`one-product` and `one-fold`](kernels/specs/Sums.antt) turn that into
+equal numbers in every cell. Where a result is NaN, its bits can differ. The
+[example](examples/backends.rt) compares them on your own numbers.
+
+The whole library is still compiled for x86-64 with AVX2, so `Scalar` doesn't make it run on an
+older or different processor.
+
 ## Matrix products with a shared pool (main)
 
 The [optional tiles module](tiles/README.md) takes a borrowed
@@ -26,6 +46,7 @@ A shape and its cells in row-major order. A shape without axes has one cell.
 | `reshape(shape)` | The same cells in another shape, or `Error::Shape` |
 | `matmul(&other)` | The product of two matrices, or `Error::Mismatch` if the shapes don't fit |
 | `matmul_on(&other, threads)` | The same product, with its rows split over up to `threads` threads |
+| `matmul_with(&other, backend)` | The same product with the kernels of your choice, on one thread. See [backends](#backends-main). On main |
 | `turned_matmul_on(&other, threads)` | The same as `swap_axes(0, 1)` and then `matmul_on(&other, threads)`, without a copy of this matrix. On main |
 | `matmul_each(&other, threads)` | The product of each two matrices at the same place. The last two axes are the matrices, and the axes before them must be the same in both arrays. `Error::Mismatch` if they aren't, or if the matrices don't fit |
 | `combine(op, &other)` | `op` on each pair of cells. Shapes broadcast as in NumPy, or give `Error::Mismatch` |
@@ -43,6 +64,7 @@ A shape and its cells in row-major order. A shape without axes has one cell.
 | `unwindow(axis, step, shape)` | The reverse of `windows`: an array of shape `shape` where each place holds the sum of the window cells that lie on it. `Error::Mismatch` if such windows of `shape` would have another shape |
 | `join(other, axis)` | This array and then the other along one axis. `Error::Mismatch` if there is no such axis or another axis differs |
 | `fold(op, axis)` | The cells along an axis folded into one. The axis stays, with length one, so the result broadcasts against the array. `Error::Mismatch` if there is no such axis |
+| `fold_with(op, axis, backend)` | The same fold with the kernels of your choice. On main |
 | `mean(axis)` | The sum along an axis over its length. The axis stays, with length one |
 | `sum_to(shape)` | The reverse of `broadcast_to`: cells that would repeat one cell of `shape` are added into it. `Error::Mismatch` if `shape` can't be repeated to fill the array |
 | `fold_all(op)` | All cells folded into one |

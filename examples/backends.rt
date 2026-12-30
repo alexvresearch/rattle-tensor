@@ -1,0 +1,17 @@
+//! Check the fast kernels against the plain ones on your own numbers.
+use tensor::{Backend, Error, Fold, Tensor};
+
+fn main() -> Result<(), Error> {
+    let prices = Tensor::new(vec![2, 3], vec![1.25, 0.1, 3.0, 2.5, 0.2, 1.0])?;
+    let amounts = Tensor::new(vec![3, 2], vec![4.0, 1.0, 0.3, 7.0, 2.0, 5.0])?;
+    // The name could come from a setting. A kernel that isn't here is refused.
+    assert_eq!(Backend::named("avx512"), None);
+    let Some(chosen) = Backend::named("scalar") else { panic!("no such kernels") };
+    let slow = prices.matmul_with(&amounts, chosen)?;
+    assert_eq!(slow.data(), prices.matmul_with(&amounts, Backend::Avx2)?.data());
+    assert_eq!(slow.data(), prices.matmul_on(&amounts, 4)?.data());
+    let sums = prices.fold_with(Fold::Sum, 1, chosen)?;
+    assert_eq!(sums.data(), prices.fold(Fold::Sum, 1)?.data());
+    println!("{:?} {:?}", slow.data(), sums.data());
+    Ok(())
+}

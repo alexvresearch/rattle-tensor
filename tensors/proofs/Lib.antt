@@ -228,8 +228,8 @@ count-is shape slice rest axis count a b at =
     sym (nat-read rest 0 count at) ∙ ap (λ it. get_or it 0 0) (b ∙ ap (drop axis) a) ∙ get_or-drop axis shape 0 0
       ∙ ap (λ it. get_or shape it 0) (let it : axis + 0 ≡ axis = omega in it)
 
-pub impl-Tensor-fold-fold-requires-clause-full : goal.impl-Tensor-fold-fold-requires-clause-full-goal
-impl-Tensor-fold-fold-requires-clause-full known =
+pub impl-Tensor-fold_with-fold-requires-clause-full : goal.impl-Tensor-fold_with-fold-requires-clause-full-goal
+impl-Tensor-fold_with-fold-requires-clause-full known =
     let shape = known.args.self.now.shape in
     let axis = known.args.axis in
     let slice = known.deref.result.now in
@@ -244,8 +244,8 @@ impl-Tensor-fold-fold-requires-clause-full known =
     ap length known.deref-2.ensures.value ∙ sym known.ranges.self-invariant.full ∙ cells-split shape axis 1 less
       ∙ sym (ap₂ (λ a b. a * b) (ap₂ (λ a b. a * b) outer count) inner)
 
-pub impl-Tensor-fold-returns-clause-folded : goal.impl-Tensor-fold-returns-clause-folded-goal
-impl-Tensor-fold-returns-clause-folded known it is =
+pub impl-Tensor-fold_with-returns-clause-folded : goal.impl-Tensor-fold_with-returns-clause-folded-goal
+impl-Tensor-fold_with-returns-clause-folded known it is =
     let shape = known.args.self.now.shape in
     let values = known.args.self.now.values in
     let axis = known.args.axis in
@@ -274,8 +274,8 @@ impl-Tensor-fold-returns-clause-folded known it is =
     let same-it : it ≡ record { shape = known.borrow-deref_mut.new; values = out; } = grind only is in
     subst (λ x. specs.Folded op axis shape values x.shape x.values) (sym same-it) made
 
-pub impl-Tensor-fold-invariant_of-result : goal.impl-Tensor-fold-invariant_of-result-goal
-impl-Tensor-fold-invariant_of-result known =
+pub impl-Tensor-fold_with-invariant_of-result : goal.impl-Tensor-fold_with-invariant_of-result-goal
+impl-Tensor-fold_with-invariant_of-result known =
     let shape = known.args.self.now.shape in
     let axis = known.args.axis in
     let slice = known.deref.result.now in
@@ -1545,8 +1545,8 @@ impl-Tensor-join-returns-clause-told known =
       , subst (λ it. it < 2 ^ 64) (ap₂ (λ x y. x * y) one inner) left
       , subst (λ it. it < 2 ^ 64) (ap₂ (λ x y. x * y) two inner) right ), refl))
 
-pub impl-Tensor-fold-returns-else-count-2-clause-told : goal.impl-Tensor-fold-returns-else-count-2-clause-told-goal
-impl-Tensor-fold-returns-else-count-2-clause-told known =
+pub impl-Tensor-fold_with-returns-else-count-2-clause-told : goal.impl-Tensor-fold_with-returns-else-count-2-clause-told-goal
+impl-Tensor-fold_with-returns-else-count-2-clause-told known =
     let shape = known.args.self.now.shape in
     let axis = known.args.axis in
     let less : axis < length shape = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
@@ -1557,8 +1557,8 @@ impl-Tensor-fold-returns-else-count-2-clause-told known =
     inr (less, inl ((λ ok. uncounted (drop (suc axis) shape) known.split_at.result.1.now known.count-inner.result back-is
       known.count-inner.ensures.told known.in-None-count.is ok.1), refl))
 
-pub impl-Tensor-fold-returns-then-is_none-clause-told : goal.impl-Tensor-fold-returns-then-is_none-clause-told-goal
-impl-Tensor-fold-returns-then-is_none-clause-told known =
+pub impl-Tensor-fold_with-returns-then-is_none-clause-told : goal.impl-Tensor-fold_with-returns-then-is_none-clause-told-goal
+impl-Tensor-fold_with-returns-then-is_none-clause-told known =
     let shape = known.args.self.now.shape in
     let axis = known.args.axis in
     let less : axis < length shape = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in
@@ -1574,8 +1574,8 @@ impl-Tensor-fold-returns-then-is_none-clause-told known =
       grind (value, none, is, known.wide_words.address_space, known.target-width) in
     inr (less, inl ((λ ok. let few = ok.2 in let no : ⊥ = omega only (few, much, size) in no), refl))
 
-pub impl-Tensor-fold-returns-clause-told : goal.impl-Tensor-fold-returns-clause-told-goal
-impl-Tensor-fold-returns-clause-told known =
+pub impl-Tensor-fold_with-returns-clause-told : goal.impl-Tensor-fold_with-returns-clause-told-goal
+impl-Tensor-fold_with-returns-clause-told known =
     let shape = known.args.self.now.shape in
     let axis = known.args.axis in
     let less : axis < length shape = let x = known.if-axis-len.is in let y = known.len.ensures.value in omega only (x, y) in

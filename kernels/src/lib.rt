@@ -3,9 +3,12 @@
 #![targets("x86_64-linux")]
 #![total]
 
+mod backend;
 mod fold;
 mod product;
+pub mod scalar;
 
+pub use backend::Backend;
 pub use fold::{Fold, fold, line};
 pub use product::{Panel, cuts, fill, matmul, panel, turned_rows};
 use std::num::MaybeNan;

@@ -10,6 +10,7 @@ use Rattle.core.specs.Numbers.Elementary.Models.Exp as exp_model
 use Rattle.core.specs.Numbers.Elementary.Models.Log as log_model
 use Rattle.core.specs.Numbers.F64 as f64
 use Rattle.core.specs.Numbers.F64.Plain as plain
+from RattleGenerated.Prelude use None, Option, Some
 from RattleIntegers.Integer use pos
 from native.Bool use eqb
 from native.List use drop, get_or, length
@@ -18,7 +19,7 @@ from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 from Rattle.kernels.types use
-    Abs, Add, AtMost, Binary, Div, Equal, Exp, Less, Ln, Max, Min, Mul, Negate, Relu, Sigmoid, Sqrt, Sub, Tanh, Unary,
+    Abs, Add, AtMost, Avx2, backend-Backend as Backend, Binary, Div, Equal, Exp, Less, Ln, Max, Min, Mul, Negate, Relu, Scalar, Sigmoid, Sqrt, Sub, Tanh, Unary,
     fold-Fold as Fold, Sum, Largest, Smallest, product-Panel as Panel, product-Twelve as Twelve
 
 -- The same number. Every NaN becomes one NaN.
@@ -30,6 +31,19 @@ none = fin false 0 (pos 0)
 
 abbrev pub item : List Float → ℕ → Float
 item list i = get_or list i none
+
+-- The text "scalar" and the text "avx2" in UTF-8.
+abbrev pub scalar_name : List ℕ
+scalar_name = 115 ∷ 99 ∷ 97 ∷ 108 ∷ 97 ∷ 114 ∷ []
+
+abbrev pub avx2_name : List ℕ
+avx2_name = 97 ∷ 118 ∷ 120 ∷ 50 ∷ []
+
+-- Only these two names have kernels.
+abbrev pub Named : List ℕ → Option Backend → Type 0
+Named name None = (name ≡ scalar_name → ⊥) × (name ≡ avx2_name → ⊥)
+Named name (Some Scalar) = name ≡ scalar_name
+Named name (Some Avx2) = name ≡ avx2_name
 
 -- The first `n` products `a k * b k`, added in order to `start`. Each step
 -- multiplies and adds with one rounding.

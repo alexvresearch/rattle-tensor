@@ -1,0 +1,57 @@
+// Every kernel choice gives the same bits, but for which NaN it is.
+use kernels::{Backend, Fold};
+
+fn number(kind: usize, i: usize) -> f64 {
+    let plain = ((i * 7919 + kind) % 1009) as f64 / 97.0 - 5.0;
+    match (kind, i % 11) {
+        (1, 3) => f64::NAN,
+        (1, 5) | (2, 4) => f64::INFINITY,
+        (1, 7) | (2, 9) => f64::NEG_INFINITY,
+        (3, 2) => -0.0,
+        (3, 4) => 0.0,
+        (3, 6) => f64::from_bits(1),
+        (3, 8) => -2.2250738585072014e-308,
+        (4, _) => plain * 1e300,
+        (5, _) => plain * 1e-170,
+        _ => plain,
+    }
+}
+
+fn numbers(kind: usize, count: usize, seed: usize) -> Vec<f64> { (0..count).map(|i| number(kind, i + seed)).collect() }
+
+fn bits(values: &[f64]) -> Vec<u64> { values.iter().map(|v| if v.is_nan() { u64::MAX } else { v.to_bits() }).collect() }
+
+fn main() {
+    assert_eq!(Backend::named("scalar"), Some(Backend::Scalar));
+    assert_eq!(Backend::named("avx2"), Some(Backend::Avx2));
+    for name in ["", "AVX2", "avx", "avx2 ", "avx512", "neon", "cuda", "scala", "scalars", "\u{0}scalar"] {
+        assert_eq!(Backend::named(name), None);
+    }
+    let mut products = 0usize;
+    let mut folds = 0usize;
+    for kind in 0..6usize {
+        for rows in [0usize, 1, 3, 4, 5, 9] {
+            for inner in [0usize, 1, 2, 7, 16] {
+                for cols in [0usize, 1, 7, 8, 9, 12, 13, 16, 20, 25] {
+                    let (a, b) = (numbers(kind, rows * inner, 3), numbers(kind, inner * cols, 11));
+                    let slow = bits(&Backend::Scalar.matmul(&a, &b, rows, inner, cols));
+                    assert_eq!(slow, bits(&Backend::Avx2.matmul(&a, &b, rows, inner, cols)));
+                    products += 1;
+                }
+            }
+        }
+        for op in [Fold::Sum, Fold::Largest, Fold::Smallest] {
+            for outer in [0usize, 1, 3] {
+                for count in [0usize, 1, 7, 8, 9, 40, 43] {
+                    for inner in [0usize, 1, 2, 9] {
+                        let values = numbers(kind, outer * count * inner, 5);
+                        let slow = bits(&Backend::Scalar.fold(op, &values, outer, count, inner));
+                        assert_eq!(slow, bits(&Backend::Avx2.fold(op, &values, outer, count, inner)));
+                        folds += 1;
+                    }
+                }
+            }
+        }
+    }
+    println!("ok backends, {products} products and {folds} folds");
+}

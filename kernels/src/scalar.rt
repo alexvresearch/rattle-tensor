@@ -1,0 +1,116 @@
+//! The product and the folds with one number at a time. They are slow and short,
+//! and are there to compare the fast ones with.
+
+use crate::fold::{Fold, in_order, start, step};
+use crate::plain;
+use std::num::MaybeNan;
+
+ghost { use Rattle.kernels.specs as specs };
+ghost { from Prim.Native.Nat use ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from native.List use length };
+ghost { from std.Path use ◌≡◌ };
+
+/// The matrix product of `rows` x `inner` and `inner` x `cols` cells.
+pub fn matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usize) -> Vec<f64>
+    requires left { length left.now ≡ rows * inner }
+    requires right { length right.now ≡ inner * cols }
+    requires fits { rows * cols < 2 ^ 64 }
+    ensures { specs.Product rows inner cols left.now right.now result }
+{
+    let mut out = Vec::with_capacity(rows * cols);
+    let mut i = 0usize;
+    while i < rows {
+        let mut j = 0usize;
+        while j < cols {
+            out.push(cell(left, right, rows, inner, cols, i, j));
+            j += 1;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// One cell of the product.
+fn cell(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usize, i: usize, j: usize) -> f64
+    requires left { length left.now ≡ rows * inner }
+    requires right { length right.now ≡ inner * cols }
+    requires inside { (i < rows) × (j < cols) }
+    ensures { specs.number result ≡ specs.dot inner cols left.now right.now i j inner }
+{
+    let mut sum = MaybeNan::new(0.0);
+    let mut k = 0usize;
+    while k < inner {
+        sum = MaybeNan::new(left[i * inner + k]).mul_add(MaybeNan::new(right[k * cols + j]), sum);
+        k += 1;
+    }
+    plain(sum)
+}
+
+/// Fold the middle axis of a table with `outer * count * inner` cells.
+pub fn fold(op: Fold, values: &[f64], outer: usize, count: usize, inner: usize) -> Vec<f64>
+    requires full { length values.now ≡ outer * count * inner }
+    requires fits { outer * inner < 2 ^ 64 }
+    ensures { specs.Folded op values.now outer count inner result }
+{
+    let mut out = Vec::with_capacity(outer * inner);
+    let mut o = 0usize;
+    while o < outer {
+        let mut i = 0usize;
+        while i < inner {
+            out.push(if inner == 1 {
+                line(op, values.split_at(o * count).1.split_at(count).0)
+            } else {
+                column(op, values, outer, count, inner, o, i)
+            });
+            i += 1;
+        }
+        o += 1;
+    }
+    out
+}
+
+/// Fold the cells that are `inner` places apart, in order.
+fn column(op: Fold, values: &[f64], outer: usize, count: usize, inner: usize, o: usize, i: usize) -> f64
+    requires full { length values.now ≡ outer * count * inner }
+    requires inside { (o < outer) × (i < inner) }
+    ensures {
+        specs.number result
+          ≡ specs.in_order op (specs.first op) (specs.listed (λ k. specs.item values.now ((o * count + k) * inner + i)) count)
+    }
+{
+    let mut so_far = start(op);
+    let mut k = 0usize;
+    while k < count {
+        so_far = step(op, so_far, values[(o * count + k) * inner + i]);
+        k += 1;
+    }
+    so_far
+}
+
+/// Fold a list into one cell, in the order of the fast fold: every eighth cell
+/// from each of the first eight places, then those eight, then the rest.
+pub fn line(op: Fold, values: &[f64]) -> f64
+    ensures { specs.number result ≡ specs.total op values.now }
+{
+    let n = values.len() / 8;
+    let lanes = [
+        lane(op, values, 0, n), lane(op, values, 1, n), lane(op, values, 2, n), lane(op, values, 3, n),
+        lane(op, values, 4, n), lane(op, values, 5, n), lane(op, values, 6, n), lane(op, values, 7, n),
+    ];
+    let first = in_order(op, start(op), &lanes);
+    in_order(op, first, values.split_at(n * 8).1)
+}
+
+/// Fold `n` cells that are eight places apart, from place `c` on.
+fn lane(op: Fold, values: &[f64], c: usize, n: usize) -> f64
+    requires inside { (c < 8) × (n * 8 ≤ length values.now) }
+    ensures { specs.number result ≡ specs.lane op values.now c n }
+{
+    let mut so_far = start(op);
+    let mut k = 0usize;
+    while k < n {
+        so_far = step(op, so_far, values[k * 8 + c]);
+        k += 1;
+    }
+    so_far
+}
