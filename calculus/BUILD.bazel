@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "calculus",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//kernels",
+        "//slopes",
+        "@rattle//library/std",
+    ],
+)

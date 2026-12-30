@@ -1,0 +1,54 @@
+-- The cells of a matrix in one row after the other: cell `c` of row `r` is at
+-- `r * wide + c`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌*◌, ◌/◌, ◌<◌
+from Rattle.calculus.specs.Matrix use Matrix
+from native.Nat use div-add-mod', div-eq_of_lt, div-lt_iff_lt-mul, mod-eq_of_lt, mod-lt, mul-add-div_right, mul-add-mod_self_right
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+use reals.Field.CompleteField as Real
+from reals.Field.Sum use sum, sum-split
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- An array's cells as a matrix with `wide` columns.
+abbrev pub table : (wide : ℕ) → (ℕ → ℝ) → Matrix
+table wide x r c = x (r * wide + c)
+
+-- A matrix with its axes exchanged.
+abbrev pub turn : Matrix → Matrix
+turn a r c = a c r
+
+pub some-column : (wide c : ℕ) → c < wide → 0 < wide
+some-column wide c l = omega only l
+
+pub row-of : (wide r c : ℕ) → c < wide → (r * wide + c) / wide ≡ r
+row-of wide r c l = mul-add-div_right (some-column wide c l) r c ∙ ap (λ (x : ℕ). r + x) (div-eq_of_lt l) ∙ (let it : r + 0 ≡ r = omega in it)
+
+pub column-of : (wide r c : ℕ) → c < wide → (r * wide + c) % wide ≡ c
+column-of wide r c l = mul-add-mod_self_right r wide c ∙ mod-eq_of_lt l
+
+pub cell-inside : (rows wide r c : ℕ) → r < rows → c < wide → r * wide + c < rows * wide
+cell-inside rows wide r c lr lc =
+    (div-lt_iff_lt-mul (some-column wide c lc)).0 (subst (λ (x : ℕ). x < rows) (sym (row-of wide r c lc)) lr)
+
+pub wide-pos : (rows wide i : ℕ) → i < rows * wide → 0 < wide
+wide-pos rows zero i l = absurd (let it : i < rows * 0 = l in let bad : ⊥ = omega only it in bad)
+wide-pos rows (suc w) i l = omega
+
+pub row-inside : (rows wide i : ℕ) → i < rows * wide → i / wide < rows
+row-inside rows wide i l = (div-lt_iff_lt-mul (wide-pos rows wide i l)).1 l
+
+pub column-inside : (rows wide i : ℕ) → i < rows * wide → i % wide < wide
+column-inside rows wide i l = mod-lt i (wide-pos rows wide i l)
+
+pub whole-cell : (wide i : ℕ) → (i / wide) * wide + i % wide ≡ i
+whole-cell wide i = div-add-mod' i wide
+
+-- A sum over the cells is a sum over the rows of sums over the columns.
+pub sum-grid : (f : ℕ → ℝ) (rows wide : ℕ) → sum f (rows * wide) ≡ sum (λ r. sum (λ c. f (r * wide + c)) wide) rows
+unfolding sum
+sum-grid f zero wide = ap (sum f) (let it : 0 * wide ≡ 0 = omega in it)
+sum-grid f (suc rows) wide =
+    ap (sum f) (let it : suc rows * wide ≡ rows * wide + wide = grind in it)
+      ∙ sum-split f (rows * wide) wide
+      ∙ ap (λ (x : ℝ). Real.◌+◌ x (sum (λ c. f (rows * wide + c)) wide)) (sum-grid f rows wide)

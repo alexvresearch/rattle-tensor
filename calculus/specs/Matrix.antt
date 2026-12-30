@@ -1,0 +1,101 @@
+-- Square matrices of real numbers, as functions on two places below `n`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌ as ◌<ℕ◌
+from Rattle.calculus.specs.Adding use sum-by, sum-pick, sum-same, sum-swap
+from Rattle.calculus.specs.Tables use cond-times, flip, pick, times-cond
+from native.Bool use eqb
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use neg, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌
+from reals.Field.FieldLaws use algebra, fold-rat, mul_assoc, one-mul, reify
+from reals.Field.Sum use sum, sum-add, sum-scale
+from reals.Solver.Linear use over as solve
+from reals.Solver.Poly use alike
+from reals.Solver.Ring use ring
+from std.Bool use Bool, cond
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Matrix : Type 1
+Matrix = (r c : ℕ) → ℝ
+
+abbrev pub unit : Matrix
+unit r c = cond (eqb r c) 𝟙 𝟘
+
+-- The product of an array with `n` columns and one with `n` rows.
+unfoldable pub mul : (n : ℕ) → Matrix → Matrix → Matrix
+mul n a b r c = sum (λ m. a r m * b m c) n
+
+-- The same cells, in rows below `rows` and columns below `cols`.
+abbrev pub Same : (rows cols : ℕ) (a b : Matrix) → Type 1
+Same rows cols a b = (r c : ℕ) → r <ℕ rows → c <ℕ cols → a r c ≡ b r c
+
+pub mul-is : (n : ℕ) (a b : Matrix) (r c : ℕ) → mul n a b r c ≡ sum (λ m. a r m * b m c) n
+unfolding mul
+mul-is n a b r c = refl
+
+pub mul-same : (n r c : ℕ) (a a' b b' : Matrix)
+    → ((m : ℕ) → m <ℕ n → a r m ≡ a' r m) → ((m : ℕ) → m <ℕ n → b m c ≡ b' m c) → mul n a b r c ≡ mul n a' b' r c
+unfolding mul
+mul-same n r c a a' b b' left right = sum-same _ _ n λ m l. ap₂ ◌*◌ (left m l) (right m l)
+
+pub mul-assoc : (n k : ℕ) (a b d : Matrix) (r c : ℕ) → mul k (mul n a b) d r c ≡ mul n a (mul k b d) r c
+unfolding mul
+mul-assoc n k a b d r c =
+    sum-same _ _ k (λ m _. sym (sum-by (d m c) (λ i. a r i * b i m) n))
+      ∙ sum-swap (λ m i. a r i * b i m * d m c) k n
+      ∙ sum-same _ _ n (λ i _. sum-same _ _ k (λ m _. mul_assoc _ _ _) ∙ sum-scale (a r i) (λ m. b i m * d m c) k)
+
+pub mul-unit : (n : ℕ) (a : Matrix) (r c : ℕ) → c <ℕ n → mul n a unit r c ≡ a r c
+unfolding mul
+mul-unit n a r c inside =
+    sum-same _ _ n (λ m _. times-cond (eqb m c) (a r m) 𝟙 ∙ ap (λ (x : ℝ). cond (eqb m c) x 𝟘) (keep (a r m))) ∙ sum-pick (a r) c n inside
+  where
+    keep : (x : ℝ) → x * 𝟙 ≡ x
+    keep = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+pub unit-mul : (n : ℕ) (a : Matrix) (r c : ℕ) → r <ℕ n → mul n unit a r c ≡ a r c
+unfolding mul
+unit-mul n a r c inside =
+    sum-same _ _ n (λ m _. cond-times (eqb r m) 𝟙 (a m c) ∙ ap (λ (x : ℝ). cond (eqb r m) x 𝟘) (one-mul _)) ∙ pick (λ m. a m c) r n inside
+
+abbrev pub less : Matrix → Matrix → Matrix
+less a b r c = a r c - b r c
+
+pub mul-less : (n : ℕ) (a b d : Matrix) (r c : ℕ) → mul n a (less b d) r c ≡ mul n a b r c - mul n a d r c
+unfolding mul
+mul-less n a b d r c =
+    sum-same _ _ n (λ m _. go (a r m) (b m c) (d m c))
+      ∙ sum-add (λ m. a r m * b m c) (λ m. neg 𝟙 * (a r m * d m c)) n
+      ∙ ap (λ (x : ℝ). sum (λ m. a r m * b m c) n + x) (sum-scale (neg 𝟙) (λ m. a r m * d m c) n ∙ turn _)
+  where
+    go : (x y z : ℝ) → x * (y - z) ≡ x * y + neg 𝟙 * (x * z)
+    go = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+    turn : (x : ℝ) → neg 𝟙 * x ≡ neg x
+    turn = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+pub less-mul : (n : ℕ) (a b d : Matrix) (r c : ℕ) → mul n (less a b) d r c ≡ mul n a d r c - mul n b d r c
+unfolding mul
+less-mul n a b d r c =
+    sum-same _ _ n (λ m _. go (a r m) (b r m) (d m c))
+      ∙ sum-add (λ m. a r m * d m c) (λ m. neg 𝟙 * (b r m * d m c)) n
+      ∙ ap (λ (x : ℝ). sum (λ m. a r m * d m c) n + x) (sum-scale (neg 𝟙) (λ m. b r m * d m c) n ∙ turn _)
+  where
+    go : (x y z : ℝ) → (x - y) * z ≡ x * z + neg 𝟙 * (y * z)
+    go = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+    turn : (x : ℝ) → neg 𝟙 * x ≡ neg x
+    turn = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+-- `y` is the inverse of `x`, on both sides.
+abbrev pub Inverse : (n : ℕ) (x y : Matrix) → Type 1
+Inverse n x y = Same n n (mul n x y) unit × Same n n (mul n y x) unit
+
+-- Two matrices and their inverses: the inverses differ by the difference of
+-- the matrices, between one inverse and the other.
+pub inverse-gap : (n : ℕ) (x y a b : Matrix) → Inverse n x y → Inverse n a b → (r c : ℕ) → r <ℕ n → c <ℕ n
+    → mul n y (mul n (less x a) b) r c ≡ b r c - y r c
+inverse-gap n x y a b xy ab r c lr lc =
+    mul-same n r c y y _ (less (mul n x b) (mul n a b)) (λ m _. refl) (λ m _. less-mul n x a b m c)
+      ∙ mul-less n y (mul n x b) (mul n a b) r c
+      ∙ ap₂ ◌-◌
+          (sym (mul-assoc n n y x b r c) ∙ mul-same n r c _ unit b b (λ m l. xy.1 r m lr l) (λ m _. refl) ∙ unit-mul n b r c lr)
+          (mul-same n r c y y _ unit (λ m _. refl) (λ m l. ab.0 m c l lc) ∙ mul-unit n y r c lc)

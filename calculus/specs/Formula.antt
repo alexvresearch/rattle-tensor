@@ -1,0 +1,137 @@
+-- The slope formulas, each written once. The same formula is read with floats,
+-- where each step rounds, and with real numbers, where none does.
+
+from Rattle.kernels.specs use none, number, one
+from Rattle.kernels.types use
+    Abs, Add, AtMost, Binary, Div, Equal, Exp, Less, Ln, Max, Min, Mul, Negate, Relu, Sigmoid, Sqrt, Sub, Tanh, Unary
+use Rattle.slopes.specs as slopes
+from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, binary64, is_nan, neg
+use reals.Field.CompleteField as Real
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.Path use ap, refl, ◌≡◌
+
+-- `first` and `second` are the cells an operation used, `result` is what it
+-- gave, `change` is the change of the result and `opposite` is less that.
+pub data Formula : Type 0 where
+  nothing : Formula
+  unit : Formula
+  first : Formula
+  second : Formula
+  result : Formula
+  change : Formula
+  opposite : Formula
+  plus : Formula → Formula → Formula
+  minus : Formula → Formula → Formula
+  times : Formula → Formula → Formula
+  over : Formula → Formula → Formula
+
+-- With floats, each step is rounded once.
+abbrev pub calc : (a b y g : Float) → Formula → Float
+calc a b y g nothing = none
+calc a b y g unit = one
+calc a b y g first = number a
+calc a b y g second = number b
+calc a b y g result = number y
+calc a b y g change = number g
+calc a b y g opposite = number (neg g)
+calc a b y g (plus p q) = add binary64 (calc a b y g p) (calc a b y g q)
+calc a b y g (minus p q) = sub binary64 (calc a b y g p) (calc a b y g q)
+calc a b y g (times p q) = mul binary64 (calc a b y g p) (calc a b y g q)
+calc a b y g (over p q) = div binary64 (calc a b y g p) (calc a b y g q)
+
+-- With real numbers, `r` is what the formula stands for. What is divided by has
+-- to be apart from zero.
+abbrev pub Means : (a b y g : ℝ) → Formula → ℝ → Type 1
+Means a b y g nothing r = r ≡ Real.𝟘
+Means a b y g unit r = r ≡ Real.𝟙
+Means a b y g first r = r ≡ a
+Means a b y g second r = r ≡ b
+Means a b y g result r = r ≡ y
+Means a b y g change r = r ≡ g
+Means a b y g opposite r = r ≡ Real.neg g
+Means a b y g (plus p q) r = (u v : ℝ) × Means a b y g p u × Means a b y g q v × (r ≡ Real.◌+◌ u v)
+Means a b y g (minus p q) r = (u v : ℝ) × Means a b y g p u × Means a b y g q v × (r ≡ Real.◌-◌ u v)
+Means a b y g (times p q) r = (u v : ℝ) × Means a b y g p u × Means a b y g q v × (r ≡ Real.◌*◌ u v)
+Means a b y g (over p q) r = (u v : ℝ) × Means a b y g p u × Means a b y g q v × (Real.◌#◌ v Real.𝟘) × (Real.◌*◌ r v ≡ u)
+
+-- Where a cell is from zero, or the left cell from the right one.
+pub data Side : Type 0 where
+  below : Side
+  level : Side
+  above : Side
+
+-- The slope of a function of one cell, times the change.
+abbrev pub slope : Unary → Side → Formula
+slope Negate _ = opposite
+slope Abs above = change
+slope Abs below = opposite
+slope Abs level = nothing
+slope Sqrt _ = over change (plus result result)
+slope Exp _ = times change result
+slope Ln _ = over change first
+slope Tanh _ = times change (minus unit (times result result))
+slope Sigmoid _ = times change (times result (minus unit result))
+slope Relu above = change
+slope Relu below = nothing
+slope Relu level = nothing
+
+-- The slope of an operation in its left cell, times the change.
+abbrev pub slope_left : Binary → Side → Formula
+slope_left Add _ = change
+slope_left Sub _ = change
+slope_left Mul _ = times change second
+slope_left Div _ = over change second
+slope_left Max above = change
+slope_left Max below = nothing
+slope_left Max level = nothing
+slope_left Min above = nothing
+slope_left Min below = change
+slope_left Min level = nothing
+slope_left Less _ = nothing
+slope_left AtMost _ = nothing
+slope_left Equal _ = nothing
+
+-- The slope of an operation in its right cell, times the change.
+abbrev pub slope_right : Binary → Side → Formula
+slope_right Add _ = change
+slope_right Sub _ = opposite
+slope_right Mul _ = times change first
+slope_right Div _ = over (times opposite result) second
+slope_right Max above = nothing
+slope_right Max below = change
+slope_right Max level = change
+slope_right Min above = change
+slope_right Min below = nothing
+slope_right Min level = change
+slope_right Less _ = nothing
+slope_right AtMost _ = nothing
+slope_right Equal _ = nothing
+
+abbrev pub side : (a b : Float) → Side
+side a b = cond (lt b a) above (cond (lt a b) below level)
+
+-- ---- The library computes these formulas, step for step.
+
+pub code : (op : Unary) (x y g : Float) → slopes.slope op x y g ≡ calc x x y g (slope op (side x none))
+code Negate x y g = refl
+code Abs x y g = go (lt none x) (lt x none)
+  where
+    go : (p q : Bool) → cond p (number g) (cond q (number (neg g)) none) ≡ calc x x y g (slope Abs (cond p above (cond q below level)))
+    go true _ = refl
+    go false true = refl
+    go false false = refl
+code Sqrt x y g = refl
+code Exp x y g = refl
+code Ln x y g = refl
+code Tanh x y g = refl
+code Sigmoid x y g = refl
+code Relu x y g = go (lt none x) (lt x none)
+  where
+    go : (p q : Bool) → cond p (number g) none ≡ calc x x y g (slope Relu (cond p above (cond q below level)))
+    go true _ = refl
+    go false true = refl
+    go false false = refl

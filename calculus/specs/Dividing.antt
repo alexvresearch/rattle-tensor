@@ -1,0 +1,85 @@
+-- Where a function times one that is not zero has a derivative, so has the
+-- function. The other one only has to come close to its value.
+
+from Rattle.calculus.specs.Cells use alike-deriv
+from Rattle.calculus.specs.Limits use Close, vanishing
+from reals.Analysis.Partial use DerivAt, DerivAt-same, Near, Near-and, Near-map
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_field
+from reals.Field.CompleteField use abs, inv, neg, rat, ½, 𝟘, 𝟙, whole, ◌#◌, ◌*◌, ◌+◌, ◌-◌, ◌≤±◌, ◌≤◌
+from reals.Field.FieldLaws use algebra, fold-rat, mul-inv, reify
+from reals.Field.Size use abs-≤, part, ≤±-abs, ≤±-add, ≤±-mul, ≤±-neg, ≤±_more
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use ◌//◌
+from reals.Rational.RatFacts use unit_fraction-pos, zero-lt-one
+from reals.Solver.Linear use lin, multiple, of_≡, over as solve, to_≡, ◌&◌, ◌✕◌
+use reals.Solver.Order as Ord
+from reals.Solver.Poly use alike, follows, var, ⊖
+from reals.Solver.Ring use ring
+from std.Logic use ∥∥₁_elim, ∥∥₁_prop
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {D : ℝ → Type 0} (t : ℝ) (h : D t) where
+  by-one : (y w e : (s : ℝ) → D s → ℝ) (d : ℝ) → Close t h w → w t h ≡ 𝟙 → ((s : ℝ) (k : D s) → (y s k - y t h) * w s k ≡ e s k)
+      → DerivAt e t h d → e t h ≡ 𝟘 → DerivAt y t h d
+  by-one y w e d close one is m nil ε p =
+      ∥∥₁_elim (part (𝟙 + whole 2 * (abs d + 𝟙)) ε p) ∥∥₁_prop λ (η, q, fits).
+        Near-map t _ _
+          (λ s k ((near-w, half-w), (near-e, one-e)).
+            let gap = y s k - y t h in
+            let z = s - t in
+            let off = subst (λ (it : ℝ). w s k - it ≤± rat η) one near-w in
+            let off½ = subst (λ (it : ℝ). w s k - it ≤± rat (1 // 2)) one half-w in
+            let e-size = size-of (e s k) (e t h) z d (abs z) (abs d) nil one-e (≤±-mul _ _ _ _ (≤±-abs z) (≤±-abs d)) in
+            let q-size = double (abs gap) _
+                  (abs-≤ gap _ (subst (λ (it : ℝ). it ≤± abs z * (abs d + 𝟙) + abs gap * ½) (sym (rest gap (w s k) (e s k) (is s k)))
+                    (≤±-add _ _ _ _ e-size (≤±-neg _ _ (≤±-mul _ _ _ _ (≤±-abs gap) off½))))) in
+            subst (λ (it : ℝ). it ≤± rat ε * abs z) (sym (split gap (w s k) (e s k) (e t h) z d (is s k) nil))
+              (≤±_more _ _ _
+                (≤±-add _ _ _ _ near-e (≤±-neg _ _ (≤±-mul _ _ _ _ (≤±_more _ _ _ (≤±-abs gap) q-size) off)))
+                (room _ _ _ _ (Ord.abs_nonneg (algebra ℝ) z) fits)))
+          (Near-and t _ _ (Near-and t _ _ (close η q) (close (1 // 2) (unit_fraction-pos 1))) (Near-and t _ _ (m η q) (m Q.𝟙 zero-lt-one)))
+    where
+      size-of : (e e₀ z d az ad : ℝ) → e₀ ≡ 𝟘 → e - e₀ - z * d ≤± 𝟙 * az → z * d ≤± az * ad → e ≤± az * (ad + 𝟙)
+      size-of = solve (algebra ℝ) 6 _ λ ρ. simp (reify, fold-rat ρ) λ a b c. (lin (of_≡ a & b.0 & c.0) unfold follows in tt, lin (of_≡ a & b.1 & c.1) unfold follows in tt)
+      rest : (q w e : ℝ) → q * w ≡ e → q ≡ e + neg (q * (w - 𝟙))
+      rest = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) λ a. to_≡ (lin (of_≡ a) unfold follows in tt)
+      double : (q b : ℝ) → q ≤ b + q * ½ → q ≤ whole 2 * b
+      double = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) λ a. lin a unfold follows in tt
+      split : (q w e e₀ z d : ℝ) → q * w ≡ e → e₀ ≡ 𝟘 → q - z * d ≡ e - e₀ - z * d + neg (q * (w - 𝟙))
+      split = solve (algebra ℝ) 6 _ λ ρ. simp (reify, fold-rat ρ) λ a b. to_≡ (lin (of_≡ a & of_≡ b) unfold follows in tt)
+      room : (z d η ε : ℝ) → 𝟘 ≤ z → (𝟙 + whole 2 * (d + 𝟙)) * η ≤ ε → η * z + whole 2 * (z * (d + 𝟙)) * η ≤ ε * z
+      room = solve (algebra ℝ) 4 _ λ ρ. simp (reify, fold-rat ρ) λ a b. lin (a ✕ b) unfold follows in tt
+
+  -- `y` moves by `e` over `w`.
+  pub dividing : (y w e : (s : ℝ) → D s → ℝ) (d : ℝ) (far : w t h # 𝟘) → Close t h w → ((s : ℝ) (k : D s) → (y s k - y t h) * w s k ≡ e s k)
+      → DerivAt e t h d → DerivAt y t h (inv (w t h) far * d)
+  dividing y w e d far close is m =
+      let i = inv (w t h) far in
+      by-one y (λ s k. i * w s k) (λ s k. i * e s k) (i * d) (scaled i)
+        (swap _ _ (mul-inv _ far))
+        (λ s k. go _ _ _ _ (is s k))
+        (constant-times i m) (ap (λ (it : ℝ). i * it) (sym (is t h)) ∙ nil _ _ _)
+    where
+      swap : (w i : ℝ) → w * i ≡ 𝟙 → i * w ≡ 𝟙
+      swap = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) λ a. to_≡ (lin (of_≡ a) unfold follows in tt)
+      go : (q w e i : ℝ) → q * w ≡ e → q * (i * w) ≡ i * e
+      go = solve (algebra ℝ) 4 _ λ ρ. simp reify λ a. to_≡ (lin (multiple (var 3) (of_≡ a)) unfold follows in tt)
+      nil : (i y w : ℝ) → i * ((y - y) * w) ≡ 𝟘
+      nil = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+      scaled : (i : ℝ) → Close t h (λ s k. i * w s k)
+      scaled i ε p = ∥∥₁_elim (part (abs i) ε p) ∥∥₁_prop λ (η, q, fits).
+          Near-map t _ _ (λ s k near. subst (λ (it : ℝ). it ≤± rat ε) (out _ _ _) (≤±_more _ _ _ (≤±-mul _ _ _ _ (≤±-abs i) near) fits)) (close η q)
+        where
+          out : (i a b : ℝ) → i * (a - b) ≡ i * a - i * b
+          out = solve (algebra ℝ) 3 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+      constant-times : (i : ℝ) → DerivAt e t h d → DerivAt (λ s k. i * e s k) t h (i * d)
+      constant-times i m ε p = ∥∥₁_elim (part (abs i) ε p) ∥∥₁_prop λ (η, q, fits).
+          Near-map t _ _
+            (λ s k near. subst (λ (it : ℝ). it ≤± rat ε * abs (s - t)) (out _ _ _ _ _)
+              (≤±_more _ _ _ (≤±-mul _ _ _ _ (≤±-abs i) near) (grow _ _ _ _ (Ord.abs_nonneg (algebra ℝ) (s - t)) fits))) (m η q)
+        where
+          out : (i a b z d : ℝ) → i * (a - b - z * d) ≡ i * a - i * b - z * (i * d)
+          out = solve (algebra ℝ) 5 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+          grow : (i η z ε : ℝ) → 𝟘 ≤ z → i * η ≤ ε → i * (η * z) ≤ ε * z
+          grow = solve (algebra ℝ) 4 _ λ ρ. simp (reify, fold-rat ρ) λ a b. lin (a ✕ b) unfold follows in tt

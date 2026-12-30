@@ -1,0 +1,58 @@
+-- Functions that come close to their value at a point, and what the inverse of
+-- a matrix needs from them.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌ as ◌<ℕ◌
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from reals.Analysis.Partial use DerivAt, Near, Near-and, Near-map
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_field
+from reals.Field.CompleteField use abs, neg, rat, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤±◌, ◌≤◌
+from reals.Field.FieldLaws use algebra, fold-rat, rat-pos, reify, ≤_of_<
+from reals.Field.Size use abs-≤, part, ≤±-abs, ≤±-add, ≤±-mul, ≤±_more
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use ℚ, ◌<◌ as ◌<ℚ◌
+from reals.Rational.RatFacts use zero-lt-one
+from reals.Solver.Linear use lin, multiple, of_≡, over as solve, to_≡, ◌&◌, ◌✕◌
+use reals.Solver.Order as Ord
+from reals.Solver.Poly use alike, follows, var, ⊖
+from reals.Solver.Ring use ring
+from std.Bool use Bool, false, true
+from std.Logic use ∥∥₁_elim, ∥∥₁_prop
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {D : ℝ → Type 0} (t : ℝ) (h : D t) where
+  abbrev pub Close : ((s : ℝ) → D s → ℝ) → Type 1
+  Close f = (ε : ℚ) → Q.𝟘 <ℚ ε → Near t λ s (e : D s). f s e - f t h ≤± rat ε
+
+  -- What holds near the point for each number below `n` holds for all at once.
+  pub all-near : (P : ℕ → (s : ℝ) → D s → Type 0) (n : ℕ) → ((k : ℕ) → k <ℕ n → Near t (P k)) → Near t λ s e. (k : ℕ) → k <ℕ n → P k s e
+  all-near P zero each = ∣ (Q.𝟙, zero-lt-one, λ s e _ k l. absurd (let it : ⊥ = omega only l in it)) ∣₁
+  all-near P (suc n) each =
+      Near-map t _ _ (λ s e both k l. go s e both k l (eqb k n) refl) (Near-and t _ _ (all-near P n λ k l. each k omega) (each n omega))
+    where
+      go : (s : ℝ) (e : D s) → (((k : ℕ) → k <ℕ n → P k s e) × P n s e) → (k : ℕ) → k <ℕ suc n → (b : Bool) → eqb k n ≡ b → P k s e
+      go s e both k l true is = subst (λ (m : ℕ). P m s e) (sym ((eqb-eq-true_iff k n).0 is)) both.1
+      go s e both k l false is =
+          let other : ¬ (k ≡ n) = (eqb-eq-false_iff k n).0 is in
+          both.0 k (let it : k <ℕ n = omega only (l, other) in it)
+
+  -- Where `e` is zero and has a derivative, `u` only has to come close.
+  pub vanishing : (u e : (s : ℝ) → D s → ℝ) (d : ℝ) → Close u → e t h ≡ 𝟘 → DerivAt e t h d → DerivAt (λ s k. u s k * e s k) t h (u t h * d)
+  vanishing u e d close nil m ε p =
+      ∥∥₁_elim (part (abs (u t h) + 𝟙 + abs d) ε p) ∥∥₁_prop λ (η, q, fits).
+        Near-map t _ _
+          (λ s k (near-u, (near-e, near-one)).
+            subst (λ (it : ℝ). it ≤± rat ε * abs (s - t)) (sym (split (u s k) (e s k) (u t h) (e t h) (s - t) d nil))
+              (≤±_more _ _ _
+                (≤±-add _ _ _ _
+                  (≤±-mul _ _ _ _ (size-of _ _ _ (≤±-abs (u t h)) near-one) near-e)
+                  (≤±-mul _ _ _ _ near-u (≤±-mul _ _ _ _ (≤±-abs (s - t)) (≤±-abs d))))
+                (room _ _ _ _ _ (Ord.abs_nonneg (algebra ℝ) (s - t)) fits)))
+          (Near-and t _ _ (close η q) (Near-and t _ _ (m η q) (close Q.𝟙 zero-lt-one)))
+    where
+      split : (us es ut et z d : ℝ) → et ≡ 𝟘 → us * es - ut * et - z * (ut * d) ≡ us * (es - et - z * d) + (us - ut) * (z * d)
+      split = solve (algebra ℝ) 6 _ λ ρ. simp (reify, fold-rat ρ) λ a. to_≡ (lin (multiple (var 0) (of_≡ a) & multiple (⊖ (var 2)) (of_≡ a)) unfold follows in tt)
+      size-of : (us ut a : ℝ) → ut ≤± a → us - ut ≤± 𝟙 → us ≤± a + 𝟙
+      size-of = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) λ a b. let all = a.0 & a.1 & b.0 & b.1 in (lin all unfold follows in tt, lin all unfold follows in tt)
+      room : (a d η z ε : ℝ) → 𝟘 ≤ z → (a + 𝟙 + d) * η ≤ ε → (a + 𝟙) * (η * z) + η * (z * d) ≤ ε * z
+      room = solve (algebra ℝ) 5 _ λ ρ. simp (reify, fold-rat ρ) λ a b. lin (a ✕ b) unfold follows in tt

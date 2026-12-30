@@ -1,0 +1,192 @@
+-- The changes that a backward walk leaves at the given arrays are the partial
+-- derivatives of the cell it started from.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from reals.Analysis.Partial use DerivAt, DerivAt-same
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_field
+from reals.Field.CompleteField use 𝟘, 𝟙, ◌*◌, ◌+◌
+from reals.Field.FieldLaws use algebra, fold-rat, one-mul, reify, zero-mul
+from reals.Field.Sum use sum
+from reals.Solver.Linear use over as solve
+from reals.Solver.Poly use alike
+from reals.Solver.Ring use ring
+from Rattle.calculus.specs.Adding use sum-none, sum-pick, sum-same
+from Rattle.calculus.specs.Walk use Cells, Moves, Tables, Walked, balance, follows-from, gradient, paired
+from std.Bool use Bool, cond, false, false≢true, true
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- One at a single cell, and zero elsewhere.
+abbrev pub single : (a c : ℕ) → Cells
+single a c j i = cond (eqb j a) (cond (eqb i c) 𝟙 𝟘) 𝟘
+
+eqb-same : (n : ℕ) → eqb n n ≡ true
+eqb-same n = (eqb-eq-true_iff n n).1 refl
+
+apart : (k n : ℕ) → k <ℕ n → eqb k n ≡ false
+apart k n l = (eqb-eq-false_iff k n).1 (λ (is : k ≡ n). let it : ⊥ = omega only (is, l) in it)
+
+-- The first `count` arrays move at these speeds.
+abbrev pub Moving : (size : ℕ → ℕ) {D : ℝ → Type 0} (value : (k u : ℕ) (t : ℝ) → D t → ℝ) (t : ℝ) (h : D t) (count : ℕ) (how : Cells) → Type 1
+Moving size value t h count how = (j i : ℕ) → j <ℕ count → i <ℕ size j → DerivAt (value j i) t h (how j i)
+
+mod _ (size : ℕ → ℕ) (given : ℕ → Bool) (table : Tables) (speed : Cells) where
+  -- How fast each array moves, from how fast the given ones do.
+  unfoldable pub speeds : (count : ℕ) → Cells
+  speeds zero k u = speed k u
+  speeds (suc n) k u = cond (eqb k n) (cond (given n) (speed n u) (follows-from size given table n (speeds n) u)) (speeds n k u)
+
+  speeds-last : (n u : ℕ) → speeds (suc n) n u ≡ cond (given n) (speed n u) (follows-from size given table n (speeds n) u)
+  unfolding speeds
+  speeds-last n u = ap (λ (it : Bool). cond it (cond (given n) (speed n u) (follows-from size given table n (speeds n) u)) (speeds n n u)) (eqb-same n)
+
+  speeds-before : (n k u : ℕ) → k <ℕ n → speeds (suc n) k u ≡ speeds n k u
+  unfolding speeds
+  speeds-before n k u l = ap (λ (it : Bool). cond it (cond (given n) (speed n u) (follows-from size given table n (speeds n) u)) (speeds n k u)) (apart k n l)
+
+  follow-same : (k : ℕ) (one two : Cells) → ((j i : ℕ) → j <ℕ k → one j i ≡ two j i) → (u : ℕ)
+      → follows-from size given table k one u ≡ follows-from size given table k two u
+  follow-same k one two same u = sum-same _ _ k λ j l. sum-same _ _ (size j) λ i _. ap (λ (it : ℝ). table k j u i * it) (same j i l)
+
+  pub speeds-given : (n k u : ℕ) → k <ℕ n → given k ≡ true → speeds n k u ≡ speed k u
+  speeds-given zero k u l is = absurd (let it : ⊥ = omega only l in it)
+  speeds-given (suc n) k u l is = go (eqb k n) refl (λ m. speeds-given n k u m is)
+    where
+      go : (b : Bool) → eqb k n ≡ b → (k <ℕ n → speeds n k u ≡ speed k u) → speeds (suc n) k u ≡ speed k u
+      go true same _ =
+          let eq : k ≡ n = (eqb-eq-true_iff k n).0 same in
+          subst (λ (m : ℕ). speeds (suc m) k u ≡ speed k u) eq (speeds-last k u ∙ ap (λ (it : Bool). cond it (speed k u) (follows-from size given table k (speeds k) u)) is)
+      go false other before =
+          let far : ¬ (k ≡ n) = (eqb-eq-false_iff k n).0 other in
+          let m : k <ℕ n = omega only (l, far) in
+          speeds-before n k u m ∙ before m
+
+  pub speeds-move : (n : ℕ) → Moves size given table n (speeds n)
+  speeds-move zero k u l is _ = absurd (let it : ⊥ = omega only l in it)
+  speeds-move (suc n) k u l is inside = go (eqb k n) refl (λ m. speeds-move n k u m is inside)
+    where
+      go : (b : Bool) → eqb k n ≡ b → (k <ℕ n → speeds n k u ≡ follows-from size given table k (speeds n) u)
+          → speeds (suc n) k u ≡ follows-from size given table k (speeds (suc n)) u
+      go true same _ =
+          let eq : k ≡ n = (eqb-eq-true_iff k n).0 same in
+          subst (λ (m : ℕ). speeds (suc m) k u ≡ follows-from size given table k (speeds (suc m)) u) eq
+            (speeds-last k u ∙ ap (λ (it : Bool). cond it (speed k u) (follows-from size given table k (speeds k) u)) is
+              ∙ follow-same k _ _ (λ j i m. sym (speeds-before k j i m)) u)
+      go false other before =
+          let far : ¬ (k ≡ n) = (eqb-eq-false_iff k n).0 other in
+          let m : k <ℕ n = omega only (l, far) in
+          speeds-before n k u m ∙ before m ∙ follow-same k _ _ (λ j i p. sym (speeds-before n j i (let it : j <ℕ n = omega only (p, m) in it))) u
+
+  -- ---- Values that move with one number
+
+  mod _ {D : ℝ → Type 0} (value : (k u : ℕ) (t : ℝ) → D t → ℝ) (t : ℝ) (h : D t) where
+    -- The table of a made array gives its derivative.
+    abbrev pub Smooth : ℕ → Type 1
+    Smooth k = (how : Cells) → Moving size value t h k how → (u : ℕ) → u <ℕ size k → DerivAt (value k u) t h (follows-from size given table k how u)
+
+    pub moving : (n : ℕ)
+        → ((k u : ℕ) → k <ℕ n → given k ≡ true → u <ℕ size k → DerivAt (value k u) t h (speed k u))
+        → ((k : ℕ) → k <ℕ n → given k ≡ false → Smooth k)
+        → Moving size value t h n (speeds n)
+    moving zero starts steps j i l _ = absurd (let it : ⊥ = omega only l in it)
+    moving (suc n) starts steps j i l inside =
+        go (eqb j n) refl (moving n (λ k u m. starts k u omega) (λ k m. steps k omega))
+      where
+        go : (b : Bool) → eqb j n ≡ b → Moving size value t h n (speeds n) → DerivAt (value j i) t h (speeds (suc n) j i)
+        go true same before =
+            let eq : j ≡ n = (eqb-eq-true_iff j n).0 same in
+            subst (λ (m : ℕ). DerivAt (value j i) t h (speeds (suc m) j i)) eq
+              (kind (given j) refl (subst (λ (m : ℕ). Moving size value t h m (speeds m)) (sym eq) before))
+          where
+            kind : (b : Bool) → given j ≡ b → Moving size value t h j (speeds j) → DerivAt (value j i) t h (speeds (suc j) j i)
+            kind true is _ =
+                DerivAt-same _ t h _ _ (sym (speeds-last j i ∙ ap (λ (it : Bool). cond it (speed j i) (follows-from size given table j (speeds j) i)) is))
+                  (starts j i l is inside)
+            kind false is past =
+                DerivAt-same _ t h _ _ (sym (speeds-last j i ∙ ap (λ (it : Bool). cond it (speed j i) (follows-from size given table j (speeds j) i)) is))
+                  (steps j l is (speeds j) past i inside)
+        go false other before =
+            let far : ¬ (j ≡ n) = (eqb-eq-false_iff j n).0 other in
+            let m : j <ℕ n = omega only (l, far) in
+            DerivAt-same _ t h _ _ (sym (speeds-before n j i m)) (before j i m inside)
+
+    -- The derivative of cell `c` of array `from` is the sum, over the cells of
+    -- the given arrays, of the change that reached the cell times its speed.
+    pub backward : (from c : ℕ) (new : Cells) → c <ℕ size from
+        → ((k u : ℕ) → k ≤ℕ from → given k ≡ true → u <ℕ size k → DerivAt (value k u) t h (speed k u))
+        → ((k : ℕ) → k ≤ℕ from → given k ≡ false → Smooth k)
+        → Walked size given table (suc from) (single from c) new
+        → DerivAt (value from c) t h (sum (gradient size given new speed) (suc from))
+    backward from c new inside starts steps walked =
+        let how = speeds (suc from) in
+        DerivAt-same _ t h _ _
+          (sym (start how)
+            ∙ sym (balance size given table (suc from) (single from c) new how (speeds-move (suc from)) walked)
+            ∙ sum-same _ _ (suc from) (λ j l. by-kind j l (given j) refl))
+          (moving (suc from) (λ k u l. starts k u omega) (λ k l. steps k omega) from c omega inside)
+      where
+        start : (how : Cells) → sum (paired size (single from c) how) (suc from) ≡ how from c
+        start how =
+            sum-same _ _ (suc from) (λ j _. at-array j (eqb j from))
+              ∙ sum-pick (λ j. sum (λ i. cond (eqb i c) (how j i) 𝟘) (size j)) from (suc from) omega
+              ∙ sum-pick (λ i. how from i) c (size from) inside
+          where
+            none-times : (x : ℝ) → 𝟘 * x ≡ 𝟘
+            none-times = zero-mul
+            at-cell : (j i : ℕ) (b : Bool) → cond b 𝟙 𝟘 * how j i ≡ cond b (how j i) 𝟘
+            at-cell j i true = one-mul _
+            at-cell j i false = zero-mul _
+            at-array : (j : ℕ) (b : Bool)
+                → sum (λ i. cond b (cond (eqb i c) 𝟙 𝟘) 𝟘 * how j i) (size j) ≡ cond b (sum (λ i. cond (eqb i c) (how j i) 𝟘) (size j)) 𝟘
+            at-array j true = sum-same _ _ (size j) (λ i _. at-cell j i (eqb i c))
+            at-array j false = sum-same _ _ (size j) (λ i _. zero-mul _) ∙ sum-none (size j)
+        by-kind : (j : ℕ) → j <ℕ suc from → (b : Bool) → given j ≡ b
+            → gradient size given new (speeds (suc from)) j ≡ gradient size given new speed j
+        by-kind j l true is =
+            ap (λ (it : Bool). cond it (paired size new (speeds (suc from)) j) 𝟘) is
+              ∙ sum-same _ _ (size j) (λ i _. ap (λ (it : ℝ). new j i * it) (speeds-given (suc from) j i l is))
+              ∙ sym (ap (λ (it : Bool). cond it (paired size new speed j) 𝟘) is)
+        by-kind j l false is =
+            ap (λ (it : Bool). cond it (paired size new (speeds (suc from)) j) 𝟘) is
+              ∙ sym (ap (λ (it : Bool). cond it (paired size new speed j) 𝟘) is)
+
+-- When only cell `e` of the given array `a` moves, at speed one, the derivative
+-- is the change that reached that cell: the partial derivative in it.
+pub partial : (size : ℕ → ℕ) (given : ℕ → Bool) (table : Tables) {D : ℝ → Type 0} (value : (k u : ℕ) (t : ℝ) → D t → ℝ) (t : ℝ) (h : D t)
+    (from c a e : ℕ) (new : Cells) → c <ℕ size from → a ≤ℕ from → given a ≡ true → e <ℕ size a
+    → ((k u : ℕ) → k ≤ℕ from → given k ≡ true → u <ℕ size k → DerivAt (value k u) t h (single a e k u))
+    → ((k : ℕ) → k ≤ℕ from → given k ≡ false → Smooth size given table (single a e) value t h k)
+    → Walked size given table (suc from) (single from c) new
+    → DerivAt (value from c) t h (new a e)
+partial size given table value t h from c a e new inside before is within starts steps walked =
+    DerivAt-same _ t h _ _
+      (sum-same _ _ (suc from) (λ j _. at-array j (eqb j a) refl)
+        ∙ sum-pick (λ j. sum (λ i. cond (eqb i e) (new j i) 𝟘) (size j)) a (suc from) omega
+        ∙ sum-pick (λ i. new a i) e (size a) within)
+      (backward size given table (single a e) value t h from c new inside starts steps walked)
+  where
+    drops : (x : ℝ) → x * 𝟘 ≡ 𝟘
+    drops = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+    at-cell : (j i : ℕ) (b : Bool) → new j i * cond b 𝟙 𝟘 ≡ cond b (new j i) 𝟘
+    at-cell j i true = keeps (new j i)
+      where
+        keeps : (x : ℝ) → x * 𝟙 ≡ x
+        keeps = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+    at-cell j i false = drops (new j i)
+    both : (b : Bool) (x : ℝ) → x ≡ 𝟘 → cond b x 𝟘 ≡ 𝟘
+    both true x is = is
+    both false x is = refl
+    at-array : (j : ℕ) (b : Bool) → eqb j a ≡ b
+        → cond (given j) (sum (λ i. new j i * cond (eqb j a) (cond (eqb i e) 𝟙 𝟘) 𝟘) (size j)) 𝟘
+          ≡ cond (eqb j a) (sum (λ i. cond (eqb i e) (new j i) 𝟘) (size j)) 𝟘
+    at-array j true same =
+        let eq : j ≡ a = (eqb-eq-true_iff j a).0 same in
+        ap (λ (it : Bool). cond it (sum (λ i. new j i * cond (eqb j a) (cond (eqb i e) 𝟙 𝟘) 𝟘) (size j)) 𝟘) (ap given eq ∙ is)
+          ∙ ap (λ (it : Bool). sum (λ i. new j i * cond it (cond (eqb i e) 𝟙 𝟘) 𝟘) (size j)) same
+          ∙ sum-same _ _ (size j) (λ i _. at-cell j i (eqb i e))
+          ∙ sym (ap (λ (it : Bool). cond it (sum (λ i. cond (eqb i e) (new j i) 𝟘) (size j)) 𝟘) same)
+    at-array j false other =
+        both (given j) _
+          (sum-same _ _ (size j) (λ i _. ap (λ (it : Bool). new j i * cond it (cond (eqb i e) 𝟙 𝟘) 𝟘) other ∙ drops (new j i)) ∙ sum-none (size j))
+          ∙ sym (ap (λ (it : Bool). cond it (sum (λ i. cond (eqb i e) (new j i) 𝟘) (size j)) 𝟘) other)

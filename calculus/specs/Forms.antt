@@ -1,0 +1,136 @@
+-- A matrix between two vectors, and how that moves with the matrix.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌ as ◌<ℕ◌
+from Rattle.calculus.specs.Adding use sum-by, sum-deriv, sum-same, sum-swap
+from Rattle.calculus.specs.Cells use alike-deriv, straight
+from Rattle.calculus.specs.Grid use turn
+from Rattle.calculus.specs.Limits use Close, vanishing
+from Rattle.calculus.specs.Matrix use Matrix, less
+from reals.Analysis.Partial use DerivAt, DerivAt-mul, DerivAt-same, Near, Near-and, Near-map
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_field
+from reals.Field.CompleteField use abs, neg, rat, ½, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤±◌, ◌≤◌
+from reals.Field.FieldLaws use algebra, fold-rat, mul_comm, reify, ≤_refl
+from reals.Field.Size use part, ≤±-abs, ≤±-add, ≤±-mul, ≤±_more
+from reals.Field.Sum use sum, sum-add, sum-scale
+use reals.Rational.Rat as Q
+from reals.Solver.Linear use lin, over as solve, ◌&◌, ◌✕◌
+use reals.Solver.Order as Ord
+from reals.Solver.Poly use alike, follows
+from reals.Solver.Ring use ring
+from std.Logic use ∥∥₁_elim, ∥∥₁_prop
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub dot : (n : ℕ) (a b : ℕ → ℝ) → ℝ
+dot n a b = sum (λ k. a k * b k) n
+
+unfoldable pub form : (m n : ℕ) (x : Matrix) (a b : ℕ → ℝ) → ℝ
+form m n x a b = sum (λ r. sum (λ c. a r * x r c * b c) n) m
+
+pub form-is : (m n : ℕ) (x : Matrix) (a b : ℕ → ℝ) → form m n x a b ≡ sum (λ r. sum (λ c. a r * x r c * b c) n) m
+unfolding form
+form-is m n x a b = refl
+
+pub form-turn : (m n : ℕ) (x : Matrix) (a b : ℕ → ℝ) → form m n x a b ≡ form n m (turn x) b a
+unfolding form
+form-turn m n x a b = sum-swap (λ r c. a r * x r c * b c) m n ∙ sum-same _ _ n (λ c _. sum-same _ _ m (λ r _. go (a r) (x r c) (b c)))
+  where
+    go : (a x b : ℝ) → a * x * b ≡ b * x * a
+    go = solve (algebra ℝ) 3 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+
+pub form-less : (m n : ℕ) (x y : Matrix) (a b : ℕ → ℝ) → form m n (less x y) a b ≡ form m n x a b - form m n y a b
+unfolding form
+form-less m n x y a b =
+    sum-same _ _ m (λ r _. sum-same _ _ n (λ c _. go (a r) (x r c) (y r c) (b c)) ∙ sum-add (λ c. a r * x r c * b c) (λ c. neg 𝟙 * (a r * y r c * b c)) n
+        ∙ ap (λ (z : ℝ). sum (λ c. a r * x r c * b c) n + z) (sum-scale (neg 𝟙) (λ c. a r * y r c * b c) n))
+      ∙ sum-add (λ r. sum (λ c. a r * x r c * b c) n) (λ r. neg 𝟙 * sum (λ c. a r * y r c * b c) n) m
+      ∙ ap (λ (z : ℝ). sum (λ r. sum (λ c. a r * x r c * b c) n) m + z) (sum-scale (neg 𝟙) (λ r. sum (λ c. a r * y r c * b c) n) m)
+      ∙ back _ _
+  where
+    go : (a x y b : ℝ) → a * (x - y) * b ≡ a * x * b + neg 𝟙 * (a * y * b)
+    go = solve (algebra ℝ) 4 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+    back : (p q : ℝ) → p + neg 𝟙 * q ≡ p - q
+    back = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+-- Where the matrix takes `b` to `s` times `z`.
+pub form-right : (m n : ℕ) (x : Matrix) (a b z : ℕ → ℝ) (s : ℝ) → ((r : ℕ) → r <ℕ m → sum (λ c. x r c * b c) n ≡ s * z r)
+    → form m n x a b ≡ s * dot m a z
+unfolding form
+form-right m n x a b z s is =
+    sum-same _ _ m (λ r l.
+      sum-same _ _ n (λ c _. first (a r) (x r c) (b c)) ∙ sum-scale (a r) (λ c. x r c * b c) n ∙ ap (λ (w : ℝ). a r * w) (is r l) ∙ then (a r) s (z r))
+      ∙ sum-scale s (λ r. a r * z r) m
+  where
+    first : (a x b : ℝ) → a * x * b ≡ a * (x * b)
+    first = solve (algebra ℝ) 3 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+    then : (a s z : ℝ) → a * (s * z) ≡ s * (a * z)
+    then = solve (algebra ℝ) 3 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+
+pub form-left : (m n : ℕ) (x : Matrix) (a b z : ℕ → ℝ) (s : ℝ) → ((c : ℕ) → c <ℕ n → sum (λ r. x r c * a r) m ≡ s * z c)
+    → form m n x a b ≡ s * dot n b z
+form-left m n x a b z s is = form-turn m n x a b ∙ form-right n m (turn x) b a z s is
+
+mod _ {D : ℝ → Type 0} (t : ℝ) (h : D t) where
+  pub close-add : (f g : (s : ℝ) → D s → ℝ) → Close t h f → Close t h g → Close t h (λ s k. f s k + g s k)
+  close-add f g cf cg ε p = ∥∥₁_elim (part (𝟙 + 𝟙) ε p) ∥∥₁_prop λ (η, q, fits).
+      Near-map t _ _ (λ s k (a, b). subst (λ (it : ℝ). it ≤± rat ε) (go _ _ _ _) (≤±_more _ _ _ (≤±-add _ _ _ _ a b) (room _ _ fits)))
+        (Near-and t _ _ (cf η q) (cg η q))
+    where
+      go : (a b c d : ℝ) → a - b + (c - d) ≡ a + c - (b + d)
+      go = solve (algebra ℝ) 4 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+      room : (η ε : ℝ) → (𝟙 + 𝟙) * η ≤ ε → η + η ≤ ε
+      room = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) λ a. lin a unfold follows in tt
+
+  pub close-scale : (i : ℝ) (w : (s : ℝ) → D s → ℝ) → Close t h w → Close t h (λ s k. i * w s k)
+  close-scale i w close ε p = ∥∥₁_elim (part (abs i) ε p) ∥∥₁_prop λ (η, q, fits).
+      Near-map t _ _ (λ s k near. subst (λ (it : ℝ). it ≤± rat ε) (out _ _ _) (≤±_more _ _ _ (≤±-mul _ _ _ _ (≤±-abs i) near) fits)) (close η q)
+    where
+      out : (i a b : ℝ) → i * (a - b) ≡ i * a - i * b
+      out = solve (algebra ℝ) 3 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+
+  pub close-still : (v : ℝ) → Close t h (λ s (k : D s). v)
+  close-still v ε p = ∥∥₁_elim (part 𝟘 ε p) ∥∥₁_prop λ (η, q, fits).
+      ∣ (η, q, λ s k _. subst (λ (it : ℝ). it ≤± rat ε) (go v _) (≤±_more _ _ _ (≤±-mul _ _ _ _ (zero-size) (≤±-abs (rat η))) (room _ _ _ fits))) ∣₁
+    where
+      go : (v e : ℝ) → 𝟘 * e ≡ v - v
+      go = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+      zero-size : 𝟘 {R = ℝ} ≤± 𝟘
+      zero-size = subst (λ (it : ℝ). 𝟘 ≤± it) (abs-zero) (≤±-abs 𝟘)
+        where
+          abs-zero : abs (𝟘 {R = ℝ}) ≡ 𝟘
+          abs-zero = Ord.abs_of_nonneg (algebra ℝ) 𝟘 (≤_refl _)
+      room : (a e ε : ℝ) → 𝟘 * e ≤ ε → 𝟘 * a ≤ ε
+      room = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) λ l. lin l unfold follows in tt
+
+  pub close-sum : (f : ℕ → (s : ℝ) → D s → ℝ) (n : ℕ) → ((i : ℕ) → i <ℕ n → Close t h (f i)) → Close t h (λ s k. sum (λ i. f i s k) n)
+  unfolding sum
+  close-sum f zero each = close-still 𝟘
+  close-sum f (suc n) each = close-add (λ s k. sum (λ i. f i s k) n) (f n) (close-sum f n λ i l. each i omega) (each n omega)
+
+  pub close-dot : (n : ℕ) (a : ℕ → ℝ) (b : ℕ → (s : ℝ) → D s → ℝ) → ((i : ℕ) → i <ℕ n → Close t h (b i)) → Close t h (λ s k. dot n a (λ i. b i s k))
+  close-dot n a b each = close-sum (λ i s k. a i * b i s k) n λ i l. close-scale (a i) (b i) (each i l)
+
+  -- The change of a matrix between a fixed vector and one that only comes close.
+  pub form-deriv : (m n : ℕ) (X : (r c : ℕ) (s : ℝ) → D s → ℝ) (dX : Matrix) → ((r c : ℕ) → r <ℕ m → c <ℕ n → DerivAt (X r c) t h (dX r c))
+      → (a : ℕ → ℝ) (b : ℕ → (s : ℝ) → D s → ℝ) → ((c : ℕ) → c <ℕ n → Close t h (b c))
+      → DerivAt (λ s k. form m n (less (λ r c. X r c s k) (λ r c. X r c t h)) a (λ c. b c s k)) t h (form m n dX a (λ c. b c t h))
+  unfolding form
+  form-deriv m n X dX moves a b close =
+      sum-deriv (λ r s k. sum (λ c. a r * (X r c s k - X r c t h) * b c s k) n) (λ r. sum (λ c. a r * dX r c * b c t h) n) t h m λ r lr.
+        sum-deriv (λ c s k. a r * (X r c s k - X r c t h) * b c s k) (λ c. a r * dX r c * b c t h) t h n λ c lc.
+          DerivAt-same _ t h _ _ (mul_comm _ _)
+            (alike-deriv (λ s k. b c s k * (a r * (X r c s k - X r c t h))) _ t h _ (λ s k. mul_comm _ _)
+              (vanishing t h (b c) (λ s k. a r * (X r c s k - X r c t h)) (a r * dX r c) (close c lc) (nil _ _) (shifted (a r) (X r c) (dX r c) (moves r c lr lc))))
+    where
+      nil : (a x : ℝ) → a * (x - x) ≡ 𝟘
+      nil = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+      shifted : (v : ℝ) (f : (s : ℝ) → D s → ℝ) (d : ℝ) → DerivAt f t h d → DerivAt (λ s k. v * (f s k - f t h)) t h (v * d)
+      shifted v f d m ε p = ∥∥₁_elim (part (abs v) ε p) ∥∥₁_prop λ (η, q, fits).
+          Near-map t _ _
+            (λ s k near. subst (λ (it : ℝ). it ≤± rat ε * abs (s - t)) (out _ _ _ _ _)
+              (≤±_more _ _ _ (≤±-mul _ _ _ _ (≤±-abs v) near) (grow _ _ _ _ (Ord.abs_nonneg (algebra ℝ) (s - t)) fits))) (m η q)
+        where
+          out : (i a b z d : ℝ) → i * (a - b - z * d) ≡ i * (a - b) - i * (b - b) - z * (i * d)
+          out = solve (algebra ℝ) 5 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+          grow : (i η z ε : ℝ) → 𝟘 ≤ z → i * η ≤ ε → i * (η * z) ≤ ε * z
+          grow = solve (algebra ℝ) 4 _ λ ρ. simp (reify, fold-rat ρ) λ a b. lin (a ✕ b) unfold follows in tt

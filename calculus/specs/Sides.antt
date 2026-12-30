@@ -1,0 +1,96 @@
+-- Finite floats and the real numbers they stand for are on the same side of
+-- each other, and the library's slopes of two cells are the formulas of that side.
+
+from Rattle.calculus.specs.Formula use Side, above, below, calc, level, side, slope_left, slope_right
+from Rattle.kernels.specs use none, number
+from Rattle.kernels.types use Add, AtMost, Binary, Div, Equal, Less, Max, Min, Mul, Sub
+use Rattle.slopes.specs as slopes
+from RattleFloats.Proofs.Compare use lt_iff
+from RattleFloats.Rounds use real
+from RattleFloats.Support.Numbers use T
+from RattleFloats.Value use IsFinite, val
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, fin, inf, is_nan, nan
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use ◌<◌
+from reals.Field.FieldLaws use <_irrefl, <_trans, rat-lt
+from std.Bool use Bool, cond, false, false≢true, true, ◌||◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Two real numbers with the left one on this side of the right one.
+abbrev pub Apart : Side → (a b : ℝ) → Type 0
+Apart above a b = b < a
+Apart below a b = a < b
+Apart level a b = (¬ (a < b)) × (¬ (b < a))
+
+not-both : (a b : Float) → IsFinite a → IsFinite b → lt b a ≡ true → lt a b ≡ true → ⊥
+not-both a b h k p q =
+    <_irrefl (real a) (<_trans _ _ _ ((rat-lt ℝ _ _).0 ((lt_iff a b h k).0 (subst T (sym q) tt))) ((rat-lt ℝ _ _).0 ((lt_iff b a k h).0 (subst T (sym p) tt))))
+
+is-true : (b : Bool) → T b → b ≡ true
+is-true true _ = refl
+is-true false never = absurd never
+
+pub apart : (a b : Float) → IsFinite a → IsFinite b → Apart (side a b) (real a) (real b)
+apart a b h k = go (lt b a) (lt a b) refl refl
+  where
+    go : (p q : Bool) → lt b a ≡ p → lt a b ≡ q → Apart (cond p above (cond q below level)) (real a) (real b)
+    go true _ is _ = (rat-lt ℝ _ _).0 ((lt_iff b a k h).0 (subst T (sym is) tt))
+    go false true _ is = (rat-lt ℝ _ _).0 ((lt_iff a b h k).0 (subst T (sym is) tt))
+    go false false p q =
+        ( λ it. false≢true (sym q ∙ is-true (lt a b) ((lt_iff a b h k).1 ((rat-lt ℝ _ _).1 it)))
+        , λ it. false≢true (sym p ∙ is-true (lt b a) ((lt_iff b a k h).1 ((rat-lt ℝ _ _).1 it))) )
+
+no-nan : (b : Float) → IsFinite b → is_nan b ≡ false
+no-nan (nan _ _ _) h = absurd h
+no-nan (inf _) h = absurd h
+no-nan (fin _ _ _) h = refl
+
+-- ---- The library computes these formulas, step for step.
+
+pub code-left : (op : Binary) (a b y g : Float) → IsFinite a → IsFinite b
+    → slopes.slope_left op a b g ≡ calc a b y g (slope_left op (side a b))
+code-left Add a b y g h k = refl
+code-left Sub a b y g h k = refl
+code-left Mul a b y g h k = refl
+code-left Div a b y g h k = refl
+code-left Max a b y g h k = ap (λ (it : Bool). cond (lt b a || it) (number g) none) (no-nan b k) ∙ go (lt b a) (lt a b)
+  where
+    go : (p q : Bool) → cond (p || false) (number g) none ≡ calc a b y g (slope_left Max (cond p above (cond q below level)))
+    go true _ = refl
+    go false true = refl
+    go false false = refl
+code-left Min a b y g h k = ap (λ (it : Bool). cond (lt a b || it) (number g) none) (no-nan b k) ∙ go (lt b a) (lt a b) (not-both a b h k)
+  where
+    go : (p q : Bool) → (p ≡ true → q ≡ true → ⊥) → cond (q || false) (number g) none ≡ calc a b y g (slope_left Min (cond p above (cond q below level)))
+    go true true never = absurd (never refl refl)
+    go true false _ = refl
+    go false true _ = refl
+    go false false _ = refl
+code-left Less a b y g h k = refl
+code-left AtMost a b y g h k = refl
+code-left Equal a b y g h k = refl
+
+pub code-right : (op : Binary) (a b y g : Float) → IsFinite a → IsFinite b
+    → slopes.slope_right op a b y g ≡ calc a b y g (slope_right op (side a b))
+code-right Add a b y g h k = refl
+code-right Sub a b y g h k = refl
+code-right Mul a b y g h k = refl
+code-right Div a b y g h k = refl
+code-right Max a b y g h k = ap (λ (it : Bool). cond (lt b a || it) none (number g)) (no-nan b k) ∙ go (lt b a) (lt a b)
+  where
+    go : (p q : Bool) → cond (p || false) none (number g) ≡ calc a b y g (slope_right Max (cond p above (cond q below level)))
+    go true _ = refl
+    go false true = refl
+    go false false = refl
+code-right Min a b y g h k = ap (λ (it : Bool). cond (lt a b || it) none (number g)) (no-nan b k) ∙ go (lt b a) (lt a b) (not-both a b h k)
+  where
+    go : (p q : Bool) → (p ≡ true → q ≡ true → ⊥) → cond (q || false) none (number g) ≡ calc a b y g (slope_right Min (cond p above (cond q below level)))
+    go true true never = absurd (never refl refl)
+    go true false _ = refl
+    go false true _ = refl
+    go false false _ = refl
+code-right Less a b y g h k = refl
+code-right AtMost a b y g h k = refl
+code-right Equal a b y g h k = refl

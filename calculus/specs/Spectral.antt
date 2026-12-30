@@ -1,0 +1,89 @@
+-- The slopes of singular values and vectors, and of eigenvalues and
+-- eigenvectors. The vectors only have to come close to their values at the
+-- point. That they have derivatives there follows.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌ as ◌<ℕ◌
+from Rattle.calculus.specs.Adding use sum-by, sum-deriv, sum-none, sum-pick, sum-same, sum-swap
+from Rattle.calculus.specs.Cells use alike-deriv, straight
+from Rattle.calculus.specs.Dividing use dividing
+from Rattle.calculus.specs.Forms use close-add, close-dot, close-scale, close-still, close-sum, dot, form, form-deriv, form-is, form-left, form-less, form-right, form-turn
+from Rattle.calculus.specs.Grid use turn
+from Rattle.calculus.specs.Limits use Close, vanishing
+from Rattle.calculus.specs.Matrix use Matrix, less, unit
+from Rattle.calculus.specs.Tables use cond-times, drops
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from reals.Analysis.Partial use DerivAt, DerivAt-add, DerivAt-continuous, DerivAt-mul, DerivAt-same
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_field
+from reals.Field.CompleteField use inv, neg, 𝟘, 𝟙, whole, ◌#◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from reals.Field.FieldLaws use algebra, fold-rat, mul-inv, mul_comm, reify, zero-mul
+from reals.Field.Strict use apart_of_mul_apart, whole-suc-pos
+from reals.Field.Sum use sum, sum-add, sum-scale
+from reals.Solver.Linear use lin, multiple, of_≡, over as solve, to_≡, ◌&◌
+from reals.Solver.Poly use alike, follows, var, ⊖, ◌⊗◌
+from reals.Solver.Ring use ring
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- `x` takes `v` to `s` times `u`, and turned over it takes `u` to `s` times `v`.
+-- Both have length one.
+abbrev pub Paired : (m n : ℕ) (x : Matrix) (u v : ℕ → ℝ) (s : ℝ) → Type 1
+Paired m n x u v s =
+    ((r : ℕ) → r <ℕ m → sum (λ c. x r c * v c) n ≡ s * u r)
+      × ((c : ℕ) → c <ℕ n → sum (λ r. x r c * u r) m ≡ s * v c)
+      × (dot m u u ≡ 𝟙) × (dot n v v ≡ 𝟙)
+
+pub dot-turn : (n : ℕ) (a b : ℕ → ℝ) → dot n a b ≡ dot n b a
+dot-turn n a b = sum-same _ _ n λ k _. mul_comm _ _
+
+mod _ {D : ℝ → Type 0} (t : ℝ) (h : D t) where
+  pub still : (v : ℝ) → DerivAt (λ s (k : D s). v) t h 𝟘
+  still v = straight _ t h _ λ s k. go v s t
+    where
+      go : (v s t : ℝ) → v - v ≡ (s - t) * 𝟘
+      go = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+  mod _ (m n : ℕ) (X : (r c : ℕ) (s : ℝ) → D s → ℝ) (dX : Matrix) (moves : (r c : ℕ) → r <ℕ m → c <ℕ n → DerivAt (X r c) t h (dX r c)) where
+    -- How far the matrix has gone from its value at the point.
+    abbrev gone : (s : ℝ) → D s → Matrix
+    gone s k = less (λ r c. X r c s k) (λ r c. X r c t h)
+
+    -- The slope of a singular value: what its two vectors make of the matrix's.
+    -- For an eigenvalue of a symmetric matrix both vectors are the same.
+    pub value-deriv : (u v : ℕ → (s : ℝ) → D s → ℝ) (σ : (s : ℝ) → D s → ℝ)
+        → ((s : ℝ) (k : D s) → Paired m n (λ r c. X r c s k) (λ r. u r s k) (λ c. v c s k) (σ s k))
+        → ((r : ℕ) → r <ℕ m → Close t h (u r)) → ((c : ℕ) → c <ℕ n → Close t h (v c))
+        → DerivAt σ t h (form m n dX (λ r. u r t h) (λ c. v c t h))
+    value-deriv u v σ each close-u close-v =
+        let u₀ : ℕ → ℝ = λ r. u r t h in
+        let v₀ : ℕ → ℝ = λ c. v c t h in
+        let two : dot m u₀ u₀ + dot n v₀ v₀ ≡ 𝟙 + 𝟙 = ap₂ ◌+◌ (each t h).2 (each t h).3 in
+        DerivAt-same _ t h _ _ (ap (λ (z : ℝ). inv _ (far _ two) * (form m n dX u₀ v₀ + z)) (sym (form-turn m n dX u₀ v₀)) ∙ halve _ _ _ two (mul-inv _ (far _ two)))
+          (dividing t h σ (λ s k. dot m u₀ (λ r. u r s k) + dot n v₀ (λ c. v c s k))
+            (λ s k. form m n (gone s k) u₀ (λ c. v c s k) + form n m (turn (gone s k)) v₀ (λ r. u r s k))
+            (form m n dX u₀ v₀ + form n m (turn dX) v₀ u₀) (far _ two)
+            (close-add t h _ _ (close-dot t h m u₀ u close-u) (close-dot t h n v₀ v close-v))
+            (λ s k. sum-up (σ s k) (σ t h) _ _
+              (form-less m n (λ r c. X r c s k) (λ r c. X r c t h) u₀ (λ c. v c s k)
+                ∙ ap₂ ◌-◌ (form-right m n (λ r c. X r c s k) u₀ (λ c. v c s k) (λ r. u r s k) (σ s k) (each s k).0)
+                    (form-left m n (λ r c. X r c t h) u₀ (λ c. v c s k) v₀ (σ t h) (each t h).1 ∙ ap (λ (z : ℝ). σ t h * z) (dot-turn n (λ c. v c s k) v₀)))
+              (form-less n m (turn (λ r c. X r c s k)) (turn (λ r c. X r c t h)) v₀ (λ r. u r s k)
+                ∙ ap₂ ◌-◌ (form-right n m (turn (λ r c. X r c s k)) v₀ (λ r. u r s k) (λ c. v c s k) (σ s k) (each s k).1)
+                    (form-left n m (turn (λ r c. X r c t h)) v₀ (λ r. u r s k) u₀ (σ t h) (each t h).0 ∙ ap (λ (z : ℝ). σ t h * z) (dot-turn m (λ r. u r s k) u₀))))
+            (DerivAt-add _ _ t h _ _
+              (form-deriv t h m n X dX moves u₀ v close-v)
+              (form-deriv t h n m (λ c r. X r c) (turn dX) (λ c r lc lr. moves r c lr lc) v₀ u close-u)))
+      where
+        far : (w : ℝ) → w ≡ 𝟙 + 𝟙 → w # 𝟘
+        far w is = subst (λ (z : ℝ). z # 𝟘) (two-is 𝟘 ∙ sym is) (inr (whole-suc-pos ℝ 1))
+          where
+            two-is : (x : ℝ) → whole 2 ≡ 𝟙 {R = ℝ} + 𝟙
+            two-is = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+        halve : (i a w : ℝ) → w ≡ 𝟙 + 𝟙 → w * i ≡ 𝟙 → i * (a + a) ≡ a
+        halve = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) λ a b. to_≡ (lin (multiple (var 1) (of_≡ b) & multiple (⊖ (var 1 ⊗ var 0)) (of_≡ a)) unfold follows in tt)
+        sum-up : (p q a b : ℝ) {e f : ℝ} → e ≡ p * a - q * b → f ≡ p * b - q * a → (p - q) * (a + b) ≡ e + f
+        sum-up p q a b is js = go p q a b ∙ sym (ap₂ ◌+◌ is js)
+          where
+            go : (p q a b : ℝ) → (p - q) * (a + b) ≡ p * a - q * b + (p * b - q * a)
+            go = solve (algebra ℝ) 4 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)

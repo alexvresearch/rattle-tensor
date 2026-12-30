@@ -1,0 +1,189 @@
+-- Where a matrix has an inverse, the inverse moves with it: it stays bounded
+-- near the point, so it comes close to its value there, so it has a derivative.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌ as ◌<ℕ◌
+from Rattle.calculus.specs.Adding use sum-by, sum-deriv, sum-none, sum-pick, sum-same, sum-swap
+from Rattle.calculus.specs.Cells use alike-deriv, straight
+from Rattle.calculus.specs.Limits use Close, all-near, vanishing
+from Rattle.calculus.specs.Matrix use Inverse, Matrix, inverse-gap, less, mul, mul-is
+from native.Bool use eqb
+from reals.Analysis.Partial use DerivAt, DerivAt-add, DerivAt-continuous, DerivAt-mul, DerivAt-same, Near, Near-map
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_field
+from reals.Field.CompleteField use abs, neg, rat, 𝟘, 𝟙, ½, whole, ◌*◌, ◌+◌, ◌-◌, ◌≤±◌, ◌≤◌
+from reals.Field.FieldLaws use algebra, fold-rat, rat-pos, rat_mono, reify, zero-mul, ≤_of_<, ≤_refl
+from reals.Field.Size use abs-≤, part, ≤±-abs, ≤±-mul, ≤±-neg, ≤±_more
+from reals.Field.Sum use sum, sum-add, sum-scale, sum_mono, sum_nonneg, ≤±-sum
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use ℚ, ◌//◌, ◌<◌ as ◌<ℚ◌
+from reals.Rational.RatFacts use smaller, unit_fraction-pos
+from reals.Solver.Linear use lin, multiple, of_≡, over as solve, to_≡, ◌&◌, ◌✕◌
+use reals.Solver.Order as Ord
+from reals.Solver.Poly use alike, follows, var
+from reals.Solver.Ring use ring
+from std.Bool use Bool, cond, false, true
+from std.Logic use ∥∥₁_elim, ∥∥₁_prop
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abs₀ : (x : ℝ) → 𝟘 ≤ abs x
+abs₀ = Ord.abs_nonneg (algebra ℝ)
+
+-- One term is at most the sum, when no term is negative.
+term-≤ : (f : ℕ → ℝ) (n k : ℕ) → ((i : ℕ) → 𝟘 ≤ f i) → k <ℕ n → f k ≤ sum f n
+term-≤ f n k above inside = subst (λ (x : ℝ). x ≤ sum f n) (sum-pick f k n inside) (sum_mono _ _ n λ i _. go (eqb i k) i)
+  where
+    go : (b : Bool) (i : ℕ) → cond b (f i) 𝟘 ≤ f i
+    go true i = ≤_refl _
+    go false i = above i
+
+mod _ (n : ℕ) where
+  abbrev row : Matrix → ℕ → ℝ
+  row a r = sum (λ c. abs (a r c)) n
+
+  abbrev column : Matrix → ℕ → ℝ
+  column a c = sum (λ r. abs (a r c)) n
+
+  abbrev big : Matrix → ℝ
+  big a = sum (row a) n
+
+  row₀ : (a : Matrix) (r : ℕ) → 𝟘 ≤ row a r
+  row₀ a r = sum_nonneg _ n λ c _. abs₀ _
+
+  column₀ : (a : Matrix) (c : ℕ) → 𝟘 ≤ column a c
+  column₀ a c = sum_nonneg _ n λ r _. abs₀ _
+
+  big₀ : (a : Matrix) → 𝟘 ≤ big a
+  big₀ a = sum_nonneg _ n λ r _. row₀ a r
+
+  columns : (a : Matrix) → sum (column a) n ≡ big a
+  columns a = sum-swap (λ c r. abs (a r c)) n n
+
+  -- The inverses of two matrices whose cells differ by at most `η`.
+  gap : (x y a b : Matrix) (η : ℝ) → Inverse n x y → Inverse n a b
+      → ((r c : ℕ) → r <ℕ n → c <ℕ n → x r c - a r c ≤± η)
+      → (r c : ℕ) → r <ℕ n → c <ℕ n → y r c - b r c ≤± row y r * (η * column b c)
+  gap x y a b η xy ab near r c lr lc =
+      subst (λ (it : ℝ). it ≤± row y r * (η * column b c)) (turn _ _ _ (inverse-gap n x y a b xy ab r c lr lc))
+        (≤±-neg _ _
+          (subst (λ (it : ℝ). it ≤± row y r * (η * column b c)) (sym (mul-is n y (mul n (less x a) b) r c))
+            (subst (λ (it : ℝ). sum (λ m. y r m * mul n (less x a) b m c) n ≤± it) (sum-by (η * column b c) (λ m. abs (y r m)) n)
+              (≤±-sum _ _ n λ m l. ≤±-mul _ _ _ _ (≤±-abs (y r m))
+                (subst (λ (it : ℝ). it ≤± η * column b c) (sym (mul-is n (less x a) b m c))
+                  (subst (λ (it : ℝ). sum (λ j. less x a m j * b j c) n ≤± it) (sum-scale η (λ j. abs (b j c)) n)
+                    (≤±-sum _ _ n λ j k. ≤±-mul _ _ _ _ (near m j l k) (≤±-abs (b j c)))))))))
+    where
+      turn : (g u v : ℝ) → g ≡ u - v → neg g ≡ v - u
+      turn = solve (algebra ℝ) 3 _ λ ρ. simp reify λ e. to_≡ (lin (of_≡ e) unfold follows in tt)
+
+  -- All of the second inverse is at most what this says, in terms of itself.
+  grown : (x y a b : Matrix) (η : ℝ) → Inverse n x y → Inverse n a b
+      → ((r c : ℕ) → r <ℕ n → c <ℕ n → x r c - a r c ≤± η)
+      → big y ≤ big b + big y * (η * big b)
+  grown x y a b η xy ab near =
+      subst (λ (it : ℝ). big y ≤ it)
+        (sum-add (row b) (λ r. row y r * (η * big b)) n ∙ ap (λ (it : ℝ). big b + it) (sum-by (η * big b) (row y) n))
+        (sum_mono _ _ n λ r lr.
+          subst (λ (it : ℝ). row y r ≤ it)
+            (sum-add (λ c. abs (b r c)) (λ c. row y r * (η * column b c)) n
+              ∙ ap (λ (it : ℝ). row b r + it)
+                  (sum-scale (row y r) (λ c. η * column b c) n ∙ ap (λ (it : ℝ). row y r * it) (sum-scale η (column b) n ∙ ap (λ (it : ℝ). η * it) (columns b))))
+            (sum_mono _ _ n λ c lc. abs-≤ _ _ (move _ _ _ _ (≤±-abs (b r c)) (gap x y a b η xy ab near r c lr lc))))
+    where
+      move : (u v w z : ℝ) → v ≤± w → u - v ≤± z → u ≤± w + z
+      move = solve (algebra ℝ) 4 _ λ ρ. simp reify λ p q. let all = p.0 & p.1 & q.0 & q.1 in (lin all unfold follows in tt, lin all unfold follows in tt)
+
+  halved : (S T η : ℝ) → 𝟘 ≤ S → S ≤ T + S * (η * T) → T * η ≤ ½ → S ≤ whole 2 * T
+  halved = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) λ s g e. lin (g & s ✕ e) unfold follows in tt
+
+  -- ---- Matrices that move
+
+  mod _ {D : ℝ → Type 0} (X Y : (r c : ℕ) (s : ℝ) → D s → ℝ) (t : ℝ) (h : D t)
+      (inverse : (s : ℝ) (e : D s) → Inverse n (λ r c. X r c s e) (λ r c. Y r c s e))
+      (dX : Matrix) (moves : (r c : ℕ) → r <ℕ n → c <ℕ n → DerivAt (X r c) t h (dX r c)) where
+    abbrev now : Matrix
+    now r c = Y r c t h
+
+    near-all : (η : ℚ) → Q.𝟘 <ℚ η → Near t λ s (e : D s). (r : ℕ) → r <ℕ n → (c : ℕ) → c <ℕ n → X r c s e - X r c t h ≤± rat η
+    near-all η p =
+        all-near t h (λ r s e. (c : ℕ) → c <ℕ n → X r c s e - X r c t h ≤± rat η) n λ r lr.
+          all-near t h (λ c s e. X r c s e - X r c t h ≤± rat η) n λ c lc.
+            DerivAt-continuous (X r c) t h (dX r c) (moves r c lr lc) η p
+
+    pub inverse-close : (r c : ℕ) → r <ℕ n → c <ℕ n → Close t h (Y r c)
+    inverse-close r c lr lc ε p =
+        ∥∥₁_elim (part (big now) (1 // 2) (unit_fraction-pos 1)) ∥∥₁_prop λ (η₁, p₁, fits₁).
+          ∥∥₁_elim (part (whole 2 * big now * big now) ε p) ∥∥₁_prop λ (η₂, p₂, fits₂).
+            let (η, q, to₁, to₂) = smaller η₁ η₂ p₁ p₂ in
+            Near-map t _ _
+              (λ s e near.
+                let y : Matrix = λ i j. Y i j s e in
+                let x : Matrix = λ i j. X i j s e in
+                let a : Matrix = λ i j. X i j t h in
+                let η₀ = ≤_of_< _ _ (rat-pos ℝ η q) in
+                let small = under (big now) (rat η) (rat η₁) _ (big₀ now) (rat_mono ℝ _ _ to₁) fits₁ in
+                let bound = halved (big y) (big now) (rat η) (big₀ y) (grown x y a now (rat η) (inverse s e) (inverse t h) (λ i j li lj. near i li j lj)) small in
+                ≤±_more _ _ _ (gap x y a now (rat η) (inverse s e) (inverse t h) (λ i j li lj. near i li j lj) r c lr lc)
+                  (fits (row y r) (big y) (column now c) (big now) (rat η) (rat η₂) (rat ε)
+                    (row₀ y r) (term-≤ (row y) n r (row₀ y) lr) bound
+                    (column₀ now c) (subst (λ (it : ℝ). column now c ≤ it) (columns now) (term-≤ (column now) n c (column₀ now) lc))
+                    η₀ (rat_mono ℝ _ _ to₂) (big₀ now) fits₂))
+              (near-all η q)
+      where
+        under : (T η η₁ m : ℝ) → 𝟘 ≤ T → η ≤ η₁ → T * η₁ ≤ m → T * η ≤ m
+        under = solve (algebra ℝ) 4 _ λ ρ. simp (reify, fold-rat ρ) λ a b d. lin (a ✕ b & d) unfold follows in tt
+        fits : (r S c T η η₂ ε : ℝ) → 𝟘 ≤ r → r ≤ S → S ≤ whole 2 * T → 𝟘 ≤ c → c ≤ T → 𝟘 ≤ η → η ≤ η₂ → 𝟘 ≤ T
+            → whole 2 * T * T * η₂ ≤ ε → r * (η * c) ≤ ε
+        fits r S c T η η₂ ε r₀ rS ST c₀ cT η₀ ηη T₀ last =
+            chain r c T η η₂ ε (both r S T rS ST) c₀ cT η₀ ηη T₀ r₀ last
+          where
+            both : (r S T : ℝ) → r ≤ S → S ≤ whole 2 * T → r ≤ whole 2 * T
+            both = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) λ a b. lin (a & b) unfold follows in tt
+            chain : (r c T η η₂ ε : ℝ) → r ≤ whole 2 * T → 𝟘 ≤ c → c ≤ T → 𝟘 ≤ η → η ≤ η₂ → 𝟘 ≤ T → 𝟘 ≤ r
+                → whole 2 * T * T * η₂ ≤ ε → r * (η * c) ≤ ε
+            chain = solve (algebra ℝ) 6 _ λ ρ. simp (reify, fold-rat ρ) λ a b d e f g i j.
+                lin (a ✕ e ✕ b & g ✕ e ✕ d & g ✕ g ✕ f & j) unfold follows in tt
+
+    -- The derivative of the inverse: less the inverse, times how the matrix
+    -- moves, times the inverse.
+    pub inverse-deriv : (r c : ℕ) → r <ℕ n → c <ℕ n → DerivAt (Y r c) t h (neg (mul n now (mul n dX now) r c))
+    inverse-deriv r c lr lc =
+        let e : ℕ → (s : ℝ) → D s → ℝ = λ i s k. sum (λ j. (X i j s k - X i j t h) * now j c) n in
+        let de : ℕ → ℝ = λ i. sum (λ j. dX i j * now j c) n in
+        let sums = sum-deriv (λ i s k. Y r i s k * e i s k) (λ i. now r i * de i) t h n (λ i li.
+              vanishing t h (Y r i) (e i) (de i) (inverse-close r i lr li)
+                (sum-same _ _ n (λ j _. nothing (X i j t h) (now j c)) ∙ sum-none n)
+                (sum-deriv (λ j s k. (X i j s k - X i j t h) * now j c) (λ j. dX i j * now j c) t h n λ j lj.
+                  shifted (X i j) (now j c) (dX i j) (moves i j li lj))) in
+        DerivAt-same _ t h _ _
+          (back _ ∙ ap (λ (it : ℝ). neg it) (sum-same _ _ n (λ i _. ap (λ (it : ℝ). now r i * it) (sym (mul-is n dX now i c))) ∙ sym (mul-is n now (mul n dX now) r c)))
+          (alike-deriv (λ s k. now r c + neg 𝟙 * sum (λ i. Y r i s k * e i s k) n) _ t h _
+            (λ s k. sym (from-gap (now r c) (Y r c s k) _
+              (sum-same _ _ n (λ i _. ap (λ (it : ℝ). Y r i s k * it) (sym (mul-is n (less (λ i j. X i j s k) (λ i j. X i j t h)) now i c)))
+                ∙ sym (mul-is n (λ i j. Y i j s k) (mul n (less (λ i j. X i j s k) (λ i j. X i j t h)) now) r c)
+                ∙ inverse-gap n (λ i j. X i j s k) (λ i j. Y i j s k) (λ i j. X i j t h) now (inverse s k) (inverse t h) r c lr lc)))
+            (DerivAt-add (λ s k. now r c) (λ s k. neg 𝟙 * sum (λ i. Y r i s k * e i s k) n) t h 𝟘 _ (still (now r c))
+              (DerivAt-mul (λ s k. neg 𝟙) (λ s k. sum (λ i. Y r i s k * e i s k) n) t h 𝟘 _ (still (neg 𝟙)) sums)))
+      where
+        nothing : (x y : ℝ) → (x - x) * y ≡ 𝟘
+        nothing = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+        from-gap : (b y g : ℝ) → g ≡ b - y → y ≡ b + neg 𝟙 * g
+        from-gap = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) λ e. to_≡ (lin (of_≡ e) unfold follows in tt)
+        still : (v : ℝ) → DerivAt (λ s (k : D s). v) t h 𝟘
+        still v = straight _ t h _ λ s k. go v s t
+          where
+            go : (v s t : ℝ) → v - v ≡ (s - t) * 𝟘
+            go = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+        back : {w : ℝ} (d : ℝ) → 𝟘 + (𝟘 * w + neg 𝟙 * d) ≡ neg d
+        back {w} d = go w d
+          where
+            go : (w d : ℝ) → 𝟘 + (𝟘 * w + neg 𝟙 * d) ≡ neg d
+            go = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+        shifted : (f : (s : ℝ) → D s → ℝ) (v d : ℝ) → DerivAt f t h d → DerivAt (λ s k. (f s k - f t h) * v) t h (d * v)
+        shifted f v d m ε p = go (f t h) (DerivAt-mul f (λ s k. v) t h d 𝟘 m (still v) ε p)
+          where
+            go : (f₀ : ℝ) → Near t (λ s (k : D s). f s k * v - f₀ * v - (s - t) * (d * v + f₀ * 𝟘) ≤± rat ε * abs (s - t))
+                → Near t λ s (k : D s). (f s k - f₀) * v - (f₀ - f₀) * v - (s - t) * (d * v) ≤± rat ε * abs (s - t)
+            go f₀ = Near-map t _ _ λ s k. subst (λ (it : ℝ). it ≤± rat ε * abs (s - t)) (same (f s k) f₀ v (s - t) d)
+              where
+                same : (f f₀ v z d : ℝ) → f * v - f₀ * v - z * (d * v + f₀ * 𝟘) ≡ (f - f₀) * v - (f₀ - f₀) * v - z * (d * v)
+                same = solve (algebra ℝ) 5 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)

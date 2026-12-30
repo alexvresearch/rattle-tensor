@@ -1,0 +1,134 @@
+-- What the library does where a function has no derivative. This is a choice,
+-- not a slope: `Abs` and `Relu` give zero at zero, and `Max` and `Min` pass the
+-- whole change to the right cell when the cells are equal. Each choice is a
+-- subgradient, or for `Min` a supergradient: the straight line with that slope
+-- touches the function there and never crosses it.
+--
+-- A test jumps at a tie, so no slope is close to it. The library gives zero.
+
+from Rattle.calculus.specs.Formula use Formula, Side, level, change, nothing, slope, slope_left, slope_right
+from Rattle.kernels.types use Abs, Max, Min, Relu
+from reals.Analysis.Partial use DerivAt
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_field
+from reals.Field.CompleteField use abs, max, min, neg, rat, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤±◌, ◌≤◌
+from reals.Field.FieldLaws use algebra, fold-rat, max-eq_left, max-eq_right, not-lt_of_≤, rat-pos, reify, ≤_of_<
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use ◌//◌
+from reals.Rational.RatFacts use unit_fraction-pos
+from reals.Solver.Linear use decide, lin, multiple, of_≡, over as solve, ◌&◌
+use reals.Solver.Order as Ord
+from reals.Solver.Poly use alike, follows, var
+from reals.Solver.Ring use ring
+from std.Logic use ∥∥₁_elim
+from std.Path use refl, ◌∙◌, ◌≡◌
+
+-- The choices, as the formulas have them.
+pub abs-choice : slope Abs level ≡ nothing
+abs-choice = refl
+
+pub relu-choice : slope Relu level ≡ nothing
+relu-choice = refl
+
+pub max-choice : (slope_left Max level ≡ nothing) × (slope_right Max level ≡ change)
+max-choice = (refl, refl)
+
+pub min-choice : (slope_left Min level ≡ nothing) × (slope_right Min level ≡ change)
+min-choice = (refl, refl)
+
+-- ---- No derivative at zero
+
+abbrev pub Everywhere : ℝ → Type 0
+Everywhere _ = ¬ ⊥
+
+-- Steps of the same size to both sides ask for two different slopes.
+torn : (f : ℝ → ℝ) (up down : ℝ → ℝ)
+    → ((u : ℝ) → 𝟘 ≤ u → f u ≡ up u) → ((u : ℝ) → 𝟘 ≤ u → f (neg u) ≡ down u)
+    → ((u d v w z c s t : ℝ) → 𝟘 ≤ u → v ≡ up u → w ≡ down u → z ≡ up 𝟘
+        → s ≡ u → t ≡ u → c ≡ rat (1 // 4)
+        → v - z - (u - 𝟘) * d ≤± c * s → w - z - (neg u - 𝟘) * d ≤± c * t → u ≤ 𝟘)
+    → (d : ℝ) → DerivAt (λ x (_ : Everywhere x). f x) 𝟘 (λ it. it) d → ⊥
+torn f up down right left clash d m = ∥∥₁_elim (m (1 // 4) (unit_fraction-pos 3)) (λ a b. absurd a) λ (δ, p, near).
+    let u = rat {R = ℝ} δ in
+    let u₀ = ≤_of_< _ _ (rat-pos ℝ δ p) in
+    not-lt_of_≤ _ _
+      (clash u d (f u) (f (neg u)) (f 𝟘) _ _ _ u₀ (right u u₀) (left u u₀) (right 𝟘 (same 𝟘))
+        (ahead u u₀) (behind u u₀) refl
+        (near u (λ it. it) (inside u u₀)) (near (neg u) (λ it. it) (outside u u₀)))
+      (rat-pos ℝ δ p)
+  where
+    same : (u : ℝ) → u ≤ u
+    same = solve (algebra ℝ) 1 _ λ ρ. simp reify (decide unfold follows in tt)
+    inside : (u : ℝ) → 𝟘 ≤ u → u - 𝟘 ≤± u
+    inside = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) λ a. (lin (a & a) unfold follows in tt, decide unfold follows in tt)
+    outside : (u : ℝ) → 𝟘 ≤ u → neg u - 𝟘 ≤± u
+    outside = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) λ a. (decide unfold follows in tt, lin (a & a) unfold follows in tt)
+    ahead : (u : ℝ) → 𝟘 ≤ u → abs (u - 𝟘) ≡ u
+    ahead u h = Ord.abs_of_nonneg (algebra ℝ) _ (go u h) ∙ back u
+      where
+        go : (u : ℝ) → 𝟘 ≤ u → 𝟘 ≤ u - 𝟘
+        go = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) λ a. lin a unfold follows in tt
+        back : (u : ℝ) → u - 𝟘 ≡ u
+        back = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+    behind : (u : ℝ) → 𝟘 ≤ u → abs (neg u - 𝟘) ≡ u
+    behind u h = Ord.abs_of_nonpos (algebra ℝ) _ (go u h) ∙ back u
+      where
+        go : (u : ℝ) → 𝟘 ≤ u → neg u - 𝟘 ≤ 𝟘
+        go = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) λ a. lin a unfold follows in tt
+        back : (u : ℝ) → neg (neg u - 𝟘) ≡ u
+        back = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+below-zero : (u : ℝ) → 𝟘 ≤ u → neg u ≤ 𝟘
+below-zero = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) λ a. lin a unfold follows in tt
+
+pub abs-torn : (d : ℝ) → DerivAt (λ x (_ : Everywhere x). abs x) 𝟘 (λ it. it) d → ⊥
+abs-torn = torn abs (λ u. u) (λ u. u) (λ u h. Ord.abs_of_nonneg (algebra ℝ) u h) (λ u h. Ord.abs_of_nonpos (algebra ℝ) (neg u) (below-zero u h) ∙ twice u) clash
+  where
+    twice : (u : ℝ) → neg (neg u) ≡ u
+    twice = solve (algebra ℝ) 1 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+    clash : (u d v w z c s t : ℝ) → 𝟘 ≤ u → v ≡ u → w ≡ u → z ≡ 𝟘 → s ≡ u → t ≡ u → c ≡ rat (1 // 4)
+        → v - z - (u - 𝟘) * d ≤± c * s → w - z - (neg u - 𝟘) * d ≤± c * t → u ≤ 𝟘
+    clash = solve (algebra ℝ) 8 _ λ ρ. simp (reify, fold-rat ρ) λ a vu wu zz su tu cc p q.
+        lin (p.1 & q.1 & of_≡ vu & of_≡ wu & of_≡ zz & multiple (var 5) (of_≡ su) & multiple (var 5) (of_≡ tu) & multiple (var 0) (of_≡ cc)) unfold follows in tt
+
+pub relu-torn : (d : ℝ) → DerivAt (λ x (_ : Everywhere x). max x 𝟘) 𝟘 (λ it. it) d → ⊥
+relu-torn = torn (λ x. max x 𝟘) (λ u. u) (λ u. 𝟘) (λ u h. max-eq_left ℝ u 𝟘 h) (λ u h. max-eq_right ℝ (neg u) 𝟘 (below-zero u h)) clash
+  where
+    clash : (u d v w z c s t : ℝ) → 𝟘 ≤ u → v ≡ u → w ≡ 𝟘 → z ≡ 𝟘 → s ≡ u → t ≡ u → c ≡ rat (1 // 4)
+        → v - z - (u - 𝟘) * d ≤± c * s → w - z - (neg u - 𝟘) * d ≤± c * t → u ≤ 𝟘
+    clash = solve (algebra ℝ) 8 _ λ ρ. simp (reify, fold-rat ρ) λ a vu wu zz su tu cc p q.
+        lin (p.1 & q.1 & of_≡ vu & of_≡ wu & of_≡ zz & multiple (var 5) (of_≡ su) & multiple (var 5) (of_≡ tu) & multiple (var 0) (of_≡ cc)) unfold follows in tt
+
+-- ---- The choices never cross the function
+
+pub abs-touches : (x : ℝ) → abs 𝟘 + 𝟘 * (x - 𝟘) ≤ abs x
+abs-touches x = go x _ _ (Ord.abs_of_nonneg (algebra ℝ) 𝟘 (decided 𝟘)) (Ord.abs_nonneg (algebra ℝ) x)
+  where
+    decided : (u : ℝ) → u ≤ u
+    decided = solve (algebra ℝ) 1 _ λ ρ. simp reify (decide unfold follows in tt)
+    go : (x z a : ℝ) → z ≡ 𝟘 → 𝟘 ≤ a → z + 𝟘 * (x - 𝟘) ≤ a
+    go = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) λ e h. lin (of_≡ e & h) unfold follows in tt
+
+pub relu-touches : (x : ℝ) → max 𝟘 𝟘 + 𝟘 * (x - 𝟘) ≤ max x 𝟘
+relu-touches x = go x _ _ (Ord.max-≤ (algebra ℝ) 𝟘 𝟘 𝟘 (decided 𝟘) (decided 𝟘)) (Ord.≤-max_right (algebra ℝ) x 𝟘)
+  where
+    decided : (u : ℝ) → u ≤ u
+    decided = solve (algebra ℝ) 1 _ λ ρ. simp reify (decide unfold follows in tt)
+    go : (x z a : ℝ) → z ≤ 𝟘 → 𝟘 ≤ a → z + 𝟘 * (x - 𝟘) ≤ a
+    go = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) λ e h. lin (e & h) unfold follows in tt
+
+pub max-touches : (c a b : ℝ) → max c c + (𝟘 * (a - c) + 𝟙 * (b - c)) ≤ max a b
+max-touches c a b = go c a b _ _ (Ord.max-≤ (algebra ℝ) c c c (decided c) (decided c)) (Ord.≤-max_right (algebra ℝ) a b)
+  where
+    decided : (u : ℝ) → u ≤ u
+    decided = solve (algebra ℝ) 1 _ λ ρ. simp reify (decide unfold follows in tt)
+    go : (c a b m n : ℝ) → m ≤ c → b ≤ n → m + (𝟘 * (a - c) + 𝟙 * (b - c)) ≤ n
+    go = solve (algebra ℝ) 5 _ λ ρ. simp (reify, fold-rat ρ) λ e h. lin (e & h) unfold follows in tt
+
+pub min-touches : (c a b : ℝ) → min a b ≤ min c c + (𝟘 * (a - c) + 𝟙 * (b - c))
+min-touches c a b = go c a b _ _ (Ord.≤-min (algebra ℝ) c c c (decided c) (decided c)) (Ord.min-≤_right (algebra ℝ) a b)
+  where
+    decided : (u : ℝ) → u ≤ u
+    decided = solve (algebra ℝ) 1 _ λ ρ. simp reify (decide unfold follows in tt)
+    go : (c a b m n : ℝ) → c ≤ m → n ≤ b → n ≤ m + (𝟘 * (a - c) + 𝟙 * (b - c))
+    go = solve (algebra ℝ) 5 _ λ ρ. simp (reify, fold-rat ρ) λ e h. lin (e & h) unfold follows in tt

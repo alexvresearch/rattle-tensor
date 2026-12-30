@@ -1,0 +1,125 @@
+-- What a step sends back, written with its table of slopes.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb, ltb-eq-true_iff
+from reals.Analysis.Partial use DerivAt, DerivAt-same
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_field
+from reals.Field.CompleteField use 𝟘, 𝟙, ◌*◌, ◌+◌
+from reals.Field.FieldLaws use algebra, fold-rat, one-mul, reify, zero-mul
+from reals.Field.Sum use sum, sum-add, sum-scale
+from reals.Solver.Linear use over as solve
+from reals.Solver.Poly use alike
+from reals.Solver.Ring use ring
+from Rattle.calculus.specs.Adding use sum-none, sum-pick, sum-same
+from Rattle.calculus.specs.Gradient use Moving
+from Rattle.calculus.specs.Walk use Cells
+from std.Bool use Bool, cond, false, false≢true, true
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Slopes of each cell of the result in each cell of one array.
+abbrev pub Table : Type 1
+Table = (u i : ℕ) → ℝ
+
+abbrev pub at-one : (a : ℕ) (M : Table) (j u i : ℕ) → ℝ
+at-one a M j u i = cond (eqb j a) (M u i) 𝟘
+
+abbrev pub at-two : (a b : ℕ) (M N : Table) (j u i : ℕ) → ℝ
+at-two a b M N j u i = at-one a M j u i + at-one b N j u i
+
+-- The change `g` of `n` cells, sent to cell `i`.
+abbrev pub sent : (n : ℕ) (g : ℕ → ℝ) (M : Table) (i : ℕ) → ℝ
+sent n g M i = sum (λ u. g u * M u i) n
+
+pub drops : (x : ℝ) → x * 𝟘 ≡ 𝟘
+drops = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+pub keeps : (x : ℝ) → x * 𝟙 ≡ x
+keeps = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+pub cond-times : (b : Bool) (x y : ℝ) → cond b x 𝟘 * y ≡ cond b (x * y) 𝟘
+cond-times true x y = refl
+cond-times false x y = zero-mul y
+
+pub times-cond : (b : Bool) (x y : ℝ) → x * cond b y 𝟘 ≡ cond b (x * y) 𝟘
+times-cond true x y = refl
+times-cond false x y = drops x
+
+pub cond-sum : (b : Bool) (f : ℕ → ℝ) (n : ℕ) → sum (λ i. cond b (f i) 𝟘) n ≡ cond b (sum f n) 𝟘
+cond-sum true f n = refl
+cond-sum false f n = sum-none n
+
+pub flip : (a b : ℕ) → eqb a b ≡ eqb b a
+flip a b = go (eqb a b) (eqb b a) refl refl
+  where
+    go : (p q : Bool) → eqb a b ≡ p → eqb b a ≡ q → p ≡ q
+    go true true _ _ = refl
+    go false false _ _ = refl
+    go true false p q = absurd ((eqb-eq-false_iff b a).0 q (sym ((eqb-eq-true_iff a b).0 p)))
+    go false true p q = absurd ((eqb-eq-false_iff a b).0 p (sym ((eqb-eq-true_iff b a).0 q)))
+
+-- Picks the term at `a`, with the comparison the other way round.
+pub pick : (f : ℕ → ℝ) (a n : ℕ) → a <ℕ n → sum (λ k. cond (eqb a k) (f k) 𝟘) n ≡ f a
+pick f a n inside = sum-same _ _ n (λ k _. ap (λ (it : Bool). cond it (f k) 𝟘) (flip a k)) ∙ sum-pick f a n inside
+
+-- A function on the numbers below `n`, as one on all numbers.
+pub choose : {A : Type 1} (other : A) (n : ℕ) (f : (u : ℕ) → u <ℕ n → A)
+    → (g : ℕ → A) × ((u : ℕ) (l : u <ℕ n) → (m : u <ℕ n) × (g u ≡ f u m))
+choose {A} other n f = ((λ u. go u (ltb u n) refl), λ u l. found u l (ltb u n) refl)
+  where
+    go : (u : ℕ) (b : Bool) → ltb u n ≡ b → A
+    go u true is = f u ((ltb-eq-true_iff u n).0 is)
+    go u false is = other
+    found : (u : ℕ) → u <ℕ n → (b : Bool) (is : ltb u n ≡ b) → (m : u <ℕ n) × (go u b is ≡ f u m)
+    found u l true is = ((ltb-eq-true_iff u n).0 is, refl)
+    found u l false is = absurd (let bad : false ≡ true = sym is ∙ (ltb-eq-true_iff u n).1 l in false≢true bad)
+
+mod _ (size : ℕ → ℕ) (k : ℕ) where
+  -- Array `a` gets `r` added, and the other arrays stay.
+  abbrev pub Added : (a : ℕ) (r : ℕ → ℝ) (old new : Cells) → Type 1
+  Added a r old new =
+      ((j i : ℕ) → j <ℕ k → i <ℕ size j → new j i ≡ old j i + cond (eqb j a) (r i) 𝟘)
+        × ((j i : ℕ) → k ≤ℕ j → new j i ≡ old j i)
+
+  -- Array `a` gets `r` and array `b` gets `s`. They may be the same array.
+  abbrev pub AddedTwo : (a b : ℕ) (r s : ℕ → ℝ) (old new : Cells) → Type 1
+  AddedTwo a b r s old new =
+      ((j i : ℕ) → j <ℕ k → i <ℕ size j → new j i ≡ old j i + (cond (eqb j a) (r i) 𝟘 + cond (eqb j b) (s i) 𝟘))
+        × ((j i : ℕ) → k ≤ℕ j → new j i ≡ old j i)
+
+  pub pass-one : (a : ℕ) (M : Table) (g : ℕ → ℝ) (j i : ℕ)
+      → sum (λ u. g u * at-one a M j u i) (size k) ≡ cond (eqb j a) (sent (size k) g M i) 𝟘
+  pass-one a M g j i = sum-same _ _ (size k) (λ u _. times-cond (eqb j a) (g u) (M u i)) ∙ cond-sum (eqb j a) (λ u. g u * M u i) (size k)
+
+  pub pass-two : (a b : ℕ) (M N : Table) (g : ℕ → ℝ) (j i : ℕ)
+      → sum (λ u. g u * at-two a b M N j u i) (size k)
+        ≡ cond (eqb j a) (sent (size k) g M i) 𝟘 + cond (eqb j b) (sent (size k) g N i) 𝟘
+  pass-two a b M N g j i =
+      sum-same _ _ (size k) (λ u _. spread (g u) (at-one a M j u i) (at-one b N j u i))
+        ∙ sum-add (λ u. g u * at-one a M j u i) (λ u. g u * at-one b N j u i) (size k)
+        ∙ ap₂ ◌+◌ (pass-one a M g j i) (pass-one b N g j i)
+    where
+      spread : (x y z : ℝ) → x * (y + z) ≡ x * y + x * z
+      spread = solve (algebra ℝ) 3 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+
+  -- How fast the result moves, from the arrays that made it.
+  abbrev pub moved : (a : ℕ) (M : Table) (how : Cells) (u : ℕ) → ℝ
+  moved a M how u = sum (λ i. M u i * how a i) (size a)
+
+  pub follow-one : (a : ℕ) (M : Table) (how : Cells) (u : ℕ) → a <ℕ k
+      → sum (λ j. sum (λ i. at-one a M j u i * how j i) (size j)) k ≡ moved a M how u
+  follow-one a M how u inside =
+      sum-same _ _ k (λ j _. sum-same _ _ (size j) (λ i _. cond-times (eqb j a) (M u i) (how j i)) ∙ cond-sum (eqb j a) (λ i. M u i * how j i) (size j))
+        ∙ sum-pick (λ j. sum (λ i. M u i * how j i) (size j)) a k inside
+
+  pub follow-two : (a b : ℕ) (M N : Table) (how : Cells) (u : ℕ) → a <ℕ k → b <ℕ k
+      → sum (λ j. sum (λ i. at-two a b M N j u i * how j i) (size j)) k ≡ moved a M how u + moved b N how u
+  follow-two a b M N how u left right =
+      sum-same _ _ k (λ j _.
+        sum-same _ _ (size j) (λ i _. shared (at-one a M j u i) (at-one b N j u i) (how j i))
+          ∙ sum-add (λ i. at-one a M j u i * how j i) (λ i. at-one b N j u i * how j i) (size j))
+        ∙ sum-add (λ j. sum (λ i. at-one a M j u i * how j i) (size j)) (λ j. sum (λ i. at-one b N j u i * how j i) (size j)) k
+        ∙ ap₂ ◌+◌ (follow-one a M how u left) (follow-one b N how u right)
+    where
+      shared : (x y z : ℝ) → (x + y) * z ≡ x * z + y * z
+      shared = solve (algebra ℝ) 3 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)

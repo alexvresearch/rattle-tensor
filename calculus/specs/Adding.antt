@@ -1,0 +1,70 @@
+-- Finite sums of real numbers: exchanging two sums, picking one term, and the
+-- derivative of a sum.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from reals.Analysis.Partial use DerivAt, DerivAt-add
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_field
+from reals.Field.CompleteField use 𝟘, ◌*◌, ◌+◌, ◌-◌
+from reals.Field.FieldLaws use algebra, fold-rat, mul-zero, mul_comm, reify, zero-mul
+from reals.Field.Sum use sum, sum-add, sum-const, sum-scale
+from reals.Solver.Linear use over as solve
+from reals.Solver.Poly use alike
+from reals.Solver.Ring use ring
+from Rattle.calculus.specs.Cells use straight
+from std.Bool use Bool, cond, false, true
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub sum-same : (f g : ℕ → ℝ) (n : ℕ) → ((k : ℕ) → k <ℕ n → f k ≡ g k) → sum f n ≡ sum g n
+unfolding sum
+sum-same f g zero same = refl
+sum-same f g (suc n) same = ap₂ ◌+◌ (sum-same f g n λ k l. same k omega) (same n omega)
+
+pub sum-none : (n : ℕ) → sum (λ _. 𝟘 {R = ℝ}) n ≡ 𝟘
+sum-none n = sum-const 𝟘 n ∙ mul-zero _
+
+pub sum-by : (c : ℝ) (f : ℕ → ℝ) (n : ℕ) → sum (λ k. f k * c) n ≡ sum f n * c
+sum-by c f n = sum-same _ _ n (λ k _. mul_comm _ _) ∙ sum-scale c f n ∙ mul_comm _ _
+
+pub sum-swap : (f : ℕ → ℕ → ℝ) (n m : ℕ) → sum (λ i. sum (f i) m) n ≡ sum (λ u. sum (λ i. f i u) n) m
+unfolding sum
+sum-swap f zero m = sym (sum-none m)
+sum-swap f (suc n) m = ap (λ (it : ℝ). it + sum (f n) m) (sum-swap f n m) ∙ sym (sum-add (λ u. sum (λ i. f i u) n) (f n) m)
+
+-- Only the term at `a` is left.
+abbrev pub only : (a : ℕ) → ℝ → ℕ → ℝ
+only a x k = cond (eqb k a) x 𝟘
+
+none-equal : (f : ℕ → ℝ) (a n : ℕ) → n ≤ℕ a → sum (λ k. cond (eqb k a) (f k) 𝟘) n ≡ 𝟘
+none-equal f a n far =
+    sum-same _ _ n (λ k l. ap (λ (it : Bool). cond it (f k) 𝟘) ((eqb-eq-false_iff k a).1 (λ (is : k ≡ a). let it : ⊥ = omega only (is, l, far) in it))) ∙ sum-none n
+
+pub sum-pick : (f : ℕ → ℝ) (a n : ℕ) → a <ℕ n → sum (λ k. cond (eqb k a) (f k) 𝟘) n ≡ f a
+unfolding sum
+sum-pick f a zero inside = absurd (let it : ⊥ = omega only inside in it)
+sum-pick f a (suc n) inside = by-last (eqb n a) refl (sum-pick f a n)
+  where
+    by-last : (b : Bool) → eqb n a ≡ b → (a <ℕ n → sum (λ k. cond (eqb k a) (f k) 𝟘) n ≡ f a) → sum (λ k. cond (eqb k a) (f k) 𝟘) n + cond (eqb n a) (f n) 𝟘 ≡ f a
+    by-last true is _ =
+        let same : n ≡ a = (eqb-eq-true_iff n a).0 is in
+        ap₂ ◌+◌ (none-equal f a n (let it : n ≤ℕ a = omega only same in it)) (ap (λ (it : Bool). cond it (f n) 𝟘) is ∙ ap f same) ∙ zero-first (f a)
+      where
+        zero-first : (x : ℝ) → 𝟘 + x ≡ x
+        zero-first = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+    by-last false is before =
+        let other : ¬ (n ≡ a) = (eqb-eq-false_iff n a).0 is in
+        ap₂ ◌+◌ (before (let it : a <ℕ n = omega only (inside, other) in it)) (ap (λ (it : Bool). cond it (f n) 𝟘) is) ∙ zero-last (f a)
+      where
+        zero-last : (x : ℝ) → x + 𝟘 ≡ x
+        zero-last = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+-- The derivative of a sum is the sum of the derivatives.
+pub sum-deriv : {D : ℝ → Type 0} → (f : ℕ → (t : ℝ) → D t → ℝ) (d : ℕ → ℝ) (t : ℝ) (h : D t) (n : ℕ)
+    → ((k : ℕ) → k <ℕ n → DerivAt (f k) t h (d k)) → DerivAt (λ u k. sum (λ i. f i u k) n) t h (sum d n)
+unfolding sum
+sum-deriv f d t h zero each = straight _ t h _ λ u k. go u t
+  where
+    go : (u t : ℝ) → 𝟘 - 𝟘 ≡ (u - t) * 𝟘
+    go = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+sum-deriv f d t h (suc n) each = DerivAt-add _ _ t h _ _ (sum-deriv f d t h n λ k l. each k omega) (each n omega)

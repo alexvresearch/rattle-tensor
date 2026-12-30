@@ -1,0 +1,328 @@
+-- The slopes of a determinant and of the logarithm of its size.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌
+from Rattle.calculus.specs.Adding use sum-by, sum-deriv, sum-none, sum-pick, sum-same, sum-swap
+from Rattle.calculus.specs.Cells use alike-deriv, straight
+from Rattle.calculus.specs.Matrix use Inverse, Matrix, mul, mul-assoc, mul-is, mul-same, unit
+from Rattle.calculus.specs.Pivots use Reorders, Triangles, sum-cut, sum-reorder, triangles-move
+from Rattle.calculus.specs.Tables use drops
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb, ltb-eq-true_iff
+from reals.Analysis.DerivUnique use DerivAt-unique, LimitPoint
+from reals.Analysis.Log use log
+from reals.Analysis.Partial use DerivAt, DerivAt-add, DerivAt-after, DerivAt-mul, DerivAt-same
+from reals.Analysis.PartialReal use log_deriv
+from reals.Analysis.Power use log-mul, log_mono
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
+from reals.Field.CompleteField use abs, inv, neg, ½, 𝟘, 𝟙, ◌#◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from reals.Field.FieldLaws use add-lt-add, add-neg, add-zero, algebra, fold-rat, mul-inv, mul-pos, mul_assoc, mul_comm, one-mul, reify, zero-add, zero-mul, ≤_antisymm, ≤_of_<
+from reals.Field.Size use ≤_of_≡
+from reals.Field.Strict use inv_unique
+from reals.Field.Sum use sum, sum-add, sum-scale
+from reals.Solver.Linear use lin, multiple, of_≡, over as solve, to_≡, ◌&◌
+use reals.Solver.Order as Ord
+from reals.Solver.Poly use alike, follows, var, ⊖, ◌⊗◌
+from reals.Solver.Ring use ring
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+-- The product of the first `n` numbers.
+unfoldable pub product-of : (ℕ → ℝ) → ℕ → ℝ
+product-of f zero = 𝟙
+product-of f (suc n) = product-of f n * f n
+
+neg-pos : (x : ℝ) → x < 𝟘 → 𝟘 < neg x
+neg-pos x h = subst₂ ◌<◌ (add-neg x) (zero-add _) ((add-lt-add x 𝟘 (neg x)).0 h)
+
+-- A number apart from zero has a size above zero.
+pub size-pos : (x : ℝ) → x # 𝟘 → 𝟘 < abs x
+size-pos x (inl h) = subst (λ (z : ℝ). 𝟘 < z) (sym (Ord.abs_of_nonpos (algebra ℝ) x (≤_of_< _ _ h))) (neg-pos x h)
+size-pos x (inr h) = subst (λ (z : ℝ). 𝟘 < z) (sym (Ord.abs_of_nonneg (algebra ℝ) x (≤_of_< _ _ h))) h
+
+abbrev pub log-size : (x : ℝ) → x # 𝟘 → ℝ
+log-size x h = log (abs x) (size-pos x h)
+
+-- Its slope is one over the number, on both sides of zero: twice the logarithm
+-- of the size is the logarithm of the square.
+pub log-size-slope : (x : ℝ) (h : x # 𝟘) → DerivAt log-size x h (inv x h)
+log-size-slope x h =
+    DerivAt-same _ x h _ _ (go _ x _ _ (mul-inv x h) (mul-inv (x * x) (inr (square-pos x h))))
+      (alike-deriv (λ z k. ½ * log (z * z) (square-pos z k)) log-size x h _ (λ z k. half z k)
+        (DerivAt-mul (λ z _. ½) (λ z k. log (z * z) (square-pos z k)) x h 𝟘 _
+          (straight _ x h _ λ z k. flat ½ z x)
+          (DerivAt-after log (λ z _. z * z) square-pos x h _ _ (log_deriv _ _)
+            (DerivAt-mul (λ z _. z) (λ z _. z) x h 𝟙 𝟙 (straight _ x h _ λ z k. line z x) (straight _ x h _ λ z k. line z x)))))
+  where
+    flat : (v s t : ℝ) → v - v ≡ (s - t) * 𝟘
+    flat = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+    line : (s t : ℝ) → s - t ≡ (s - t) * 𝟙
+    line = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+    square-pos : (z : ℝ) → z # 𝟘 → 𝟘 < z * z
+    square-pos z k = subst (λ (w : ℝ). 𝟘 < w) (Ord.abs-square (algebra ℝ) z) (mul-pos _ _ (size-pos z k) (size-pos z k))
+    half : (z : ℝ) (k : z # 𝟘) → ½ * log (z * z) (square-pos z k) ≡ log-size z k
+    half z k =
+        ap (λ (w : ℝ). ½ * w)
+          (log-same _ _ _ _ (sym (Ord.abs-square (algebra ℝ) z)) ∙ log-mul (abs z) (abs z) (size-pos z k) (size-pos z k) (mul-pos _ _ (size-pos z k) (size-pos z k)))
+          ∙ double _
+      where
+        double : (w : ℝ) → ½ * (w + w) ≡ w
+        double = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+        log-same : (a b : ℝ) (p : 𝟘 < a) (q : 𝟘 < b) → a ≡ b → log a p ≡ log b q
+        log-same a b p q is = ≤_antisymm _ _ (log_mono a b p q (≤_of_≡ _ _ is)) (log_mono b a q p (≤_of_≡ _ _ (sym is)))
+    go : (w x i j : ℝ) → x * i ≡ 𝟙 → x * x * j ≡ 𝟙 → 𝟘 * w + ½ * (j * (𝟙 * x + x * 𝟙)) ≡ i
+    go = solve (algebra ℝ) 4 _ λ ρ.
+        simp (reify, fold-rat ρ) λ a b. to_≡ (lin (multiple (var 2) (of_≡ b) & multiple (⊖ (var 1 ⊗ var 3)) (of_≡ a)) unfold follows in tt)
+
+unfoldable pub log-sizes : {D : ℝ → Type 0} (n : ℕ) (u : ℕ → (s : ℝ) → D s → ℝ) → ((k : ℕ) → k <ℕ n → (s : ℝ) (e : D s) → u k s e # 𝟘) → (s : ℝ) → D s → ℝ
+log-sizes zero u far s e = 𝟘
+log-sizes (suc n) u far s e = log-sizes n u (λ k l. far k omega) s e + log-size (u n s e) (far n omega s e)
+
+-- The inverse times the speed, along the diagonal: the sum over all cells of
+-- the inverse with its axes exchanged times the speed of the cell.
+abbrev pub trace-of : (n : ℕ) (y d : Matrix) → ℝ
+trace-of n y d = sum (λ r. sum (λ c. y c r * d r c) n) n
+
+mod _ (n : ℕ) (order back : ℕ → ℕ) (orders : Reorders n order back) {D : ℝ → Type 0} (X L U : (r c : ℕ) (s : ℝ) → D s → ℝ) (t : ℝ) (h : D t)
+    (triangles : (s : ℝ) (e : D s) → Triangles n order (λ r c. X r c s e) (λ r c. L r c s e) (λ r c. U r c s e))
+    (dX : Matrix) (moves : (r c : ℕ) → r <ℕ n → c <ℕ n → DerivAt (X r c) t h (dX r c))
+    (dense : LimitPoint D t) (y : Matrix) (inverse : Inverse n (λ r c. X r c t h) y) where
+  pivots : (r : ℕ) → r <ℕ n → U r r t h # 𝟘
+  pivots = (triangles t h).4
+
+  -- How fast each pivot moves, over the pivot.
+  abbrev Ratios : (ℕ → ℝ) → Type 1
+  Ratios ratio = (r : ℕ) → r <ℕ n → DerivAt (U r r) t h (ratio r * U r r t h)
+
+  -- The ratios add up to the trace.
+  ratios : (ratio : ℕ → ℝ) × Ratios ratio × (sum ratio n ≡ trace-of n y dX)
+  ratios =
+      ( (λ k. V k k * dU k k)
+      , (λ r lr. DerivAt-same _ t h _ _ (one-side _ _ _ (V-diagonal r lr)) (goU r r lr lr))
+      , sym (total ∙ ap₂ ◌+◌ first-part second-part ∙ zero-add _) )
+    where
+      dL : Matrix
+      dL = (triangles-move n order back orders X L U t h triangles dX moves).0.0
+      goL : (r c : ℕ) → r <ℕ n → c <ℕ n → DerivAt (L r c) t h (dL r c)
+      goL = (triangles-move n order back orders X L U t h triangles dX moves).0.1
+      dU : Matrix
+      dU = (triangles-move n order back orders X L U t h triangles dX moves).1.0
+      goU : (r c : ℕ) → r <ℕ n → c <ℕ n → DerivAt (U r c) t h (dU r c)
+      goU = (triangles-move n order back orders X L U t h triangles dX moves).1.1
+      x : Matrix
+      x r c = X r c t h
+      l : Matrix
+      l r c = L r c t h
+      u : Matrix
+      u r c = U r c t h
+      -- The inverse with its columns in the order of the rows.
+      p : Matrix
+      p c r = y c (order r)
+      W : Matrix
+      W = mul n u p
+      V : Matrix
+      V = mul n p l
+      now : Triangles n order x l u
+      now = triangles t h
+
+      one-side : (v d w : ℝ) → v * w ≡ 𝟙 → d ≡ v * d * w
+      one-side = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) λ a. to_≡ (lin (multiple (⊖ (var 1)) (of_≡ a)) unfold follows in tt)
+
+      held : (f : (s : ℝ) → D s → ℝ) (v d : ℝ) → ((s : ℝ) (e : D s) → f s e ≡ v) → DerivAt f t h d → d ≡ 𝟘
+      held f v d is m = DerivAt-unique f t h d 𝟘 dense m (alike-deriv (λ s e. v) f t h 𝟘 (λ s e. sym (is s e)) (straight _ t h _ λ s k. go v s t))
+        where
+          go : (v s t : ℝ) → v - v ≡ (s - t) * 𝟘
+          go = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+      -- L's speed is zero on and over the diagonal, and U's under it.
+      dL-zero : (r c : ℕ) → r ≤ℕ c → c <ℕ n → dL r c ≡ 𝟘
+      dL-zero r c le lc = go (eqb r c) refl
+        where
+          go : (b : Bool) → eqb r c ≡ b → dL r c ≡ 𝟘
+          go true same =
+              let eq : r ≡ c = (eqb-eq-true_iff r c).0 same in
+              held (L r c) 𝟙 _ (λ s e. subst (λ (m : ℕ). L r m s e ≡ 𝟙) eq ((triangles s e).1 r omega)) (goL r c omega lc)
+          go false other =
+              let far : ¬ (r ≡ c) = (eqb-eq-false_iff r c).0 other in
+              held (L r c) 𝟘 _ (λ s e. (triangles s e).2 r c (let it : r <ℕ c = omega only (le, far) in it) lc) (goL r c omega lc)
+      dU-zero : (r c : ℕ) → c <ℕ r → r <ℕ n → dU r c ≡ 𝟘
+      dU-zero r c lt lr = held (U r c) 𝟘 _ (λ s e. (triangles s e).3 r c lt lr) (goU r c lr omega)
+
+      -- X's speed, from those of the triangles.
+      split : (r c : ℕ) → r <ℕ n → c <ℕ n → dX (order r) c ≡ sum (λ k. dL r k * u k c + l r k * dU k c) n
+      split r c lr lc =
+          DerivAt-unique (X (order r) c) t h _ _ dense (moves (order r) c (orders.0 r lr).0 lc)
+            (alike-deriv (λ s e. sum (λ k. L r k s e * U k c s e) n) (X (order r) c) t h _
+              (λ s e. sym ((triangles s e).0 r c lr lc ∙ mul-is n _ _ r c))
+              (sum-deriv (λ k s e. L r k s e * U k c s e) _ t h n λ k lk. DerivAt-mul (L r k) (U k c) t h _ _ (goL r k lr lk) (goU k c lk lc)))
+
+      -- L times W is one, and V times U is one.
+      LW : (r c : ℕ) → r <ℕ n → c <ℕ n → mul n l W r c ≡ unit r c
+      LW r c lr lc =
+          sym (mul-assoc n n l u p r c)
+            ∙ mul-same n r c (mul n l u) (λ r c. x (order r) c) p p (λ m lm. sym (now.0 r m lr lm)) (λ m _. refl)
+            ∙ mul-is n _ _ r c ∙ sym (mul-is n x y (order r) (order c))
+            ∙ inverse.0 (order r) (order c) (orders.0 r lr).0 (orders.0 c lc).0
+            ∙ ap (λ (b : Bool). cond b 𝟙 𝟘) (go (eqb (order r) (order c)) (eqb r c) refl refl)
+        where
+          go : (a b : Bool) → eqb (order r) (order c) ≡ a → eqb r c ≡ b → a ≡ b
+          go true true _ _ = refl
+          go false false _ _ = refl
+          go true false a b =
+              absurd ((eqb-eq-false_iff r c).0 b (sym (orders.0 r lr).1 ∙ ap back ((eqb-eq-true_iff (order r) (order c)).0 a) ∙ (orders.0 c lc).1))
+          go false true a b = absurd ((eqb-eq-false_iff (order r) (order c)).0 a (ap order ((eqb-eq-true_iff r c).0 b)))
+      VU : (r c : ℕ) → r <ℕ n → c <ℕ n → mul n V u r c ≡ unit r c
+      VU r c lr lc =
+          mul-assoc n n p l u r c
+            ∙ mul-same n r c p p (mul n l u) (λ r c. x (order r) c) (λ m _. refl) (λ m lm. sym (now.0 m c lm lc))
+            ∙ mul-is n _ _ r c
+            ∙ sum-reorder n order back orders (λ i. y r i * x i c)
+            ∙ sym (mul-is n y x r c) ∙ inverse.1 r c lr lc
+
+      other-cell : (r c : ℕ) → ¬ (r ≡ c) → unit r c ≡ 𝟘
+      other-cell r c far = ap (λ (b : Bool). cond b 𝟙 𝟘) ((eqb-eq-false_iff r c).1 far)
+      same-cell : (r : ℕ) → unit r r ≡ 𝟙
+      same-cell r = ap (λ (b : Bool). cond b 𝟙 𝟘) ((eqb-eq-true_iff r r).1 refl)
+
+      -- W is zero over the diagonal, from its first row on.
+      W-below : (j r c : ℕ) → r <ℕ j → r <ℕ c → c <ℕ n → W r c ≡ 𝟘
+      W-below zero r c lj _ _ = absurd (let it : ⊥ = omega only lj in it)
+      W-below (suc j) r c lj lt lc =
+          let before : sum (λ k. l r k * W k c) r ≡ 𝟘 = sum-same _ _ r (λ k lk. ap (λ (z : ℝ). l r k * z) (W-below j k c omega omega lc) ∙ drops _) ∙ sum-none r in
+          last _ _ _ before (now.1 r omega)
+            (sym (sum-cut (λ k. l r k * W k c) r n omega (λ k a b. ap (λ (z : ℝ). z * W k c) (now.2 r k a b) ∙ zero-mul _))
+              ∙ sym (mul-is n l W r c) ∙ LW r c omega lc ∙ other-cell r c omega)
+        where
+          last : (S a w : ℝ) → S ≡ 𝟘 → a ≡ 𝟙 → S + a * w ≡ 𝟘 → w ≡ 𝟘
+          last = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) λ p q r. to_≡ (lin (of_≡ r & multiple (⊖ (var 2)) (of_≡ q) & of_≡ p) unfold follows in tt)
+
+      -- V is zero under the diagonal, from its first column on.
+      V-before : (r c : ℕ) → r <ℕ n → c ≤ℕ r → ((k : ℕ) → k <ℕ c → V r k ≡ 𝟘) → V r c * u c c ≡ unit r c
+      V-before r c lr le gone =
+          zero-first (sum-same _ _ c (λ k lk. ap (λ (z : ℝ). z * u k c) (gone k lk) ∙ zero-mul _) ∙ sum-none c)
+            ∙ sym (sum-cut (λ k. V r k * u k c) c n omega (λ k a b. ap (λ (z : ℝ). V r k * z) (now.3 k c a b) ∙ drops _))
+            ∙ sym (mul-is n V u r c) ∙ VU r c lr omega
+        where
+          zero-first : {z w : ℝ} → z ≡ 𝟘 → w ≡ z + w
+          zero-first {z} {w} is = sym (ap (λ (q : ℝ). q + w) is ∙ zero-add w)
+      V-under : (j r c : ℕ) → c <ℕ j → c <ℕ r → r <ℕ n → V r c ≡ 𝟘
+      V-under zero r c lj _ _ = absurd (let it : ⊥ = omega only lj in it)
+      V-under (suc j) r c lj lt lr =
+          cancel (V r c) (u c c) _ (mul-inv _ (pivots c omega)) (V-before r c lr omega (λ k lk. V-under j r k omega omega lr) ∙ other-cell r c omega)
+        where
+          cancel : (v w i : ℝ) → w * i ≡ 𝟙 → v * w ≡ 𝟘 → v ≡ 𝟘
+          cancel = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) λ a b. to_≡ (lin (multiple (var 2) (of_≡ b) & multiple (⊖ (var 0)) (of_≡ a)) unfold follows in tt)
+      V-diagonal : (r : ℕ) → r <ℕ n → V r r * u r r ≡ 𝟙
+      V-diagonal r lr = V-before r r lr omega (λ k lk. V-under (suc k) r k omega lk lr) ∙ same-cell r
+
+      -- The trace, in two parts.
+      parts-L : ℝ
+      parts-L = sum (λ r. sum (λ k. dL r k * W k r) n) n
+      parts-U : ℝ
+      parts-U = sum (λ k. sum (λ c. dU k c * V c k) n) n
+
+      total : trace-of n y dX ≡ parts-L + parts-U
+      total =
+          sym (sum-reorder n order back orders (λ r. sum (λ c. y c r * dX r c) n))
+            ∙ sum-same _ _ n (λ r lr.
+                sum-same _ _ n (λ c lc.
+                  ap (λ (z : ℝ). p c r * z) (split r c lr lc)
+                    ∙ sym (sum-scale (p c r) (λ k. dL r k * u k c + l r k * dU k c) n)
+                    ∙ sum-same _ _ n (λ k _. open-up (p c r) (dL r k) (u k c) (l r k) (dU k c))
+                    ∙ sum-add (λ k. dL r k * (u k c * p c r)) (λ k. dU k c * (p c r * l r k)) n)
+                  ∙ sum-add (λ c. sum (λ k. dL r k * (u k c * p c r)) n) (λ c. sum (λ k. dU k c * (p c r * l r k)) n) n)
+            ∙ sum-add (λ r. sum (λ c. sum (λ k. dL r k * (u k c * p c r)) n) n) (λ r. sum (λ c. sum (λ k. dU k c * (p c r * l r k)) n) n) n
+            ∙ ap₂ ◌+◌
+                (sum-same _ _ n (λ r _.
+                  sum-swap (λ c k. dL r k * (u k c * p c r)) n n
+                    ∙ sum-same _ _ n (λ k _. sum-scale (dL r k) (λ c. u k c * p c r) n ∙ ap (λ (z : ℝ). dL r k * z) (sym (mul-is n u p k r)))))
+                (sum-same _ _ n (λ r _. sum-swap (λ c k. dU k c * (p c r * l r k)) n n)
+                  ∙ sum-swap (λ r k. sum (λ c. dU k c * (p c r * l r k)) n) n n
+                  ∙ sum-same _ _ n (λ k _.
+                      sum-swap (λ r c. dU k c * (p c r * l r k)) n n
+                        ∙ sum-same _ _ n (λ c _. sum-scale (dU k c) (λ r. p c r * l r k) n ∙ ap (λ (z : ℝ). dU k c * z) (sym (mul-is n p l c k)))))
+        where
+          open-up : (p a b c d : ℝ) → p * (a * b + c * d) ≡ a * (b * p) + d * (p * c)
+          open-up = solve (algebra ℝ) 5 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+
+      first-part : parts-L ≡ 𝟘
+      first-part =
+          sum-same _ _ n (λ r lr.
+            sum-same _ _ n (λ k lk. go r k lr lk (ltb k r) refl) ∙ sum-none n)
+            ∙ sum-none n
+        where
+          go : (r k : ℕ) → r <ℕ n → k <ℕ n → (b : Bool) → ltb k r ≡ b → dL r k * W k r ≡ 𝟘
+          go r k lr lk true is = ap (λ (z : ℝ). dL r k * z) (W-below (suc k) k r omega ((ltb-eq-true_iff k r).0 is) lr) ∙ drops _
+          go r k lr lk false is =
+              let le : r ≤ℕ k = grind only (is, ltb-eq-true_iff k r) in
+              ap (λ (z : ℝ). z * W k r) (dL-zero r k le lk) ∙ zero-mul _
+
+      second-part : parts-U ≡ sum (λ k. V k k * dU k k) n
+      second-part = sum-same _ _ n λ k lk.
+          sum-same _ _ n (λ c lc. go k c lk lc (eqb c k) refl)
+            ∙ sum-pick (λ c. V c c * dU c c) k n lk
+        where
+          go : (k c : ℕ) → k <ℕ n → c <ℕ n → (b : Bool) → eqb c k ≡ b → dU k c * V c k ≡ cond (eqb c k) (V c c * dU c c) 𝟘
+          go k c lk lc true is =
+              let eq : c ≡ k = (eqb-eq-true_iff c k).0 is in
+              subst (λ (m : ℕ). dU m c * V c m ≡ V c c * dU c c) eq (mul_comm _ _) ∙ sym (ap (λ (b : Bool). cond b (V c c * dU c c) 𝟘) is)
+          go k c lk lc false is =
+              let far : ¬ (c ≡ k) = (eqb-eq-false_iff c k).0 is in
+              none (ltb c k) refl far ∙ sym (ap (λ (b : Bool). cond b (V c c * dU c c) 𝟘) is)
+            where
+              none : (b : Bool) → ltb c k ≡ b → ¬ (c ≡ k) → dU k c * V c k ≡ 𝟘
+              none true lt far = ap (λ (z : ℝ). z * V c k) (dU-zero k c ((ltb-eq-true_iff c k).0 lt) lk) ∙ zero-mul _
+              none false ge far =
+                  let gt : k <ℕ c = grind only (ge, far, ltb-eq-true_iff c k) in
+                  ap (λ (z : ℝ). dU k c * z) (V-under (suc k) c k omega gt lc) ∙ drops _
+
+  -- The product of the pivots, times a sign that stays: its derivative is
+  -- itself times the trace.
+  pub determinant-deriv : (sign : ℝ) → DerivAt (λ s e. sign * product-of (λ k. U k k s e) n) t h (sign * product-of (λ k. U k k t h) n * trace-of n y dX)
+  unfolding product-of sum
+  determinant-deriv sign =
+      let (ratio, each, is) = ratios in
+      DerivAt-same _ t h _ _ (go sign _ _ ∙ ap (λ (z : ℝ). sign * product-of (λ k. U k k t h) n * z) is)
+        (DerivAt-mul (λ s e. sign) (λ s e. product-of (λ k. U k k s e) n) t h 𝟘 _ (still sign) (products ratio each n (let it : n ≤ℕ n = omega in it)))
+    where
+      still : (v : ℝ) → DerivAt (λ s (k : D s). v) t h 𝟘
+      still v = straight _ t h _ λ s k. flat v s t
+        where
+          flat : (v s t : ℝ) → v - v ≡ (s - t) * 𝟘
+          flat = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+      go : (a p r : ℝ) → 𝟘 * p + a * (p * r) ≡ a * p * r
+      go = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+      products : (ratio : ℕ → ℝ) → Ratios ratio → (m : ℕ) → m ≤ℕ n
+          → DerivAt (λ s e. product-of (λ k. U k k s e) m) t h (product-of (λ k. U k k t h) m * sum ratio m)
+      products ratio each zero _ = DerivAt-same _ t h _ _ (sym (drops _)) (still 𝟙)
+      products ratio each (suc m) l =
+          DerivAt-same _ t h _ _ (grow _ _ _ _)
+            (DerivAt-mul (λ s e. product-of (λ k. U k k s e) m) (U m m) t h _ _ (products ratio each m omega) (each m omega))
+        where
+          grow : (p s u r : ℝ) → p * s * u + p * (r * u) ≡ p * u * (s + r)
+          grow = solve (algebra ℝ) 4 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+
+  -- The logarithms of the pivots' sizes add up to that of the determinant's
+  -- size. The derivative of their sum is the trace.
+  pub log-size-deriv : DerivAt (λ s e. log-sizes n (λ k s e. U k k s e) (λ k l s e. (triangles s e).4 k l) s e) t h (trace-of n y dX)
+  unfolding log-sizes sum
+  log-size-deriv =
+      let (ratio, each, is) = ratios in
+      DerivAt-same _ t h _ _ (sum-same _ _ n (λ k _. refl) ∙ is)
+        (up-to ratio each n (let it : n ≤ℕ n = omega in it) (λ k l s e. (triangles s e).4 k l))
+    where
+      still : (v : ℝ) → DerivAt (λ s (k : D s). v) t h 𝟘
+      still v = straight _ t h _ λ s k. flat v s t
+        where
+          flat : (v s t : ℝ) → v - v ≡ (s - t) * 𝟘
+          flat = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+      up-to : (ratio : ℕ → ℝ) → Ratios ratio → (m : ℕ) → m ≤ℕ n → (far : (k : ℕ) → k <ℕ m → (s : ℝ) (e : D s) → U k k s e # 𝟘)
+          → DerivAt (λ s e. log-sizes m (λ k s e. U k k s e) far s e) t h (sum ratio m)
+      up-to ratio each zero _ far = still 𝟘
+      up-to ratio each (suc m) l far =
+          DerivAt-add _ _ t h _ _ (up-to ratio each m omega (λ k p. far k omega))
+            (DerivAt-same _ t h _ _ (cancel _ _ _ (mul-inv _ (far m omega t h)))
+              (DerivAt-after log-size (U m m) (λ s e. far m omega s e) t h _ _ (log-size-slope (U m m t h) (far m omega t h)) (each m omega)))
+        where
+          cancel : (r u i : ℝ) → u * i ≡ 𝟙 → i * (r * u) ≡ r
+          cancel = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) λ a. to_≡ (lin (multiple (var 0) (of_≡ a)) unfold follows in tt)

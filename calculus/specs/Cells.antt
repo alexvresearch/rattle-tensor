@@ -1,0 +1,185 @@
+-- The slope formulas are derivatives. Each theorem gives the derivative of a
+-- real function, and says that the formula stands for that times the change.
+--
+-- `Abs`, `Relu`, `Max` and `Min` are covered on each side of their kink or tie,
+-- `Sqrt` and `Ln` above zero, and `Div` where the right cell is apart from zero.
+-- The functions of the kernels are those of the compiler's contracts: `exp`,
+-- `log`, `sqrt` and `tanh` on the real numbers.
+
+from Prim.Native.Nat use ℕ
+from Rattle.calculus.specs.Formula use
+    Formula, Means, Side, above, below, change, first, level, minus, nothing, opposite, over, plus, result, second, slope, slope_left, slope_right,
+    times, unit
+from Rattle.core.specs.Numbers.Elementary.Functions use cosh, cosh-pos, sinh, tanh
+from Rattle.kernels.types use
+    Abs, Add, AtMost, Binary, Div, Equal, Exp, Less, Ln, Max, Min, Mul, Negate, Relu, Sigmoid, Sqrt, Sub, Tanh, Unary
+use reals.Analysis.Deriv
+from reals.Analysis.Deriv use DerivEverywhere, minus as minus-deriv, plus as plus-deriv, scaled
+from reals.Analysis.Exp use exp, exp-pos, exp-zero, exp_deriv, reflected
+from reals.Analysis.Log use log
+from reals.Analysis.Partial use
+    DerivAt, DerivAt-add, DerivAt-after, DerivAt-mul, DerivAt-of_DerivEverywhere, DerivAt-same, Near-map, inv_deriv
+from reals.Analysis.PartialReal use log_deriv, sqrt_deriv
+from reals.Analysis.Sqrt use sqrt, sqrt-mul-sqrt_of_nonneg, sqrt-pos
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
+from reals.Field.CompleteField use abs, inv, max, min, neg, rat, 𝟘, 𝟙, ½, ◌#◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤±◌, ◌≤◌
+from reals.Field.FieldLaws use <_of_gap, algebra, fold-rat, max-eq_left, max-eq_right, mul-inv, rat-pos, reify, ≤_of_<
+use reals.Rational.Rat as Q
+from reals.Rational.RatFacts use zero-lt-one
+from reals.Solver.Linear use decide, lin, multiple, of_≡, over as solve, to_≡, ◌&◌, ◌✕◌
+use reals.Solver.Order as Ord
+from reals.Solver.Poly use alike, follows, var, ◌⊗◌
+from reals.Solver.Ring use ring
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- A function that moves in a straight line, and two equal functions
+
+line : (u v w e t : ℝ) → u - v ≡ w → 𝟘 ≤ e → 𝟘 ≤ t → u - v - w ≤± e * t
+line = solve (algebra ℝ) 5 _ λ ρ.
+    simp (reify, fold-rat ρ)
+      λ a b c.
+        ( lin (of_≡ a & b ✕ c) unfold follows in tt
+        , lin (of_≡ a & b ✕ c) unfold follows in tt)
+
+pub straight : {D : ℝ → Type 0} → (f : (x : ℝ) → D x → ℝ) (x : ℝ) (h : D x) (d : ℝ)
+    → ((y : ℝ) (k : D y) → f y k - f x h ≡ (y - x) * d) → DerivAt f x h d
+straight f x h d moves ε p =
+    ∣ (Q.𝟙, zero-lt-one, λ y k _. line _ _ _ _ _ (moves y k) (≤_of_< _ _ (rat-pos ℝ ε p)) (Ord.abs_nonneg (algebra ℝ) _)) ∣₁
+
+pub alike-deriv : {D : ℝ → Type 0} → (f g : (x : ℝ) → D x → ℝ) (x : ℝ) (h : D x) (d : ℝ)
+    → ((y : ℝ) (k : D y) → f y k ≡ g y k) → DerivAt f x h d → DerivAt g x h d
+alike-deriv f g x h d same m ε p =
+    Near-map x _ _ (λ y k. subst (λ (it : ℝ). it ≤± rat ε * abs (y - x)) (ap (λ (it : ℝ). it - f x h - (y - x) * d) (same y k) ∙ ap (λ (it : ℝ). g y k - it - (y - x) * d) (same x h))) (m ε p)
+
+-- ---- Functions of one cell
+
+-- The part of the line where the function is smooth on this side.
+abbrev pub On : Unary → Side → ℝ → Type 0
+On Abs above x = 𝟘 < x
+On Abs below x = x < 𝟘
+On Abs level x = ⊥
+On Relu above x = 𝟘 < x
+On Relu below x = x < 𝟘
+On Relu level x = ⊥
+On Sqrt _ x = 𝟘 < x
+On Ln _ x = 𝟘 < x
+On Negate _ x = ¬ ⊥
+On Exp _ x = ¬ ⊥
+On Tanh _ x = ¬ ⊥
+On Sigmoid _ x = ¬ ⊥
+
+pub raised-pos : (x : ℝ) → 𝟘 < 𝟙 + exp (neg x)
+raised-pos x = <_of_gap _ _ _ (exp-pos (neg x)) (go _)
+  where
+    go : (a : ℝ) → 𝟘 + a ≤ 𝟙 + a
+    go = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (decide unfold follows in tt)
+
+abbrev pub sigmoid : ℝ → ℝ
+sigmoid x = inv (𝟙 + exp (neg x)) (inr (raised-pos x))
+
+abbrev pub value : (op : Unary) (s : Side) (x : ℝ) → On op s x → ℝ
+value Negate _ x _ = neg x
+value Abs _ x _ = abs x
+value Sqrt _ x _ = sqrt x
+value Exp _ x _ = exp x
+value Ln _ x h = log x h
+value Tanh _ x _ = tanh x
+value Sigmoid _ x _ = sigmoid x
+value Relu _ x _ = max x 𝟘
+
+-- ---- Two functions that the curves need
+
+negated : DerivEverywhere {R = ℝ} (λ x. exp (neg x)) λ x. neg (exp (neg x))
+negated a b = Deriv.same _ _ (λ x _. ap exp (go x)) (λ x _. ap (λ (it : ℝ). neg (exp it)) (go x)) (reflected exp_deriv 𝟘 a b)
+  where
+    go : (x : ℝ) → 𝟘 - x ≡ neg x
+    go = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+raised : DerivEverywhere {R = ℝ} (λ x. 𝟙 + exp (neg x)) λ x. 𝟘 + neg (exp (neg x))
+raised a b = plus-deriv (Deriv.constant 𝟙) (negated a b)
+
+sinh-deriv : DerivEverywhere {R = ℝ} sinh λ x. ½ * (exp x + neg (neg (exp (neg x))))
+sinh-deriv a b = scaled ½ (plus-deriv (exp_deriv a b) (minus-deriv (negated a b)))
+
+cosh-deriv : DerivEverywhere {R = ℝ} cosh λ x. ½ * (exp x + neg (exp (neg x)))
+cosh-deriv a b = scaled ½ (plus-deriv (exp_deriv a b) (negated a b))
+
+-- ---- The theorem for functions of one cell
+
+-- `d` is the derivative of the function at `x`, and the formula of the library
+-- stands for `d` times the change of the result.
+abbrev pub Slope : (op : Unary) (s : Side) (x : ℝ) → On op s x → ℝ → Type 1
+Slope op s x h d = DerivAt (value op s) x h d × ((g : ℝ) → Means x x (value op s x h) g (slope op s) (g * d))
+
+pub times-one : (g : ℝ) → g * 𝟙 ≡ g
+times-one = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+pub times-less : (g : ℝ) → g * neg 𝟙 ≡ neg g
+times-less = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+pub times-zero : (g : ℝ) → g * 𝟘 ≡ 𝟘
+times-zero = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+-- Where `f` is `x`, `neg x` or zero, it moves in a straight line.
+rises : (u v x y : ℝ) → u ≡ y → v ≡ x → u - v ≡ (y - x) * 𝟙
+rises = solve (algebra ℝ) 4 _ λ ρ. simp (reify, fold-rat ρ) λ a b. to_≡ (lin (of_≡ a & of_≡ b) unfold follows in tt)
+
+falls : (u v x y : ℝ) → u ≡ neg y → v ≡ neg x → u - v ≡ (y - x) * neg 𝟙
+falls = solve (algebra ℝ) 4 _ λ ρ. simp (reify, fold-rat ρ) λ a b. to_≡ (lin (of_≡ a & of_≡ b) unfold follows in tt)
+
+rests : (u v x y : ℝ) → u ≡ 𝟘 → v ≡ 𝟘 → u - v ≡ (y - x) * 𝟘
+rests = solve (algebra ℝ) 4 _ λ ρ. simp (reify, fold-rat ρ) λ a b. to_≡ (lin (of_≡ a & of_≡ b) unfold follows in tt)
+
+pub cells : (op : Unary) (s : Side) (x : ℝ) (h : On op s x) → (d : ℝ) × Slope op s x h d
+cells Negate s x h = (neg 𝟙, (straight _ x h _ (λ y k. falls _ _ x y refl refl), λ g. times-less g))
+cells Abs above x h =
+    (𝟙, (straight _ x h _ (λ y k. rises _ _ x y (Ord.abs_of_nonneg (algebra ℝ) y (≤_of_< _ _ k)) (Ord.abs_of_nonneg (algebra ℝ) x (≤_of_< _ _ h))), λ g. times-one g))
+cells Abs below x h =
+    (neg 𝟙, (straight _ x h _ (λ y k. falls _ _ x y (Ord.abs_of_nonpos (algebra ℝ) y (≤_of_< _ _ k)) (Ord.abs_of_nonpos (algebra ℝ) x (≤_of_< _ _ h))), λ g. times-less g))
+cells Abs level x h = absurd h
+cells Relu above x h =
+    (𝟙, (straight _ x h _ (λ y k. rises _ _ x y (max-eq_left ℝ y 𝟘 (≤_of_< _ _ k)) (max-eq_left ℝ x 𝟘 (≤_of_< _ _ h))), λ g. times-one g))
+cells Relu below x h =
+    (𝟘, (straight _ x h _ (λ y k. rests _ _ x y (max-eq_right ℝ y 𝟘 (≤_of_< _ _ k)) (max-eq_right ℝ x 𝟘 (≤_of_< _ _ h))), λ g. times-zero g))
+cells Relu level x h = absurd h
+cells Sqrt s x h =
+    let r = sqrt x in
+    let i = inv r (inr (sqrt-pos x h)) in
+    (½ * i, (sqrt_deriv x h, λ g. (g, r + r, refl, (r, r, refl, refl, refl), inr (twice-pos r (sqrt-pos x h)), go g r i (mul-inv _ _))))
+  where
+    go : (g r i : ℝ) → r * i ≡ 𝟙 → g * (½ * i) * (r + r) ≡ g
+    go = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) λ a. to_≡ (lin (multiple (var 0) (of_≡ a)) unfold follows in tt)
+    twice-pos : (r : ℝ) → 𝟘 < r → 𝟘 < r + r
+    twice-pos r h = <_of_gap _ _ _ h (up r (≤_of_< _ _ h))
+      where
+        up : (r : ℝ) → 𝟘 ≤ r → 𝟘 + r ≤ r + r
+        up = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) λ a. lin a unfold follows in tt
+cells Exp s x h = (exp x, (DerivAt-of_DerivEverywhere exp exp exp_deriv x h, λ g. (g, exp x, refl, refl, refl)))
+cells Ln s x h = (inv x (inr h), (log_deriv x h, λ g. (g, x, refl, refl, inr h, go g x _ (mul-inv _ _))))
+  where
+    go : (g x i : ℝ) → x * i ≡ 𝟙 → g * i * x ≡ g
+    go = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) λ a. to_≡ (lin (multiple (var 0) (of_≡ a)) unfold follows in tt)
+cells Tanh s x h =
+    let t = tanh x in
+    let i = inv (cosh x) (inr (cosh-pos x)) in
+    ( 𝟙 - t * t
+    , ( DerivAt-same _ x h _ _ (go (exp x) (exp (neg x)) i (mul-inv _ _))
+        (DerivAt-mul (λ y _. sinh y) (λ y _. inv (cosh y) (inr (cosh-pos y))) x h _ _
+          (DerivAt-of_DerivEverywhere _ _ sinh-deriv x h)
+          (DerivAt-after inv (λ y _. cosh y) (λ y _. inr (cosh-pos y)) x h _ _ (inv_deriv _ _) (DerivAt-of_DerivEverywhere _ _ cosh-deriv x h)))
+    , λ g. (g, 𝟙 - t * t, refl, (𝟙, t * t, refl, (t, t, refl, refl, refl), refl), refl)) )
+  where
+    go : (e f i : ℝ) → ½ * (e + f) * i ≡ 𝟙
+        → ½ * (e + neg (neg f)) * i + ½ * (e - f) * (neg (i * i) * (½ * (e + neg f))) ≡ 𝟙 - ½ * (e - f) * i * (½ * (e - f) * i)
+    go = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) λ a. to_≡ (lin (of_≡ a) unfold follows in tt)
+cells Sigmoid s x h =
+    let y = sigmoid x in
+    ( y * (𝟙 - y)
+    , ( DerivAt-same _ x h _ _ (go (exp (neg x)) y (mul-inv _ _))
+        (DerivAt-after inv (λ y _. 𝟙 + exp (neg y)) (λ y _. inr (raised-pos y)) x h _ _ (inv_deriv _ _) (DerivAt-of_DerivEverywhere _ _ raised x h))
+    , λ g. (g, y * (𝟙 - y), refl, (y, 𝟙 - y, refl, (𝟙, y, refl, refl, refl), refl), refl)) )
+  where
+    go : (f y : ℝ) → (𝟙 + f) * y ≡ 𝟙 → neg (y * y) * (𝟘 + neg f) ≡ y * (𝟙 - y)
+    go = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) λ a. to_≡ (lin (multiple (var 1) (of_≡ a)) unfold follows in tt)

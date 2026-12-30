@@ -1,0 +1,191 @@
+-- The slope formulas of the operations on two cells are derivatives. Both cells
+-- may move at once: along any two curves that have a derivative, the result's
+-- derivative is the left slope times the left cell's, plus the right slope times
+-- the right cell's. Holding one cell still gives the two partial derivatives.
+
+from Rattle.calculus.specs.Cells use alike-deriv, straight, times-less, times-one, times-zero
+from Rattle.calculus.specs.Formula use
+    Formula, Means, Side, above, below, level, slope_left, slope_right
+from Rattle.kernels.types use Add, AtMost, Binary, Div, Equal, Less, Max, Min, Mul, Sub
+from reals.Analysis.Partial use DerivAt, DerivAt-add, DerivAt-after, DerivAt-mul, DerivAt-same, inv_deriv
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
+from reals.Field.CompleteField use inv, max, min, neg, rat, 𝟘, 𝟙, ◌#◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from reals.Field.FieldLaws use algebra, fold-rat, max-eq_left, max-eq_right, min-eq_left, min-eq_right, mul-inv, reify, ≤_of_<
+from reals.Solver.Linear use lin, multiple, of_≡, over as solve, to_≡, ◌&◌
+from reals.Solver.Poly use alike, follows, var, ⊖, ◌⊗◌
+from reals.Solver.Ring use ring
+from std.Path use refl, sym, ◌≡◌
+
+-- Where the operation is smooth on this side. `above` means that the left cell
+-- is the greater one.
+abbrev pub On : Binary → Side → (a b : ℝ) → Type 0
+On Add _ a b = ¬ ⊥
+On Sub _ a b = ¬ ⊥
+On Mul _ a b = ¬ ⊥
+On Div _ a b = b # 𝟘
+On Max above a b = b < a
+On Max below a b = a < b
+On Max level a b = ⊥
+On Min above a b = b < a
+On Min below a b = a < b
+On Min level a b = ⊥
+On Less above a b = b < a
+On Less below a b = a < b
+On Less level a b = ⊥
+On AtMost above a b = b < a
+On AtMost below a b = a < b
+On AtMost level a b = ⊥
+On Equal above a b = b < a
+On Equal below a b = a < b
+On Equal level a b = ⊥
+
+-- A test is one where it holds and zero elsewhere.
+abbrev pub value : (op : Binary) (s : Side) (a b : ℝ) → On op s a b → ℝ
+value Add _ a b _ = a + b
+value Sub _ a b _ = a - b
+value Mul _ a b _ = a * b
+value Div _ a b h = a * inv b h
+value Max _ a b _ = max a b
+value Min _ a b _ = min a b
+value Less above a b _ = 𝟘
+value Less below a b _ = 𝟙
+value Less level a b _ = 𝟘
+value AtMost above a b _ = 𝟘
+value AtMost below a b _ = 𝟙
+value AtMost level a b _ = 𝟙
+value Equal above a b _ = 𝟘
+value Equal below a b _ = 𝟘
+value Equal level a b _ = 𝟙
+
+abbrev pub left : (op : Binary) (s : Side) (a b : ℝ) → On op s a b → ℝ
+left Add _ a b _ = 𝟙
+left Sub _ a b _ = 𝟙
+left Mul _ a b _ = b
+left Div _ a b h = inv b h
+left Max above a b _ = 𝟙
+left Max below a b _ = 𝟘
+left Max level a b _ = 𝟘
+left Min above a b _ = 𝟘
+left Min below a b _ = 𝟙
+left Min level a b _ = 𝟘
+left Less _ a b _ = 𝟘
+left AtMost _ a b _ = 𝟘
+left Equal _ a b _ = 𝟘
+
+abbrev pub right : (op : Binary) (s : Side) (a b : ℝ) → On op s a b → ℝ
+right Add _ a b _ = 𝟙
+right Sub _ a b _ = neg 𝟙
+right Mul _ a b _ = a
+right Div _ a b h = neg (a * inv b h * inv b h)
+right Max above a b _ = 𝟘
+right Max below a b _ = 𝟙
+right Max level a b _ = 𝟙
+right Min above a b _ = 𝟙
+right Min below a b _ = 𝟘
+right Min level a b _ = 𝟙
+right Less _ a b _ = 𝟘
+right AtMost _ a b _ = 𝟘
+right Equal _ a b _ = 𝟘
+
+-- ---- The formulas of the library stand for the change times these slopes
+
+pub left-formula : (op : Binary) (s : Side) (a b : ℝ) (h : On op s a b) (g : ℝ)
+    → Means a b (value op s a b h) g (slope_left op s) (g * left op s a b h)
+left-formula Add _ a b _ g = times-one g
+left-formula Sub _ a b _ g = times-one g
+left-formula Mul _ a b _ g = (g, b, refl, refl, refl)
+left-formula Div _ a b h g = (g, b, refl, refl, h, go g b _ (mul-inv b h))
+  where
+    go : (g b i : ℝ) → b * i ≡ 𝟙 → g * i * b ≡ g
+    go = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) λ e. to_≡ (lin (multiple (var 0) (of_≡ e)) unfold follows in tt)
+left-formula Max above a b _ g = times-one g
+left-formula Max below a b _ g = times-zero g
+left-formula Max level a b h g = absurd h
+left-formula Min above a b _ g = times-zero g
+left-formula Min below a b _ g = times-one g
+left-formula Min level a b h g = absurd h
+left-formula Less _ a b _ g = times-zero g
+left-formula AtMost _ a b _ g = times-zero g
+left-formula Equal _ a b _ g = times-zero g
+
+pub right-formula : (op : Binary) (s : Side) (a b : ℝ) (h : On op s a b) (g : ℝ)
+    → Means a b (value op s a b h) g (slope_right op s) (g * right op s a b h)
+right-formula Add _ a b _ g = times-one g
+right-formula Sub _ a b _ g = times-less g
+right-formula Mul _ a b _ g = (g, a, refl, refl, refl)
+right-formula Div _ a b h g = (neg g * (a * inv b h), b, (neg g, a * inv b h, refl, refl, refl), refl, h, go g a b _ (mul-inv b h))
+  where
+    go : (g a b i : ℝ) → b * i ≡ 𝟙 → g * neg (a * i * i) * b ≡ neg g * (a * i)
+    go = solve (algebra ℝ) 4 _ λ ρ.
+        simp (reify, fold-rat ρ) λ e. to_≡ (lin (multiple (⊖ (var 0 ⊗ var 1 ⊗ var 3)) (of_≡ e)) unfold follows in tt)
+right-formula Max above a b _ g = times-zero g
+right-formula Max below a b _ g = times-one g
+right-formula Max level a b h g = absurd h
+right-formula Min above a b _ g = times-one g
+right-formula Min below a b _ g = times-zero g
+right-formula Min level a b h g = absurd h
+right-formula Less _ a b _ g = times-zero g
+right-formula AtMost _ a b _ g = times-zero g
+right-formula Equal _ a b _ g = times-zero g
+
+-- ---- They are the derivative along any curves
+
+mod _ {D : ℝ → Type 0} (a b : (t : ℝ) → D t → ℝ) (t : ℝ) (h : D t) (da db : ℝ) where
+  abbrev pub Along : (op : Binary) (s : Side) → Type 1
+  Along op s =
+      (on : (u : ℝ) (k : D u) → On op s (a u k) (b u k))
+      → DerivAt a t h da → DerivAt b t h db
+      → DerivAt (λ u k. value op s (a u k) (b u k) (on u k)) t h (left op s (a t h) (b t h) (on t h) * da + right op s (a t h) (b t h) (on t h) * db)
+
+  first-only : (d e : ℝ) → d ≡ 𝟙 * d + 𝟘 * e
+  first-only = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+  second-only : (d e : ℝ) → e ≡ 𝟘 * d + 𝟙 * e
+  second-only = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+  still : (c : ℝ) → DerivAt (λ u (k : D u). c) t h (𝟘 * da + 𝟘 * db)
+  still c = straight _ t h _ λ u k. go c u t da db
+    where
+      go : (c u t d e : ℝ) → c - c ≡ (u - t) * (𝟘 * d + 𝟘 * e)
+      go = solve (algebra ℝ) 5 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+  pub pairs : (op : Binary) (s : Side) → Along op s
+  pairs Add _ on m n = DerivAt-same _ t h _ _ (go da db) (DerivAt-add a b t h da db m n)
+    where
+      go : (d e : ℝ) → d + e ≡ 𝟙 * d + 𝟙 * e
+      go = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+  pairs Sub _ on m n = DerivAt-same _ t h _ _ (go da db) (DerivAt-add a (λ u k. neg (b u k)) t h da (neg 𝟙 * db) m less)
+    where
+      less : DerivAt (λ u k. neg (b u k)) t h (neg 𝟙 * db)
+      less = DerivAt-after (λ x (_ : ¬ ⊥). neg x) b (λ u k it. it) t h db (neg 𝟙) (straight _ _ _ _ λ y k. turn y (b t h)) n
+        where
+          turn : (y x : ℝ) → neg y - neg x ≡ (y - x) * neg 𝟙
+          turn = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+      go : (d e : ℝ) → d + neg 𝟙 * e ≡ 𝟙 * d + neg 𝟙 * e
+      go = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+  pairs Mul _ on m n = DerivAt-same _ t h _ _ (go _ _ da db) (DerivAt-mul a b t h da db m n)
+    where
+      go : (x y d e : ℝ) → d * y + x * e ≡ y * d + x * e
+      go = solve (algebra ℝ) 4 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+  pairs Div _ on m n =
+      DerivAt-same _ t h _ _ (go _ _ da db)
+        (DerivAt-mul a (λ u k. inv (b u k) (on u k)) t h da _ m (DerivAt-after inv b on t h db _ (inv_deriv _ _) n))
+    where
+      go : (x i d e : ℝ) → d * i + x * (neg (i * i) * e) ≡ i * d + neg (x * i * i) * e
+      go = solve (algebra ℝ) 4 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+  pairs Max above on m n = DerivAt-same _ t h _ _ (first-only da db) (alike-deriv a _ t h da (λ u k. sym (max-eq_left ℝ _ _ (≤_of_< _ _ (on u k)))) m)
+  pairs Max below on m n = DerivAt-same _ t h _ _ (second-only da db) (alike-deriv b _ t h db (λ u k. sym (max-eq_right ℝ _ _ (≤_of_< _ _ (on u k)))) n)
+  pairs Max level on m n = absurd (on t h)
+  pairs Min above on m n = DerivAt-same _ t h _ _ (second-only da db) (alike-deriv b _ t h db (λ u k. sym (min-eq_right ℝ _ _ (≤_of_< _ _ (on u k)))) n)
+  pairs Min below on m n = DerivAt-same _ t h _ _ (first-only da db) (alike-deriv a _ t h da (λ u k. sym (min-eq_left ℝ _ _ (≤_of_< _ _ (on u k)))) m)
+  pairs Min level on m n = absurd (on t h)
+  pairs Less above on m n = still 𝟘
+  pairs Less below on m n = still 𝟙
+  pairs Less level on m n = absurd (on t h)
+  pairs AtMost above on m n = still 𝟘
+  pairs AtMost below on m n = still 𝟙
+  pairs AtMost level on m n = absurd (on t h)
+  pairs Equal above on m n = still 𝟘
+  pairs Equal below on m n = still 𝟘
+  pairs Equal level on m n = absurd (on t h)

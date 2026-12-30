@@ -1,0 +1,319 @@
+-- The tables of slopes of the steps that solve or take a matrix apart.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌ as ◌*ℕ◌, ◌+◌ as ◌+ℕ◌, ◌/◌, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌
+from Rattle.calculus.specs.Adding use sum-by, sum-deriv, sum-none, sum-pick, sum-same, sum-swap
+from Rattle.calculus.specs.Between use ahead, ahead-moved, ahead-sent, around, around-moved, around-sent, neg-sum
+from Rattle.calculus.specs.Cells use alike-deriv
+from Rattle.calculus.specs.Columns use others
+from Rattle.calculus.specs.Determinant use determinant-deriv, log-size-deriv, log-sizes, product-of, trace-of
+from Rattle.calculus.specs.Forms use form, form-is, form-turn
+from Rattle.calculus.specs.Gradient use Moving
+from Rattle.calculus.specs.Grid use cell-inside, column-inside, column-of, row-inside, row-of, sum-grid, table, turn, whole-cell
+from Rattle.calculus.specs.Inverse use inverse-deriv
+from Rattle.calculus.specs.Limits use Close
+from Rattle.calculus.specs.Matrix use Inverse, Matrix, mul, mul-assoc, mul-is, mul-same, unit, unit-mul
+from Rattle.calculus.specs.Passing use even, flat-meet, held, left-back, left-pass, left-slope, meet, meet-flat, meet-turn, rebuilt, taken, values-pass, vectors-back, vectors-pass, vectors-slope
+from Rattle.calculus.specs.Rules use Fits, one-fits, two-fits
+from Rattle.calculus.specs.Spectral use still, value-deriv
+from Rattle.calculus.specs.Steps use Made, Sends, Step, cells-of, determines, eigenvectors, inverts, left-vectors, logs, right-vectors, solves, values
+from Rattle.calculus.specs.Tables use Added, AddedTwo, Table, at-one, at-two, cond-times, drops, flip, moved, pick, sent, times-cond
+from Rattle.calculus.specs.Vectors use Eigen, Split, eigenvector-deriv, left-vector-deriv, split-turn
+from Rattle.calculus.specs.Walk use Cells
+from native.Bool use eqb
+from reals.Analysis.DerivUnique use LimitPoint
+from reals.Analysis.Partial use DerivAt, DerivAt-add, DerivAt-mul, DerivAt-same
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_field
+from reals.Field.CompleteField use neg, ½, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌
+from reals.Field.FieldLaws use algebra, fold-rat, mul_assoc, mul_comm, one-mul, reify, zero-add
+from reals.Field.Sum use sum, sum-add, sum-scale
+from reals.Solver.Linear use lin, multiple, of_≡, over as solve, to_≡, ◌&◌
+from reals.Solver.Poly use alike, follows, var, ⊖
+from reals.Solver.Ring use ring
+from std.Bool use Bool, cond, false, true
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- One cell changes by one.
+abbrev alone : ℕ → ℕ → ℝ
+alone u v = cond (eqb u v) 𝟙 𝟘
+
+-- When the slopes `L` along any speed and the sending `A` of any change agree on
+-- every sum, one table has both.
+mod _ (count cells : ℕ) (L A : (ℕ → ℝ) → ℕ → ℝ)
+    (agree : (g d : ℕ → ℝ) → sum (λ u. g u * L d u) count ≡ sum (λ i. A g i * d i) cells) where
+  abbrev slopes-of : Table
+  slopes-of u i = A (alone u) i
+
+  slopes-move : (d : ℕ → ℝ) (u : ℕ) → u <ℕ count → sum (λ i. slopes-of u i * d i) cells ≡ L d u
+  slopes-move d u l =
+      sym (agree (alone u) d) ∙ sum-same _ _ count (λ v _. cond-times (eqb u v) 𝟙 (L d v) ∙ ap (λ (z : ℝ). cond (eqb u v) z 𝟘) (one-mul _)) ∙ pick (L d) u count l
+
+  slopes-send : (g : ℕ → ℝ) (i : ℕ) → i <ℕ cells → sum (λ u. g u * slopes-of u i) count ≡ A g i
+  slopes-send g i l =
+      sum-same _ _ count (λ u lu. ap (λ (z : ℝ). g u * z) (at-cell (alone u) ∙ sym (agree (alone u) (alone i)) ∙ lone u lu))
+        ∙ agree g (alone i) ∙ sym (at-cell g)
+    where
+      at-cell : (g : ℕ → ℝ) → A g i ≡ sum (λ j. A g j * alone i j) cells
+      at-cell g = sym (sum-same _ _ cells (λ j _. times-cond (eqb i j) (A g j) 𝟙 ∙ ap (λ (z : ℝ). cond (eqb i j) z 𝟘) (keep _)) ∙ pick (A g) i cells l)
+        where
+          keep : (x : ℝ) → x * 𝟙 ≡ x
+          keep = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+      lone : (u : ℕ) → u <ℕ count → sum (λ v. alone u v * L (alone i) v) count ≡ L (alone i) u
+      lone u lu = sum-same _ _ count (λ v _. cond-times (eqb u v) 𝟙 (L (alone i) v) ∙ ap (λ (z : ℝ). cond (eqb u v) z 𝟘) (one-mul _)) ∙ pick (L (alone i)) u count lu
+
+-- The reciprocals of a difference and of its opposite.
+opposite-reciprocals : (a b o r : ℝ) → (a - b) * o ≡ 𝟙 → (b - a) * r ≡ 𝟙 → r ≡ neg o
+opposite-reciprocals = solve (algebra ℝ) 4 _ λ ρ.
+    simp (reify, fold-rat ρ) λ p q. to_≡ (lin (multiple (⊖ (var 3)) (of_≡ p) & multiple (⊖ (var 2)) (of_≡ q)) unfold follows in tt)
+
+mod _ (size : ℕ → ℕ) {D : ℝ → Type 0} (value : (k u : ℕ) (t : ℝ) → D t → ℝ) (factor : (k which r c : ℕ) (t : ℝ) → D t → ℝ) (t : ℝ) (h : D t)
+    (dense : LimitPoint D t) (k : ℕ) where
+  abbrev Fitted : Step → Type 1
+  Fitted step = (table : (j u i : ℕ) → ℝ) × Fits size value factor t h k step table
+
+  abbrev grid : (j wide : ℕ) (r c : ℕ) (s : ℝ) → D s → ℝ
+  grid j wide = cells-of size value factor k j wide
+
+  abbrev here : (j wide : ℕ) → Matrix
+  here j wide r c = grid j wide r c t h
+
+  abbrev kept : (which : ℕ) → Matrix
+  kept which r c = factor k which r c t h
+
+  -- The cells of a matrix move as those of its array.
+  grid-moves : (how : Cells) → Moving size value t h k how → (a rows wide : ℕ) → a <ℕ k → size a ≡ rows *ℕ wide
+      → (r c : ℕ) → r <ℕ rows → c <ℕ wide → DerivAt (grid a wide r c) t h (table wide (how a) r c)
+  grid-moves how moving a rows wide before is r c lr lc =
+      moving a (r *ℕ wide +ℕ c) before (subst (λ (n : ℕ). r *ℕ wide +ℕ c <ℕ n) (sym is) (cell-inside rows wide r c lr lc))
+
+  -- And the other way.
+  cell-moves : (rows wide : ℕ) → size k ≡ rows *ℕ wide → (d : Matrix)
+      → ((r c : ℕ) → r <ℕ rows → c <ℕ wide → DerivAt (grid k wide r c) t h (d r c))
+      → (u : ℕ) → u <ℕ size k → DerivAt (value k u) t h (d (u / wide) (u % wide))
+  cell-moves rows wide is d each u l =
+      let m : u <ℕ rows *ℕ wide = subst (λ (n : ℕ). u <ℕ n) is l in
+      subst (λ (v : ℕ). DerivAt (value k v) t h (d (u / wide) (u % wide))) (whole-cell wide u)
+        (each (u / wide) (u % wide) (row-inside rows wide u m) (column-inside rows wide u m))
+
+  upto : (f : ℕ → ℝ) {m n : ℕ} → m ≡ n → sum f m ≡ sum f n
+  upto f is = ap (sum f) is
+
+  -- ---- Inverses and solutions
+
+  pub inverts-fit : (a n : ℕ) → Made size value factor k (inverts a n) → Fitted (inverts a n)
+  inverts-fit a n (before, in-size, out-size, inverse) =
+      let Y = here k n in
+      let M = around n n Y Y in
+      ( at-one a M
+      , one-fits size value factor t h k (inverts a n) a M before
+          (λ how moving u l.
+            DerivAt-same _ t h _ _ (sym (upto _ in-size ∙ around-moved n n Y Y (how a) u))
+              (cell-moves n n out-size (λ r c. neg (mul n Y (mul n (table n (how a)) Y) r c))
+                (inverse-deriv n (grid a n) (grid k n) t h inverse (table n (how a)) (grid-moves how moving a n n before in-size)) u l))
+          (λ old new added.
+            ( (λ i. neg (mul n (mul n (turn Y) (table n (old k))) (turn Y) (i / n) (i % n)))
+            , (λ i _. sym (upto _ out-size ∙ around-sent n n Y Y (old k) i))
+            , added )) )
+
+  pub solves-fit : (a b n m : ℕ) → Made size value factor k (solves a b n m) → Fitted (solves a b n m)
+  solves-fit a b n m (first, second, a-size, b-size, out-size, inverse, solved) =
+      let Y = kept 0 in
+      let X = here k m in
+      ( at-two a b (around n m Y X) (ahead n m Y)
+      , two-fits size value factor t h k (solves a b n m) a b (around n m Y X) (ahead n m Y) first second
+          (λ how moving u l.
+            let dA = table n (how a) in
+            let dB = table m (how b) in
+            let inside : u <ℕ n *ℕ m = subst (λ (n : ℕ). u <ℕ n) out-size l in
+            DerivAt-same _ t h _ _ (sym (ap₂ ◌+◌ (upto _ a-size ∙ around-moved n m Y X (how a) u) (upto _ b-size ∙ ahead-moved n m Y (how b) u inside)))
+              (cell-moves n m out-size (λ r c. neg (mul n Y (mul n dA X) r c) + mul n Y dB r c)
+                (λ r c lr lc.
+                  DerivAt-same _ t h _ _
+                    (sum-add (λ i. neg (mul n Y (mul n dA Y) r i) * grid b m i c t h) (λ i. Y r i * dB i c) n
+                      ∙ ap₂ ◌+◌
+                          (sum-same _ _ n (λ i _. inward _ _) ∙ neg-sum (λ i. mul n Y (mul n dA Y) r i * grid b m i c t h) n
+                            ∙ ap (λ (z : ℝ). neg z)
+                                (sym (mul-is n _ _ r c) ∙ mul-assoc n n Y (mul n dA Y) (here b m) r c
+                                  ∙ mul-same n r c Y Y _ _ (λ _ _. refl) (λ i li. mul-assoc n n dA Y (here b m) i c
+                                      ∙ mul-same n i c dA dA _ _ (λ _ _. refl) (λ j lj. sym (undone t h j c lj lc)))))
+                          (sym (mul-is n Y dB r c)))
+                    (alike-deriv _ (grid k m r c) t h _ (λ s e. sym (undone s e r c lr lc ∙ mul-is n _ _ r c))
+                      (sum-deriv (λ i s e. factor k 0 r i s e * grid b m i c s e) _ t h n λ i li.
+                        DerivAt-mul (factor k 0 r i) (grid b m i c) t h _ _
+                          (inverse-deriv n (grid a n) (λ r c. factor k 0 r c) t h inverse dA (grid-moves how moving a n n first a-size) r i lr li)
+                          (grid-moves how moving b n m second b-size i c li lc))))
+                u l))
+          (λ old new added.
+            ( (λ i. neg (mul m (mul n (turn Y) (table m (old k))) (turn X) (i / n) (i % n)))
+            , (λ i. mul n (turn Y) (table m (old k)) (i / m) (i % m))
+            , (λ i _. sym (upto _ out-size ∙ around-sent n m Y X (old k) i))
+            , (λ i l. sym (upto _ out-size ∙ ahead-sent n m Y (old k) i (subst (λ (n : ℕ). i <ℕ n) b-size l)))
+            , added )) )
+    where
+      inward : (a b : ℝ) → neg a * b ≡ neg (a * b)
+      inward = solve (algebra ℝ) 2 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+      -- The solution is the inverse times the second array.
+      undone : (s : ℝ) (e : D s) (r c : ℕ) → r <ℕ n → c <ℕ m → grid k m r c s e ≡ mul n (λ r c. factor k 0 r c s e) (λ r c. grid b m r c s e) r c
+      undone s e r c lr lc =
+          sym (unit-mul n (λ r c. grid k m r c s e) r c lr)
+            ∙ mul-same n r c unit _ _ _ (λ i li. sym ((inverse s e).1 r i lr li)) (λ _ _. refl)
+            ∙ mul-assoc n n _ _ _ r c
+            ∙ mul-same n r c _ _ _ _ (λ _ _. refl) (λ i li. solved s e i c li lc)
+
+  -- ---- Determinants
+
+  -- A single number whose slope is `scale` times the trace.
+  trace-fits : (step : Step) (a n : ℕ) → a <ℕ k → size a ≡ n *ℕ n → size k ≡ 1 → (scale : ℝ) (Y : Matrix)
+      → ((how : Cells) → Moving size value t h k how → DerivAt (value k 0) t h (scale * trace-of n Y (table n (how a))))
+      → ((old new : Cells) → Sends size value factor k t h step old new
+          → (r : ℕ → ℝ) × ((i : ℕ) → r i ≡ old k 0 * (scale * Y (i % n) (i / n))) × Added size k a r old new)
+      → Fitted step
+  unfolding sum
+  trace-fits step a n before in-size out-size scale Y slopes sends =
+      let M : Table = λ u i. scale * Y (i % n) (i / n) in
+      ( at-one a M
+      , one-fits size value factor t h k step a M before
+          (λ how moving u l.
+            let zero-cell : 0 ≡ u = omega only (l, out-size) in
+            subst (λ (v : ℕ). DerivAt (value k v) t h (moved size k a M how u)) zero-cell
+              (DerivAt-same _ t h _ _
+                (sym (upto _ in-size ∙ sum-same _ _ (n *ℕ n) (λ i _. mul_assoc _ _ _) ∙ sum-scale scale (λ i. Y (i % n) (i / n) * how a i) (n *ℕ n)
+                  ∙ ap (λ (z : ℝ). scale * z) (meet-flat n n (turn Y) (how a))))
+                (slopes how moving)))
+          (λ old new it. let (r, is, added) = sends old new it in
+            (r, (λ i _. is i ∙ sym (upto (λ u. old k u * M u i) out-size ∙ zero-add _)), added)) )
+
+  pub determines-fit : (a n : ℕ) (order back : ℕ → ℕ) (odd : Bool) → Made size value factor k (determines a n order back odd)
+      → Fitted (determines a n order back odd)
+  determines-fit a n order back odd (before, in-size, out-size, orders, triangles, inverse, is) =
+      trace-fits (determines a n order back odd) a n before in-size out-size (value k 0 t h) (kept 2)
+        (λ how moving.
+          DerivAt-same _ t h _ _ (ap (λ (z : ℝ). z * trace-of n (kept 2) (table n (how a))) (sym (is t h)))
+            (alike-deriv _ (value k 0) t h _ (λ s e. sym (is s e))
+              (determinant-deriv n order back orders (grid a n) (λ r c. factor k 0 r c) (λ r c. factor k 1 r c) t h triangles (table n (how a))
+                (grid-moves how moving a n n before in-size) dense (kept 2) (inverse t h) (cond odd (neg 𝟙) 𝟙))))
+        (λ old new added. (_, (λ i. mul_assoc _ _ _), added))
+
+  pub logs-fit : (a n : ℕ) (order back : ℕ → ℕ) → Made size value factor k (logs a n order back) → Fitted (logs a n order back)
+  logs-fit a n order back (before, in-size, out-size, orders, triangles, inverse, is) =
+      trace-fits (logs a n order back) a n before in-size out-size 𝟙 (kept 2)
+        (λ how moving.
+          DerivAt-same _ t h _ _ (sym (one-mul _))
+            (alike-deriv _ (value k 0) t h _ (λ s e. sym (is s e))
+              (log-size-deriv n order back orders (grid a n) (λ r c. factor k 0 r c) (λ r c. factor k 1 r c) t h triangles (table n (how a))
+                (grid-moves how moving a n n before in-size) dense (kept 2) (inverse t h))))
+        (λ old new added. (_, (λ i. ap (λ (z : ℝ). old k 0 * z) (sym (one-mul _))), added))
+
+  -- ---- Values and vectors
+
+  -- A step on one array whose slopes and sending agree.
+  agreeing : (step : Step) (a cells count : ℕ) → a <ℕ k → size a ≡ cells → size k ≡ count → (L A : (ℕ → ℝ) → ℕ → ℝ)
+      → ((g d : ℕ → ℝ) → sum (λ u. g u * L d u) count ≡ sum (λ i. A g i * d i) cells)
+      → ((how : Cells) → Moving size value t h k how → (u : ℕ) → u <ℕ size k → DerivAt (value k u) t h (L (how a) u))
+      → ((old new : Cells) → Sends size value factor k t h step old new → Added size k a (A (old k)) old new)
+      → Fitted step
+  agreeing step a cells count before in-size out-size L A agree slopes sends =
+      let M = slopes-of count cells L A agree in
+      ( at-one a M
+      , one-fits size value factor t h k step a M before
+          (λ how moving u l.
+            DerivAt-same _ t h _ _ (sym (upto _ in-size ∙ slopes-move count cells L A agree (how a) u (subst (λ (n : ℕ). u <ℕ n) out-size l))) (slopes how moving u l))
+          (λ old new it.
+            ( A (old k)
+            , (λ i l. sym (upto _ out-size ∙ slopes-send count cells L A agree (old k) i (subst (λ (n : ℕ). i <ℕ n) in-size l)))
+            , sends old new it )) )
+
+  pub values-fit : (a m n wide : ℕ) → Made size value factor k (values a m n wide) → Fitted (values a m n wide)
+  values-fit a m n wide (before, in-size, out-size, paired, steady-u, steady-v) =
+      let U = kept 0 in
+      let V = kept 1 in
+      agreeing (values a m n wide) a (m *ℕ n) wide before in-size out-size
+        (λ d i. held m n wide U V (table n d) i i) (λ g i. rebuilt m n wide U V g (i / n) (i % n))
+        (λ g d. values-pass m n wide U V g (table n d) ∙ sym (meet-flat m n (rebuilt m n wide U V g) d))
+        (λ how moving i l.
+          let li : i <ℕ wide = subst (λ (n : ℕ). i <ℕ n) out-size l in
+          value-deriv t h m n (grid a n) (table n (how a)) (grid-moves how moving a m n before in-size)
+            (λ r. factor k 0 r i) (λ c. factor k 1 c i) (value k i) (λ s e. paired s e i li)
+            (λ r lr. steady-u r i lr li t h) (λ c lc. steady-v c i lc li t h))
+        (λ old new added. added)
+
+  pub eigenvectors-fit : (a n : ℕ) → Made size value factor k (eigenvectors a n) → Fitted (eigenvectors a n)
+  eigenvectors-fit a n (before, in-size, out-size, eigen, apart, steady) =
+      let Q = here k n in
+      let over = kept 1 in
+      agreeing (eigenvectors a n) a (n *ℕ n) (n *ℕ n) before in-size out-size
+        (λ d u. vectors-slope n Q over (table n d) (u / n) (u % n)) (λ g i. vectors-back n Q over (table n g) (i / n) (i % n))
+        (λ g d. flat-meet n n (vectors-slope n Q over (table n d)) g
+          ∙ vectors-pass n Q over (λ i j li lj far. opposite-reciprocals _ _ _ _ (apart t h i j li lj far) (apart t h j i lj li (flip i j ∙ far))) (table n g) (table n d)
+          ∙ sym (meet-flat n n (vectors-back n Q over (table n g)) d))
+        (λ how moving.
+          cell-moves n n out-size (vectors-slope n Q over (table n (how a))) λ r i lr li.
+            eigenvector-deriv t h n (grid a n) (grid k n) (λ i. factor k 0 0 i) (even (table n (how a))) over
+              (λ r c lr lc.
+                alike-deriv (λ s e. ½ * (grid a n r c s e + grid a n c r s e)) (grid a n r c) t h _
+                  (λ s e. ap (λ (z : ℝ). ½ * (grid a n r c s e + z)) (sym ((eigen s e).0 r c lr lc)) ∙ both _)
+                  (DerivAt-same _ t h _ _ (past _ _)
+                    (DerivAt-mul (λ s e. ½) (λ s e. grid a n r c s e + grid a n c r s e) t h 𝟘 _ (still t h ½)
+                      (DerivAt-add (grid a n r c) (grid a n c r) t h _ _ (grid-moves how moving a n n before in-size r c lr lc) (grid-moves how moving a n n before in-size c r lc lr)))))
+              eigen (λ r c lr lc. steady r c lr lc t h) i li (λ j lj far. apart t h i j li lj far) r lr)
+        (λ old new added. added)
+    where
+      both : (x : ℝ) → ½ * (x + x) ≡ x
+      both = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+      past : (x d : ℝ) → 𝟘 * x + ½ * d ≡ ½ * d
+      past = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+  -- The slopes of the left vectors, in the words of the formula sent back.
+  left-slope-deriv : (m n wide : ℕ) (X U V : (r c : ℕ) (s : ℝ) → D s → ℝ) (l : ℕ → (s : ℝ) → D s → ℝ) (d over : Matrix) (under : ℕ → ℝ)
+      → ((r c : ℕ) → r <ℕ m → c <ℕ n → DerivAt (X r c) t h (d r c))
+      → ((s : ℝ) (e : D s) → Split m n wide (λ r c. X r c s e) (λ r c. U r c s e) (λ r c. V r c s e) (λ i. l i s e))
+      → ((r c : ℕ) → r <ℕ m → c <ℕ wide → Close t h (U r c)) → ((r c : ℕ) → r <ℕ n → c <ℕ wide → Close t h (V r c))
+      → ((i j : ℕ) → i <ℕ wide → j <ℕ wide → eqb j i ≡ false → (l i t h * l i t h - l j t h * l j t h) * over i j ≡ 𝟙)
+      → ((i : ℕ) → i <ℕ wide → l i t h * under i ≡ 𝟙)
+      → (r i : ℕ) → r <ℕ m → i <ℕ wide
+      → DerivAt (U r i) t h (left-slope m n wide (λ r c. U r c t h) (λ r c. V r c t h) (λ i. l i t h) over under d r i)
+  left-slope-deriv m n wide X U V l d over under moves split close-u close-v apart full r i lr li =
+      left-vector-deriv t h m n wide X U V l d over under moves split close-u close-v i li (λ j lj far. apart i j li lj far) (full i li) r lr
+
+  pub left-vectors-fit : (a m n wide : ℕ) → Made size value factor k (left-vectors a m n wide) → Fitted (left-vectors a m n wide)
+  left-vectors-fit a m n wide (before, in-size, out-size, split, (apart, full), steady-u, steady-v) =
+      let U = here k wide in
+      let V = kept 3 in
+      let l = kept 0 0 in
+      let over = kept 1 in
+      let under = kept 2 0 in
+      agreeing (left-vectors a m n wide) a (m *ℕ n) (m *ℕ wide) before in-size out-size
+        (λ d u. left-slope m n wide U V l over under (table n d) (u / wide) (u % wide))
+        (λ g i. left-back m n wide U V l over under (table wide g) (i / n) (i % n))
+        (λ g d. flat-meet m wide (left-slope m n wide U V l over under (table n d)) g
+          ∙ left-pass m n wide U V l over under
+              (λ i j li lj far. opposite-reciprocals _ _ _ _ (apart t h i j li lj far) (apart t h j i lj li (flip i j ∙ far))) (table wide g) (table n d)
+          ∙ sym (meet-flat m n (left-back m n wide U V l over under (table wide g)) d))
+        (λ how moving.
+          cell-moves m wide out-size (left-slope m n wide U V l over under (table n (how a))) λ r i lr li.
+            left-slope-deriv m n wide (grid a n) (grid k wide) (λ r c. factor k 3 r c) (λ i. factor k 0 0 i) (table n (how a)) over under
+              (grid-moves how moving a m n before in-size) split (λ r c lr lc. steady-u r c lr lc t h) (λ r c lr lc. steady-v r c lr lc t h)
+              (apart t h) (full t h) r i lr li)
+        (λ old new added. added)
+
+  pub right-vectors-fit : (a m n wide : ℕ) → Made size value factor k (right-vectors a m n wide) → Fitted (right-vectors a m n wide)
+  right-vectors-fit a m n wide (before, in-size, out-size, split, (apart, full), steady-u, steady-v) =
+      let V = here k wide in
+      let U = kept 3 in
+      let l = kept 0 0 in
+      let over = kept 1 in
+      let under = kept 2 0 in
+      agreeing (right-vectors a m n wide) a (m *ℕ n) (n *ℕ wide) before in-size out-size
+        (λ d u. left-slope n m wide V U l over under (turn (table n d)) (u / wide) (u % wide))
+        (λ g i. left-back n m wide V U l over under (table wide g) (i % n) (i / n))
+        (λ g d. flat-meet n wide (left-slope n m wide V U l over under (turn (table n d))) g
+          ∙ left-pass n m wide V U l over under
+              (λ i j li lj far. opposite-reciprocals _ _ _ _ (apart t h i j li lj far) (apart t h j i lj li (flip i j ∙ far))) (table wide g) (turn (table n d))
+          ∙ meet-turn n m (left-back n m wide V U l over under (table wide g)) (turn (table n d))
+          ∙ sym (meet-flat m n (turn (left-back n m wide V U l over under (table wide g))) d))
+        (λ how moving.
+          cell-moves n wide out-size (left-slope n m wide V U l over under (turn (table n (how a)))) λ r i lr li.
+            left-slope-deriv n m wide (λ c r. grid a n r c) (grid k wide) (λ r c. factor k 3 r c) (λ i. factor k 0 0 i) (turn (table n (how a))) over under
+              (λ c r lc lr. grid-moves how moving a m n before in-size r c lr lc) (λ s e. split-turn m n wide _ _ _ _ (split s e))
+              (λ r c lr lc. steady-v r c lr lc t h) (λ r c lr lc. steady-u r c lr lc t h) (apart t h) (full t h) r i lr li)
+        (λ old new added. added)

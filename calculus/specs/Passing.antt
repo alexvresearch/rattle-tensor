@@ -1,0 +1,308 @@
+-- What a change of values or vectors sends back to the matrix. Each formula is
+-- the library's. The sum of the change times the slopes along any speed is the
+-- sum of the formula times that speed.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌ as ◌*ℕ◌, ◌+◌ as ◌+ℕ◌, ◌/◌, ◌<◌ as ◌<ℕ◌
+from Rattle.calculus.specs.Adding use sum-by, sum-none, sum-pick, sum-same, sum-swap
+from Rattle.calculus.specs.Columns use others
+from Rattle.calculus.specs.Forms use form, form-is
+from Rattle.calculus.specs.Grid use column-of, row-of, sum-grid, table, turn
+from Rattle.calculus.specs.Matrix use Matrix, mul, mul-is
+from Rattle.calculus.specs.Tables use cond-times, drops, flip, pick, times-cond
+from native.Bool use eqb
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use neg, ½, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌
+from reals.Field.FieldLaws use algebra, fold-rat, mul_assoc, mul_comm, one-mul, reify, zero-mul
+from reals.Field.Sum use sum, sum-add, sum-scale
+from reals.Rational.Rat use ◌//◌
+from reals.Solver.Linear use lin, multiple, of_≡, over as solve, to_≡, ◌&◌
+from reals.Solver.Poly use alike, con, follows, var, ◌⊗◌
+from reals.Solver.Ring use ring
+from std.Bool use Bool, cond, false, false≢true, true
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The sum of the products of the cells at the same places.
+abbrev pub meet : (rows cols : ℕ) (a b : Matrix) → ℝ
+meet rows cols a b = sum (λ r. sum (λ c. a r c * b r c) cols) rows
+
+pub meet-turn : (rows cols : ℕ) (a b : Matrix) → meet rows cols a b ≡ meet cols rows (turn a) (turn b)
+meet-turn rows cols a b = sum-swap (λ r c. a r c * b r c) rows cols
+
+pub meet-add : (rows cols : ℕ) (a b d : Matrix) → meet rows cols (λ r c. a r c + b r c) d ≡ meet rows cols a d + meet rows cols b d
+meet-add rows cols a b d =
+    sum-same _ _ rows (λ r _. sum-same _ _ cols (λ c _. go _ _ _) ∙ sum-add (λ c. a r c * d r c) (λ c. b r c * d r c) cols)
+      ∙ sum-add (λ r. sum (λ c. a r c * d r c) cols) (λ r. sum (λ c. b r c * d r c) cols) rows
+  where
+    go : (a b d : ℝ) → (a + b) * d ≡ a * d + b * d
+    go = solve (algebra ℝ) 3 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+
+-- The same for arrays, by their places in one row after the other.
+pub meet-flat : (rows cols : ℕ) (a : Matrix) (d : ℕ → ℝ)
+    → sum (λ i. a (i / cols) (i % cols) * d i) (rows *ℕ cols) ≡ meet rows cols a (table cols d)
+meet-flat rows cols a d =
+    sum-grid (λ i. a (i / cols) (i % cols) * d i) rows cols
+      ∙ sum-same _ _ rows (λ r _. sum-same _ _ cols (λ c l. ap₂ (λ (x y : ℕ). a x y * d (r *ℕ cols +ℕ c)) (row-of cols r c l) (column-of cols r c l)))
+
+pub flat-meet : (rows cols : ℕ) (a : Matrix) (g : ℕ → ℝ)
+    → sum (λ i. g i * a (i / cols) (i % cols)) (rows *ℕ cols) ≡ meet rows cols (table cols g) a
+flat-meet rows cols a g =
+    sum-same _ _ (rows *ℕ cols) (λ i _. mul_comm _ _) ∙ meet-flat rows cols a g ∙ sum-same _ _ rows (λ r _. sum-same _ _ cols (λ c _. mul_comm _ _))
+
+mod _ (m n k : ℕ) (U V : Matrix) where
+  -- What a matrix makes of the right columns.
+  abbrev pub taken : Matrix → Matrix
+  taken x r i = sum (λ c. x r c * V c i) n
+
+  -- A matrix between left column `j` and right column `i`.
+  abbrev pub held : Matrix → Matrix
+  held x j i = form m n x (λ r. U r j) (λ c. V c i)
+
+  held-is : (x : Matrix) (j i : ℕ) → held x j i ≡ sum (λ r. U r j * taken x r i) m
+  held-is x j i =
+      form-is m n x _ _ ∙ sum-same _ _ m (λ r _. sum-same _ _ n (λ c _. mul_assoc _ _ _) ∙ sum-scale (U r j) (λ c. x r c * V c i) n)
+
+  -- Back from the right columns.
+  pub through : (w x : Matrix) → meet m n (mul k w (turn V)) x ≡ meet m k w (taken x)
+  through w x =
+      sum-same _ _ m (λ r _.
+        sum-same _ _ n (λ c _. ap (λ (z : ℝ). z * x r c) (mul-is k w (turn V) r c) ∙ sym (sum-by (x r c) (λ i. w r i * V c i) k))
+          ∙ sum-swap (λ c i. w r i * V c i * x r c) n k
+          ∙ sum-same _ _ k (λ i _. sum-same _ _ n (λ c _. go _ _ _) ∙ sum-scale (w r i) (λ c. x r c * V c i) n))
+    where
+      go : (w v x : ℝ) → w * v * x ≡ w * (x * v)
+      go = solve (algebra ℝ) 3 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+
+  -- And from the left ones.
+  pub framed : (h x : Matrix) → meet m k (mul k U h) (taken x) ≡ meet k k h (held x)
+  framed h x =
+      sum-same _ _ m (λ r _.
+        sum-same _ _ k (λ i _. ap (λ (z : ℝ). z * taken x r i) (mul-is k U h r i) ∙ sym (sum-by (taken x r i) (λ j. U r j * h j i) k)) ∙ sum-swap (λ i j. U r j * h j i * taken x r i) k k)
+        ∙ sum-swap (λ r j. sum (λ i. U r j * h j i * taken x r i) k) m k
+        ∙ sum-same _ _ k (λ j _.
+            sum-swap (λ r i. U r j * h j i * taken x r i) m k
+              ∙ sum-same _ _ k (λ i _. sum-same _ _ m (λ r _. go _ _ _) ∙ sum-scale (h j i) (λ r. U r j * taken x r i) m ∙ ap (λ (z : ℝ). h j i * z) (sym (held-is x j i))))
+    where
+      go : (u h x : ℝ) → u * h * x ≡ h * (u * x)
+      go = solve (algebra ℝ) 3 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+
+  -- The change on the left columns.
+  abbrev pub shares : (g : Matrix) → Matrix
+  shares g = mul m (turn U) g
+
+  -- Slopes that turn column `i` by `f j i` of every other column `j`.
+  pub turning : (g f : Matrix) → meet m k g (λ r i. others i k (λ j. U r j * f j i)) ≡ meet k k (λ j i. cond (eqb j i) 𝟘 (shares g j i)) f
+  turning g f =
+      sum-same _ _ m (λ r _. sum-same _ _ k (λ i _. sym (sum-scale (g r i) (λ j. cond (eqb j i) 𝟘 (U r j * f j i)) k)) ∙ sum-swap (λ i j. g r i * cond (eqb j i) 𝟘 (U r j * f j i)) k k)
+        ∙ sum-swap (λ r j. sum (λ i. g r i * cond (eqb j i) 𝟘 (U r j * f j i)) k) m k
+        ∙ sum-same _ _ k (λ j _. sum-swap (λ r i. g r i * cond (eqb j i) 𝟘 (U r j * f j i)) m k ∙ sum-same _ _ k (λ i _. each j i (eqb j i)))
+    where
+      each : (j i : ℕ) (b : Bool) → sum (λ r. g r i * cond b 𝟘 (U r j * f j i)) m ≡ cond b 𝟘 (shares g j i) * f j i
+      each j i true = sum-same _ _ m (λ r _. drops _) ∙ sum-none m ∙ sym (zero-mul _)
+      each j i false = sum-same _ _ m (λ r _. go _ _ _) ∙ sum-by (f j i) (λ r. U r j * g r i) m ∙ ap (λ (z : ℝ). z * f j i) (sym (mul-is m (turn U) g j i))
+        where
+          go : (g u f : ℝ) → g * (u * f) ≡ u * g * f
+          go = solve (algebra ℝ) 3 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+
+  -- ---- Values
+
+  abbrev pub rebuilt : (g : ℕ → ℝ) → Matrix
+  rebuilt g r c = sum (λ i. U r i * g i * V c i) k
+
+  pub values-pass : (g : ℕ → ℝ) (x : Matrix) → sum (λ i. g i * held x i i) k ≡ meet m n (rebuilt g) x
+  values-pass g x =
+      sum-same _ _ k (λ i _.
+        ap (λ (z : ℝ). g i * z) (form-is m n x _ _) ∙ sym (sum-scale (g i) (λ r. sum (λ c. U r i * x r c * V c i) n) m)
+          ∙ sum-same _ _ m (λ r _. sym (sum-scale (g i) (λ c. U r i * x r c * V c i) n)))
+        ∙ sum-swap (λ i r. sum (λ c. g i * (U r i * x r c * V c i)) n) k m
+        ∙ sum-same _ _ m (λ r _.
+            sum-swap (λ i c. g i * (U r i * x r c * V c i)) k n
+              ∙ sum-same _ _ n (λ c _. sum-same _ _ k (λ i _. go _ _ _ _) ∙ sum-by (x r c) (λ i. U r i * g i * V c i) k))
+    where
+      go : (g u x v : ℝ) → g * (u * x * v) ≡ u * g * v * x
+      go = solve (algebra ℝ) 4 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+
+  -- ---- Singular vectors
+
+  mod _ (l : ℕ → ℝ) (over : Matrix) (under : ℕ → ℝ) where
+    -- `over i j` is one over the difference of the squares of values `i` and `j`.
+    abbrev pub tilts : (b : Matrix) → Matrix
+    tilts b j i = cond (eqb j i) 𝟘 ((b j i - b i j) * (l i * over i j))
+
+    abbrev pub left-part : (g : Matrix) → Matrix
+    left-part g r i = mul k U (tilts (shares g)) r i + (g r i - mul k U (shares g) r i) * under i
+
+    abbrev pub left-back : (g : Matrix) → Matrix
+    left-back g = mul k (left-part g) (turn V)
+
+    abbrev pub left-slope : (x : Matrix) → Matrix
+    left-slope x r i =
+        others i k (λ j. U r j * (over i j * (l i * held x j i + l j * held x i j)))
+          + under i * (taken x r i - sum (λ j. U r j * held x j i) k)
+
+    pub left-pass : ((i j : ℕ) → i <ℕ k → j <ℕ k → eqb j i ≡ false → over j i ≡ neg (over i j))
+        → (g x : Matrix) → meet m k g (left-slope x) ≡ meet m n (left-back g) x
+    left-pass odd g x =
+        spread-right
+          ∙ ap₂ ◌+◌ (turning g (λ j i. over i j * (l i * held x j i + l j * held x i j)) ∙ inner) outer
+          ∙ sym
+            (through (left-part g) x
+              ∙ meet-add m k (mul k U (tilts (shares g))) (λ r i. (g r i - mul k U (shares g) r i) * under i) (taken x)
+              ∙ ap (λ (z : ℝ). z + meet m k (λ r i. (g r i - mul k U (shares g) r i) * under i) (taken x)) (framed (tilts (shares g)) x))
+      where
+        b : Matrix
+        b = shares g
+        spread-right : meet m k g (left-slope x)
+            ≡ meet m k g (λ r i. others i k (λ j. U r j * (over i j * (l i * held x j i + l j * held x i j))))
+                + meet m k g (λ r i. under i * (taken x r i - sum (λ j. U r j * held x j i) k))
+        spread-right =
+            sum-same _ _ m (λ r _. sum-same _ _ k (λ i _. go _ _ _) ∙ sum-add _ _ k) ∙ sum-add _ _ m
+          where
+            go : (a b d : ℝ) → a * (b + d) ≡ a * b + a * d
+            go = solve (algebra ℝ) 3 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+
+        inner : meet k k (λ j i. cond (eqb j i) 𝟘 (b j i)) (λ j i. over i j * (l i * held x j i + l j * held x i j)) ≡ meet k k (tilts b) (held x)
+        inner =
+            sum-same _ _ k (λ j _. sum-same _ _ k (λ i _. two (eqb j i) _ _ _ _ _ _) ∙ sum-add (P j) (R j) k) ∙ sum-add (λ j. sum (P j) k) (λ j. sum (R j) k) k
+              ∙ ap (λ (z : ℝ). meet-P + z) (sum-swap R k k)
+              ∙ sym (sum-add (λ j. sum (P j) k) (λ j. sum (λ i. R i j) k) k)
+              ∙ sum-same _ _ k (λ j lj. sym (sum-add (P j) (λ i. R i j) k) ∙ sum-same _ _ k (λ i li. join j i lj li (eqb j i) (eqb i j) refl (flip i j)))
+          where
+            P : Matrix
+            P j i = cond (eqb j i) 𝟘 (b j i * over i j * l i * held x j i)
+            R : Matrix
+            R j i = cond (eqb j i) 𝟘 (b j i * over i j * l j * held x i j)
+            meet-P : ℝ
+            meet-P = sum (λ j. sum (P j) k) k
+            two : (e : Bool) (b o p q f h : ℝ) → cond e 𝟘 b * (o * (p * f + q * h)) ≡ cond e 𝟘 (b * o * p * f) + cond e 𝟘 (b * o * q * h)
+            two true = solve (algebra ℝ) 6 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+            two false = solve (algebra ℝ) 6 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+            join : (j i : ℕ) → j <ℕ k → i <ℕ k → (e f : Bool) → eqb j i ≡ e → f ≡ eqb j i
+                → cond e 𝟘 (b j i * over i j * l i * held x j i) + cond f 𝟘 (b i j * over j i * l i * held x j i)
+                    ≡ cond e 𝟘 ((b j i - b i j) * (l i * over i j)) * held x j i
+            join j i lj li true true _ _ = none _
+              where
+                none : (h : ℝ) → 𝟘 + 𝟘 ≡ 𝟘 * h
+                none = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+            join j i lj li false false is _ = go _ _ _ _ _ _ (odd i j li lj is)
+              where
+                go : (p q o r l h : ℝ) → r ≡ neg o → p * o * l * h + q * r * l * h ≡ (p - q) * (l * o) * h
+                go = solve (algebra ℝ) 6 _ λ ρ. simp reify λ a. to_≡ (lin (multiple (var 1 ⊗ var 4 ⊗ var 5) (of_≡ a)) unfold follows in tt)
+            join j i lj li true false is f = absurd (false≢true (f ∙ is))
+            join j i lj li false true is f = absurd (false≢true (sym (f ∙ is)))
+
+        outer : meet m k g (λ r i. under i * (taken x r i - sum (λ j. U r j * held x j i) k))
+            ≡ meet m k (λ r i. (g r i - mul k U b r i) * under i) (taken x)
+        outer =
+            sum-same _ _ m (λ r _. sum-same _ _ k (λ i _. first _ _ _ _) ∙ sum-add (A r) (λ i. neg 𝟙 * B r i) k ∙ ap (λ (z : ℝ). sum (A r) k + z) (sum-scale (neg 𝟙) (B r) k))
+              ∙ sum-add (λ r. sum (A r) k) (λ r. neg 𝟙 * sum (B r) k) m
+              ∙ ap (λ (z : ℝ). sum (λ r. sum (A r) k) m + z) (sum-scale (neg 𝟙) (λ r. sum (B r) k) m ∙ ap (λ (z : ℝ). neg 𝟙 * z) same)
+              ∙ sym
+                (sum-same _ _ m (λ r _. sum-same _ _ k (λ i _. second _ _ _ _) ∙ sum-add (A r) (λ i. neg 𝟙 * E r i) k ∙ ap (λ (z : ℝ). sum (A r) k + z) (sum-scale (neg 𝟙) (E r) k))
+                  ∙ sum-add (λ r. sum (A r) k) (λ r. neg 𝟙 * sum (E r) k) m
+                  ∙ ap (λ (z : ℝ). sum (λ r. sum (A r) k) m + z) (sum-scale (neg 𝟙) (λ r. sum (E r) k) m))
+          where
+            A : Matrix
+            A r i = g r i * under i * taken x r i
+            B : Matrix
+            B r i = g r i * under i * sum (λ j. U r j * held x j i) k
+            E : Matrix
+            E r i = mul k U b r i * under i * taken x r i
+            first : (g u t s : ℝ) → g * (u * (t - s)) ≡ g * u * t + neg 𝟙 * (g * u * s)
+            first = solve (algebra ℝ) 4 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+            second : (g m u t : ℝ) → (g - m) * u * t ≡ g * u * t + neg 𝟙 * (m * u * t)
+            second = solve (algebra ℝ) 4 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+            -- Both are the sum of `b j i * under i * held x j i`.
+            same : meet m k (λ r i. g r i * under i) (λ r i. sum (λ j. U r j * held x j i) k) ≡ meet m k (λ r i. mul k U b r i * under i) (taken x)
+            same = one ∙ sym other
+              where
+                middle : ℝ
+                middle = sum (λ j. sum (λ i. b j i * under i * held x j i) k) k
+                one : meet m k (λ r i. g r i * under i) (λ r i. sum (λ j. U r j * held x j i) k) ≡ middle
+                one =
+                    sum-same _ _ m (λ r _. sum-same _ _ k (λ i _. sym (sum-scale (g r i * under i) (λ j. U r j * held x j i) k)) ∙ sum-swap (λ i j. g r i * under i * (U r j * held x j i)) k k)
+                      ∙ sum-swap (λ r j. sum (λ i. g r i * under i * (U r j * held x j i)) k) m k
+                      ∙ sum-same _ _ k (λ j _.
+                          sum-swap (λ r i. g r i * under i * (U r j * held x j i)) m k
+                            ∙ sum-same _ _ k (λ i _.
+                                sum-same _ _ m (λ r _. go _ _ _ _) ∙ sum-by (under i * held x j i) (λ r. U r j * g r i) m
+                                  ∙ ap (λ (z : ℝ). z * (under i * held x j i)) (sym (mul-is m (turn U) g j i)) ∙ sym (mul_assoc _ _ _)))
+                  where
+                    go : (g u a h : ℝ) → g * u * (a * h) ≡ a * g * (u * h)
+                    go = solve (algebra ℝ) 4 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+                other : meet m k (λ r i. mul k U b r i * under i) (taken x) ≡ middle
+                other =
+                    sum-same _ _ m (λ r _. sum-same _ _ k (λ i _. ap (λ (z : ℝ). z * taken x r i) (inward r i)))
+                      ∙ framed (λ j i. b j i * under i) x
+                  where
+                    inward : (r i : ℕ) → mul k U b r i * under i ≡ mul k U (λ j i. b j i * under i) r i
+                    inward r i =
+                        ap (λ (z : ℝ). z * under i) (mul-is k U b r i) ∙ sym (sum-by (under i) (λ j. U r j * b j i) k)
+                          ∙ sum-same _ _ k (λ j _. mul_assoc _ _ _) ∙ sym (mul-is k U (λ j i. b j i * under i) r i)
+
+-- ---- Eigenvectors
+
+-- The mean of a matrix and itself turned over.
+abbrev pub even : Matrix → Matrix
+even x r c = ½ * (x r c + x c r)
+
+mod _ (n : ℕ) (Q : Matrix) (over : Matrix) where
+  -- `over i j` is one over the difference of values `i` and `j`.
+  abbrev pub rotations : (b : Matrix) → Matrix
+  rotations b j i = cond (eqb j i) 𝟘 ((b j i - b i j) * over i j * ½)
+
+  abbrev pub vectors-back : (g : Matrix) → Matrix
+  vectors-back g = mul n (mul n Q (rotations (mul n (turn Q) g))) (turn Q)
+
+  abbrev pub vectors-slope : (x : Matrix) → Matrix
+  vectors-slope x r i = others i n (λ j. Q r j * (over i j * held n n n Q Q (even x) j i))
+
+  held-even : (x : Matrix) (j i : ℕ) → held n n n Q Q (even x) j i ≡ ½ * (held n n n Q Q x j i + held n n n Q Q x i j)
+  held-even x j i =
+      form-is n n (even x) _ _
+        ∙ sum-same _ _ n (λ r _.
+            sum-same _ _ n (λ c _. go _ _ _ _) ∙ sum-scale ½ (λ c. Q r j * x r c * Q c i + Q c i * x c r * Q r j) n
+              ∙ ap (λ (z : ℝ). ½ * z) (sum-add (λ c. Q r j * x r c * Q c i) (λ c. Q c i * x c r * Q r j) n))
+        ∙ sum-scale ½ (λ r. sum (λ c. Q r j * x r c * Q c i) n + sum (λ c. Q c i * x c r * Q r j) n) n
+        ∙ ap (λ (z : ℝ). ½ * z)
+            (sum-add (λ r. sum (λ c. Q r j * x r c * Q c i) n) (λ r. sum (λ c. Q c i * x c r * Q r j) n) n
+              ∙ ap₂ ◌+◌ (sym (form-is n n x _ _)) (sum-swap (λ r c. Q c i * x c r * Q r j) n n ∙ sym (form-is n n x _ _)))
+    where
+      go : (q a b p : ℝ) → q * (½ * (a + b)) * p ≡ ½ * (q * a * p + p * b * q)
+      go = solve (algebra ℝ) 4 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+  pub vectors-pass : ((i j : ℕ) → i <ℕ n → j <ℕ n → eqb j i ≡ false → over j i ≡ neg (over i j))
+      → (g x : Matrix) → meet n n g (vectors-slope x) ≡ meet n n (vectors-back g) x
+  vectors-pass odd g x =
+      turning n n n Q Q g (λ j i. over i j * held n n n Q Q (even x) j i)
+        ∙ sum-same _ _ n (λ j _. sum-same _ _ n (λ i _. ap (λ (z : ℝ). cond (eqb j i) 𝟘 (b j i) * (over i j * z)) (held-even x j i) ∙ two (eqb j i) _ _ _ _) ∙ sum-add (P j) (R j) n)
+        ∙ sum-add (λ j. sum (P j) n) (λ j. sum (R j) n) n
+        ∙ ap (λ (z : ℝ). sum (λ j. sum (P j) n) n + z) (sum-swap R n n)
+        ∙ sym (sum-add (λ j. sum (P j) n) (λ j. sum (λ i. R i j) n) n)
+        ∙ sum-same _ _ n (λ j lj. sym (sum-add (P j) (λ i. R i j) n) ∙ sum-same _ _ n (λ i li. join j i lj li (eqb j i) (eqb i j) refl (flip i j)))
+        ∙ sym (framed n n n Q Q (rotations b) x)
+        ∙ sym (through n n n Q Q (mul n Q (rotations b)) x)
+    where
+      b : Matrix
+      b = mul n (turn Q) g
+      F : Matrix
+      F = held n n n Q Q x
+      P : Matrix
+      P j i = cond (eqb j i) 𝟘 (b j i * over i j * ½ * F j i)
+      R : Matrix
+      R j i = cond (eqb j i) 𝟘 (b j i * over i j * ½ * F i j)
+      two : (e : Bool) (b o f h : ℝ) → cond e 𝟘 b * (o * (½ * (f + h))) ≡ cond e 𝟘 (b * o * ½ * f) + cond e 𝟘 (b * o * ½ * h)
+      two true = solve (algebra ℝ) 4 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+      two false = solve (algebra ℝ) 4 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+      join : (j i : ℕ) → j <ℕ n → i <ℕ n → (e f : Bool) → eqb j i ≡ e → f ≡ eqb j i
+          → cond e 𝟘 (b j i * over i j * ½ * F j i) + cond f 𝟘 (b i j * over j i * ½ * F j i) ≡ cond e 𝟘 ((b j i - b i j) * over i j * ½) * F j i
+      join j i lj li true true _ _ = none _
+        where
+          none : (h : ℝ) → 𝟘 + 𝟘 ≡ 𝟘 * h
+          none = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+      join j i lj li false false is _ = go _ _ _ _ _ (odd i j li lj is)
+        where
+          go : (p q o r h : ℝ) → r ≡ neg o → p * o * ½ * h + q * r * ½ * h ≡ (p - q) * o * ½ * h
+          go = solve (algebra ℝ) 5 _ λ ρ. simp (reify, fold-rat ρ) λ a. to_≡ (lin (multiple (var 1 ⊗ var 4 ⊗ con (1 // 2)) (of_≡ a)) unfold follows in tt)
+      join j i lj li true false is f = absurd (false≢true (f ∙ is))
+      join j i lj li false true is f = absurd (false≢true (sym (f ∙ is)))

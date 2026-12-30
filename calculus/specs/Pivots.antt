@@ -1,0 +1,187 @@
+-- The triangles of a matrix whose rows are taken in a fixed order: X with its
+-- rows in that order is L times U, where L has ones on its diagonal and no
+-- number of U's diagonal is zero. That is how the library finds a determinant.
+--
+-- When the matrix moves, both triangles move with it, and the speeds of the
+-- pivots over the pivots add up to the inverse of X times the speed of X, along
+-- the diagonal.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌
+from Rattle.calculus.specs.Adding use sum-by, sum-deriv, sum-none, sum-pick, sum-same, sum-swap
+from Rattle.calculus.specs.Cells use alike-deriv, straight
+from Rattle.calculus.specs.Grid use turn
+from Rattle.calculus.specs.Matrix use Inverse, Matrix, mul, mul-assoc, mul-is, mul-same, unit
+from Rattle.calculus.specs.Tables use choose, cond-times, drops, pick
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb, ltb-eq-true_iff
+from reals.Analysis.DerivUnique use DerivAt-unique, LimitPoint
+from reals.Analysis.Partial use DerivAt, DerivAt-add, DerivAt-after, DerivAt-mul, DerivAt-same, inv_deriv
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_field
+from reals.Field.CompleteField use inv, neg, 𝟘, 𝟙, ◌#◌, ◌*◌, ◌+◌, ◌-◌
+from reals.Field.FieldLaws use add-zero, algebra, fold-rat, mul-inv, mul_assoc, mul_comm, one-mul, reify, zero-add, zero-mul
+from reals.Field.Strict use inv_unique
+from reals.Field.Sum use sum, sum-add, sum-scale
+from reals.Solver.Linear use lin, multiple, of_≡, over as solve, to_≡, ◌&◌
+from reals.Solver.Poly use alike, follows, var
+from reals.Solver.Ring use ring
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Sums that stop early
+
+pub sum-cut : (f : ℕ → ℝ) (j n : ℕ) → j <ℕ n → ((k : ℕ) → j <ℕ k → k <ℕ n → f k ≡ 𝟘) → sum f n ≡ sum f j + f j
+unfolding sum
+sum-cut f j zero inside gone = absurd (let it : ⊥ = omega only inside in it)
+sum-cut f j (suc n) inside gone = go (eqb j n) refl (λ l. sum-cut f j n l λ k p q. gone k p omega)
+  where
+    go : (b : Bool) → eqb j n ≡ b → (j <ℕ n → sum f n ≡ sum f j + f j) → sum f n + f n ≡ sum f j + f j
+    go true same _ = subst (λ (m : ℕ). sum f m + f m ≡ sum f j + f j) ((eqb-eq-true_iff j n).0 same) refl
+    go false other before =
+        let far : ¬ (j ≡ n) = (eqb-eq-false_iff j n).0 other in
+        let l : j <ℕ n = omega only (inside, far) in
+        ap₂ ◌+◌ (before l) (gone n l omega) ∙ add-zero _
+
+-- An order of the rows and the way back.
+abbrev pub Reorders : (n : ℕ) (order back : ℕ → ℕ) → Type 0
+Reorders n order back =
+    ((r : ℕ) → r <ℕ n → (order r <ℕ n) × (back (order r) ≡ r)) × ((i : ℕ) → i <ℕ n → (back i <ℕ n) × (order (back i) ≡ i))
+
+pub sum-reorder : (n : ℕ) (order back : ℕ → ℕ) → Reorders n order back → (f : ℕ → ℝ) → sum (λ r. f (order r)) n ≡ sum f n
+sum-reorder n order back orders f =
+    sum-same _ _ n (λ r l. sym (pick f (order r) n (orders.0 r l).0))
+      ∙ sum-swap (λ r i. cond (eqb (order r) i) (f i) 𝟘) n n
+      ∙ sum-same _ _ n (λ i l.
+          sum-same _ _ n (λ r m. ap (λ (b : Bool). cond b (f i) 𝟘) (matches i l r m)) ∙ sum-pick (λ _. f i) (back i) n (orders.1 i l).0)
+  where
+    matches : (i : ℕ) → i <ℕ n → (r : ℕ) → r <ℕ n → eqb (order r) i ≡ eqb r (back i)
+    matches i l r m = go (eqb (order r) i) (eqb r (back i)) refl refl
+      where
+        go : (p q : Bool) → eqb (order r) i ≡ p → eqb r (back i) ≡ q → p ≡ q
+        go true true _ _ = refl
+        go false false _ _ = refl
+        go true false p q = absurd ((eqb-eq-false_iff r (back i)).0 q (sym (orders.0 r m).1 ∙ ap back ((eqb-eq-true_iff (order r) i).0 p)))
+        go false true p q = absurd ((eqb-eq-false_iff (order r) i).0 p (ap order ((eqb-eq-true_iff r (back i)).0 q) ∙ (orders.1 i l).1))
+
+-- ---- The triangles
+
+abbrev pub Triangles : (n : ℕ) (order : ℕ → ℕ) (x l u : Matrix) → Type 1
+Triangles n order x l u =
+    ((r c : ℕ) → r <ℕ n → c <ℕ n → x (order r) c ≡ mul n l u r c)
+      × ((r : ℕ) → r <ℕ n → l r r ≡ 𝟙)
+      × ((r c : ℕ) → r <ℕ c → c <ℕ n → l r c ≡ 𝟘)
+      × ((r c : ℕ) → c <ℕ r → r <ℕ n → u r c ≡ 𝟘)
+      × ((r : ℕ) → r <ℕ n → u r r # 𝟘)
+
+mod _ (n : ℕ) (order back : ℕ → ℕ) (orders : Reorders n order back) {D : ℝ → Type 0} (X L U : (r c : ℕ) (s : ℝ) → D s → ℝ) (t : ℝ) (h : D t)
+    (triangles : (s : ℝ) (e : D s) → Triangles n order (λ r c. X r c s e) (λ r c. L r c s e) (λ r c. U r c s e))
+    (dX : Matrix) (moves : (r c : ℕ) → r <ℕ n → c <ℕ n → DerivAt (X r c) t h (dX r c)) where
+  abbrev Moves : ((s : ℝ) → D s → ℝ) → Type 1
+  Moves f = (d : ℝ) × DerivAt f t h d
+
+  still : (v : ℝ) → DerivAt (λ s (k : D s). v) t h 𝟘
+  still v = straight _ t h _ λ s k. go v s t
+    where
+      go : (v s t : ℝ) → v - v ≡ (s - t) * 𝟘
+      go = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+  constant : (f : (s : ℝ) → D s → ℝ) (v : ℝ) → ((s : ℝ) (e : D s) → f s e ≡ v) → Moves f
+  constant f v is = (𝟘, alike-deriv (λ s e. v) f t h 𝟘 (λ s e. sym (is s e)) (still v))
+
+  -- The first `j` columns of L and rows of U move.
+  abbrev Known : ℕ → Type 1
+  Known j =
+      ((r c : ℕ) → r <ℕ n → c <ℕ n → c <ℕ j → Moves (L r c)) × ((r c : ℕ) → r <ℕ n → c <ℕ n → r <ℕ j → Moves (U r c))
+
+  -- X less what the first `j` pivots account for.
+  rest : (j : ℕ) → j <ℕ n → Known j → (r c : ℕ) → r <ℕ n → c <ℕ n
+      → Moves (λ s e. X (order r) c s e + neg 𝟙 * sum (λ k. L r k s e * U k c s e) j)
+  rest j lj known r c lr lc =
+      let dl : (k : ℕ) → k <ℕ j → Moves (L r k) = λ k l. known.0 r k lr (let it : k <ℕ n = omega only (l, lj) in it) l in
+      let du : (k : ℕ) → k <ℕ j → Moves (U k c) = λ k l. known.1 k c (let it : k <ℕ n = omega only (l, lj) in it) lc l in
+      let (d, is) = choose 𝟘 j (λ k l. (dl k l).0 * U k c t h + L r k t h * (du k l).0) in
+      ( _
+      , DerivAt-add (X (order r) c) (λ s e. neg 𝟙 * sum (λ k. L r k s e * U k c s e) j) t h _ _ (moves (order r) c (orders.0 r lr).0 lc)
+          (DerivAt-mul (λ s e. neg 𝟙) (λ s e. sum (λ k. L r k s e * U k c s e) j) t h 𝟘 _ (still (neg 𝟙))
+            (sum-deriv (λ k s e. L r k s e * U k c s e) d t h j λ k l.
+              let (m, same) = is k l in
+              DerivAt-same _ t h _ _ (sym same) (DerivAt-mul (L r k) (U k c) t h _ _ (dl k m).1 (du k m).1))) )
+
+  step : (j : ℕ) → j <ℕ n → Known j → Known (suc j)
+  step j lj known = (left, upper)
+    where
+      new-row : (c : ℕ) → c <ℕ n → (b : Bool) → ltb c j ≡ b → Moves (U j c)
+      new-row c lc true is = constant (U j c) 𝟘 λ s e. (triangles s e).3 j c ((ltb-eq-true_iff c j).0 is) lj
+      new-row c lc false is =
+          let (d, m) = rest j lj known j c lj lc in
+          (d, alike-deriv _ (U j c) t h d
+            (λ s e.
+              let (made, ones, above, under, pivots) = triangles s e in
+              go _ _ _ _ (ones j lj)
+                (made j c lj lc ∙ mul-is n _ _ j c
+                  ∙ sum-cut (λ k. L j k s e * U k c s e) j n lj (λ k p q. ap (λ (x : ℝ). x * U k c s e) (above j k p q) ∙ zero-mul _)))
+            m)
+        where
+          go : (x S l u : ℝ) → l ≡ 𝟙 → x ≡ S + l * u → x + neg 𝟙 * S ≡ u
+          go = solve (algebra ℝ) 4 _ λ ρ. simp (reify, fold-rat ρ) λ a b. to_≡ (lin (of_≡ b & multiple (var 3) (of_≡ a)) unfold follows in tt)
+      upper : (r c : ℕ) → r <ℕ n → c <ℕ n → r <ℕ suc j → Moves (U r c)
+      upper r c lr lc l = go (eqb r j) refl
+        where
+          go : (b : Bool) → eqb r j ≡ b → Moves (U r c)
+          go true same = subst (λ (m : ℕ). Moves (U m c)) (sym ((eqb-eq-true_iff r j).0 same)) (new-row c lc (ltb c j) refl)
+          go false other =
+              let far : ¬ (r ≡ j) = (eqb-eq-false_iff r j).0 other in
+              known.1 r c lr lc (let it : r <ℕ j = omega only (l, far) in it)
+      new-column : (r : ℕ) → r <ℕ n → (p q : Bool) → ltb r j ≡ p → ltb j r ≡ q → Moves (L r j)
+      new-column r lr true _ is _ = constant (L r j) 𝟘 λ s e. (triangles s e).2 r j ((ltb-eq-true_iff r j).0 is) lj
+      new-column r lr false false not-under not-over =
+          let same : r ≡ j = level r j not-under not-over in
+          constant (L r j) 𝟙 λ s e. subst (λ (m : ℕ). L r m s e ≡ 𝟙) same ((triangles s e).1 r lr)
+        where
+          level : (r j : ℕ) → ltb r j ≡ false → ltb j r ≡ false → r ≡ j
+          level r j a b = grind only (a, b, ltb-eq-true_iff r j, ltb-eq-true_iff j r)
+      new-column r lr false true _ over =
+          let (d, m) = rest j lj known r j lr lj in
+          let (p, q) = new-row j lj (ltb j j) refl in
+          ( _
+          , alike-deriv (λ s e. (X (order r) j s e + neg 𝟙 * sum (λ k. L r k s e * U k j s e) j) * inv (U j j s e) ((triangles s e).4 j lj)) (L r j) t h _
+              (λ s e.
+                let (made, ones, above, under, pivots) = triangles s e in
+                go _ _ _ _ _ (mul-inv _ (pivots j lj))
+                  (made r j lr lj ∙ mul-is n _ _ r j
+                    ∙ sum-cut (λ k. L r k s e * U k j s e) j n lj (λ k p q. ap (λ (x : ℝ). L r k s e * x) (under k j p q) ∙ drops _)))
+              (DerivAt-mul (λ s e. X (order r) j s e + neg 𝟙 * sum (λ k. L r k s e * U k j s e) j) (λ s e. inv (U j j s e) ((triangles s e).4 j lj)) t h d _ m
+                (DerivAt-after inv (U j j) (λ s e. (triangles s e).4 j lj) t h p _ (inv_deriv _ _) q)) )
+        where
+          go : (x S l u i : ℝ) → u * i ≡ 𝟙 → x ≡ S + l * u → (x + neg 𝟙 * S) * i ≡ l
+          go = solve (algebra ℝ) 5 _ λ ρ. simp (reify, fold-rat ρ) λ a b. to_≡ (lin (multiple (var 4) (of_≡ b) & multiple (var 2) (of_≡ a)) unfold follows in tt)
+      left : (r c : ℕ) → r <ℕ n → c <ℕ n → c <ℕ suc j → Moves (L r c)
+      left r c lr lc l = go (eqb c j) refl
+        where
+          go : (b : Bool) → eqb c j ≡ b → Moves (L r c)
+          go true same = subst (λ (m : ℕ). Moves (L r m)) (sym ((eqb-eq-true_iff c j).0 same)) (new-column r lr (ltb r j) (ltb j r) refl refl)
+          go false other =
+              let far : ¬ (c ≡ j) = (eqb-eq-false_iff c j).0 other in
+              known.0 r c lr lc (let it : c <ℕ j = omega only (l, far) in it)
+
+  all-known : (j : ℕ) → j ≤ℕ n → Known j
+  all-known zero _ = (λ r c lr lc l. absurd (let it : ⊥ = omega only l in it), λ r c lr lc l. absurd (let it : ⊥ = omega only l in it))
+  all-known (suc j) l = step j (let it : j <ℕ n = omega only l in it) (all-known j (let it : j ≤ℕ n = omega only l in it))
+
+  abbrev Speeds : (F : (r c : ℕ) (s : ℝ) → D s → ℝ) (d : Matrix) → Type 1
+  Speeds F d = (r c : ℕ) → r <ℕ n → c <ℕ n → DerivAt (F r c) t h (d r c)
+
+  collect : (F : (r c : ℕ) (s : ℝ) → D s → ℝ) → ((r c : ℕ) → r <ℕ n → c <ℕ n → Moves (F r c)) → (d : Matrix) × Speeds F d
+  collect F each =
+      let (d, is) = choose {A = ℕ → ℝ} (λ _. 𝟘) n (λ r lr. (choose 𝟘 n (λ c lc. (each r c lr lc).0)).0) in
+      ( d
+      , λ r c lr lc.
+          let (m, same) = is r lr in
+          let (k, alike) = (choose 𝟘 n (λ c lc. (each r c m lc).0)).1 c lc in
+          DerivAt-same _ t h _ _ (sym (ap (λ (f : ℕ → ℝ). f c) same ∙ alike)) (each r c m k).1 )
+
+  -- Both triangles have a derivative.
+  pub triangles-move : ((dL : Matrix) × Speeds L dL) × ((dU : Matrix) × Speeds U dU)
+  triangles-move =
+      let known = all-known n (let it : n ≤ℕ n = omega in it) in
+      (collect L (λ r c lr lc. known.0 r c lr lc lc), collect U (λ r c lr lc. known.1 r c lr lc lr))

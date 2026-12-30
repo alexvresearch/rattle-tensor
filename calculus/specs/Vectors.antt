@@ -1,0 +1,344 @@
+-- The slopes of eigenvectors and of singular vectors, where the values are
+-- apart from each other.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌ as ◌<ℕ◌
+from Rattle.calculus.specs.Adding use sum-by, sum-deriv, sum-none, sum-pick, sum-same, sum-swap
+from Rattle.calculus.specs.Cells use alike-deriv
+from Rattle.calculus.specs.Columns use column-deriv, others
+from Rattle.calculus.specs.Dividing use dividing
+from Rattle.calculus.specs.Forms use close-add, close-scale, close-still, dot, form, form-deriv, form-is, form-left, form-less, form-right, form-turn
+from Rattle.calculus.specs.Grid use turn
+from Rattle.calculus.specs.Limits use Close, vanishing
+from Rattle.calculus.specs.Matrix use Inverse, Matrix, less, mul, mul-assoc, mul-is, mul-same, unit, unit-mul
+from Rattle.calculus.specs.Spectral use Paired, dot-turn, still, value-deriv
+from Rattle.calculus.specs.Tables use cond-times, drops, pick, times-cond
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from reals.Analysis.Partial use DerivAt, DerivAt-add, DerivAt-continuous, DerivAt-mul, DerivAt-same
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_field
+from reals.Field.CompleteField use inv, neg, 𝟘, 𝟙, ◌#◌, ◌*◌, ◌+◌, ◌-◌
+from reals.Field.FieldLaws use add-zero, algebra, apart_of_mul, fold-rat, mul_assoc, mul_comm, one-mul, reify, zero-mul
+from reals.Field.Strict use inv_unique
+from reals.Field.Sum use sum, sum-add, sum-scale
+from reals.Solver.Linear use lin, multiple, of_≡, over as solve, to_≡, ◌&◌
+from reals.Solver.Poly use alike, follows, var, ⊖, ◌⊕◌, ◌⊗◌
+from reals.Solver.Ring use ring
+from std.Bool use Bool, cond, false, true
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The columns of `q` are the eigenvectors of the symmetric `x`, and `l` has the
+-- eigenvalues.
+abbrev pub Eigen : (n : ℕ) (x q : Matrix) (l : ℕ → ℝ) → Type 1
+Eigen n x q l =
+    ((r c : ℕ) → r <ℕ n → c <ℕ n → x r c ≡ x c r)
+      × ((r i : ℕ) → r <ℕ n → i <ℕ n → sum (λ c. x r c * q c i) n ≡ l i * q r i)
+      × Inverse n q (turn q)
+
+-- `x` is `u` times the diagonal `l` times `v` with its axes exchanged, and the
+-- columns of both are of length one and square to each other.
+abbrev pub Split : (m n k : ℕ) (x u v : Matrix) (l : ℕ → ℝ) → Type 1
+Split m n k x u v l =
+    ((r c : ℕ) → r <ℕ m → c <ℕ n → x r c ≡ sum (λ j. u r j * l j * v c j) k)
+      × ((a b : ℕ) → a <ℕ k → b <ℕ k → dot m (λ r. u r a) (λ r. u r b) ≡ unit a b)
+      × ((a b : ℕ) → a <ℕ k → b <ℕ k → dot n (λ c. v c a) (λ c. v c b) ≡ unit a b)
+
+pub same-one : (i : ℕ) → unit i i ≡ 𝟙
+same-one i = ap (λ (b : Bool). cond b 𝟙 𝟘) ((eqb-eq-true_iff i i).1 refl)
+
+-- What `x` makes of any vector.
+pub split-row : (m n k : ℕ) (x u v : Matrix) (l : ℕ → ℝ) → Split m n k x u v l → (y : ℕ → ℝ) (r : ℕ) → r <ℕ m
+    → sum (λ c. x r c * y c) n ≡ sum (λ j. u r j * (l j * dot n (λ c. v c j) y)) k
+split-row m n k x u v l is y r lr =
+    sum-same _ _ n (λ c lc. ap (λ (z : ℝ). z * y c) (is.0 r c lr lc) ∙ sym (sum-by (y c) (λ j. u r j * l j * v c j) k))
+      ∙ sum-swap (λ c j. u r j * l j * v c j * y c) n k
+      ∙ sum-same _ _ k (λ j _. sum-same _ _ n (λ c _. go (u r j) (l j) (v c j) (y c)) ∙ sum-scale (u r j * l j) (λ c. v c j * y c) n ∙ mul_assoc _ _ _)
+  where
+    go : (u l v y : ℝ) → u * l * v * y ≡ u * l * (v * y)
+    go = solve (algebra ℝ) 4 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+
+pub split-turn : (m n k : ℕ) (x u v : Matrix) (l : ℕ → ℝ) → Split m n k x u v l → Split n m k (turn x) v u l
+split-turn m n k x u v l (a, b, c) = ((λ i j li lj. a j i lj li ∙ sum-same _ _ k (λ e _. go _ _ _)), c, b)
+  where
+    go : (a l b : ℝ) → a * l * b ≡ b * l * a
+    go = solve (algebra ℝ) 3 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+
+pub split-pair : (m n k : ℕ) (x u v : Matrix) (l : ℕ → ℝ) → Split m n k x u v l → (i : ℕ) → i <ℕ k
+    → Paired m n x (λ r. u r i) (λ c. v c i) (l i)
+split-pair m n k x u v l is i li =
+    ( go m n x u v is
+    , go n m (turn x) v u (split-turn m n k x u v l is)
+    , is.1 i i li li ∙ same-one i , is.2 i i li li ∙ same-one i )
+  where
+    go : (m n : ℕ) (x u v : Matrix) → Split m n k x u v l → (r : ℕ) → r <ℕ m → sum (λ c. x r c * v c i) n ≡ l i * u r i
+    go m n x u v is r lr =
+        split-row m n k x u v l is (λ c. v c i) r lr
+          ∙ sum-same _ _ k (λ j lj. ap (λ (z : ℝ). u r j * (l j * z)) (is.2 j i lj li) ∙ ends (eqb j i) (u r j) (l j))
+          ∙ sum-pick (λ j. l j * u r j) i k li
+      where
+        ends : (b : Bool) (u l : ℝ) → u * (l * cond b 𝟙 𝟘) ≡ cond b (l * u) 𝟘
+        ends true = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+        ends false = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+mod _ {D : ℝ → Type 0} (t : ℝ) (h : D t) where
+  -- Dividing by a number whose reciprocal is known.
+  divided : (y w e : (s : ℝ) → D s → ℝ) (d i : ℝ) → w t h * i ≡ 𝟙 → Close t h w → ((s : ℝ) (k : D s) → (y s k - y t h) * w s k ≡ e s k)
+      → DerivAt e t h d → DerivAt y t h (i * d)
+  divided y w e d i one close is m =
+      let far : w t h # 𝟘 = apart_of_mul (w t h) i one in
+      DerivAt-same _ t h _ _ (ap (λ (z : ℝ). z * d) (inv_unique (w t h) i far one)) (dividing t h y w e d far close is m)
+
+  pub deriv-close : (f : (s : ℝ) → D s → ℝ) (d : ℝ) → DerivAt f t h d → Close t h f
+  deriv-close f d m = DerivAt-continuous f t h d m
+
+  -- ---- Eigenvectors
+
+  mod _ (n : ℕ) (X Q : (r c : ℕ) (s : ℝ) → D s → ℝ) (l : ℕ → (s : ℝ) → D s → ℝ) (dX over : Matrix)
+      (moves : (r c : ℕ) → r <ℕ n → c <ℕ n → DerivAt (X r c) t h (dX r c))
+      (eigen : (s : ℝ) (k : D s) → Eigen n (λ r c. X r c s k) (λ r c. Q r c s k) (λ i. l i s k))
+      (close : (r c : ℕ) → r <ℕ n → c <ℕ n → Close t h (Q r c)) where
+    -- The matrix's change, between columns `j` and `i`.
+    abbrev pub between : Matrix
+    between j i = form n n dX (λ r. Q r j t h) (λ r. Q r i t h)
+
+    pub eigenvalue-deriv : (i : ℕ) → i <ℕ n → DerivAt (l i) t h (between i i)
+    eigenvalue-deriv i li =
+        value-deriv t h n n X dX moves (λ r. Q r i) (λ r. Q r i) (l i)
+          (λ s k.
+            let (even, takes, (across, down)) = eigen s k in
+            let long = sym (mul-is n _ _ i i) ∙ down i i li li ∙ same-one i in
+            ((λ r lr. takes r i lr li), (λ c lc. sum-same _ _ n (λ r lr. ap (λ (z : ℝ). z * Q r i s k) (even r c lr lc)) ∙ takes c i lc li), long, long))
+          (λ r lr. close r i lr li) (λ r lr. close r i lr li)
+
+    pub eigenvector-deriv : (i : ℕ) → i <ℕ n
+        → ((j : ℕ) → j <ℕ n → eqb j i ≡ false → (l i t h - l j t h) * over i j ≡ 𝟙)
+        → (r : ℕ) → r <ℕ n → DerivAt (Q r i) t h (others i n (λ j. Q r j t h * (over i j * between j i)))
+    eigenvector-deriv i li apart r lr =
+        DerivAt-same _ t h _ _ (add-zero _)
+          (column-deriv t h n (λ r. Q r i) (λ s k. down s k i i li li ∙ same-one i) (λ r lr. close r i lr li)
+            n (λ r c. Q r c t h) i li (λ r _. refl) (down t h) (λ j. over i j * between j i) share-moves (λ _. 𝟘)
+            (λ r lr. alike-deriv (λ s k. 𝟘) _ t h 𝟘 (λ s k. sym (nothing r lr s k)) (still t h 𝟘))
+            (sum-same _ _ n (λ r _. drops _) ∙ sum-none n) r lr)
+      where
+        down : (s : ℝ) (k : D s) (a b : ℕ) → a <ℕ n → b <ℕ n → dot n (λ r. Q r a s k) (λ r. Q r b s k) ≡ unit a b
+        down s k a b la lb = sym (mul-is n _ _ a b) ∙ (eigen s k).2.1 a b la lb
+        nothing : (r : ℕ) → r <ℕ n → (s : ℝ) (k : D s) → Q r i s k - sum (λ j. Q r j t h * dot n (λ q. Q q j t h) (λ q. Q q i s k)) n ≡ 𝟘
+        nothing r lr s k =
+            ap (λ (z : ℝ). Q r i s k - z)
+              (sum-same _ _ n (λ j _. ap (λ (z : ℝ). Q r j t h * z) (sym (mul-is n (λ a b. Q b a t h) (λ q _. Q q i s k) j 0)))
+                ∙ sym (mul-is n (λ a b. Q a b t h) _ r 0)
+                ∙ sym (mul-assoc n n (λ a b. Q a b t h) (λ a b. Q b a t h) (λ q _. Q q i s k) r 0)
+                ∙ mul-same n r 0 _ unit _ _ (λ m lm. (eigen t h).2.0 r m lr lm) (λ m _. refl)
+                ∙ unit-mul n (λ q _. Q q i s k) r 0 lr)
+              ∙ none _
+          where
+            none : (x : ℝ) → x - x ≡ 𝟘
+            none = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+        share-moves : (j : ℕ) → j <ℕ n → eqb j i ≡ false → DerivAt (λ s k. dot n (λ r. Q r j t h) (λ r. Q r i s k)) t h (over i j * between j i)
+        share-moves j lj other =
+            divided _ (λ s k. l i s k + neg (l j t h)) (λ s k. form n n (less (λ r c. X r c s k) (λ r c. X r c t h)) (λ r. Q r j t h) (λ r. Q r i s k))
+              (between j i) (over i j) (ap (λ (z : ℝ). z * over i j) (minus _ _) ∙ apart j lj other)
+              (close-add t h (l i) (λ s k. neg (l j t h)) (deriv-close (l i) _ (eigenvalue-deriv i li)) (close-still t h _))
+              (λ s k.
+                let p = dot n (λ r. Q r j t h) (λ r. Q r i s k) in
+                meet p _ (l i s k) (l j t h) (down t h j i lj li ∙ ap (λ (b : Bool). cond b 𝟙 𝟘) other)
+                  ∙ sym (form-less n n (λ r c. X r c s k) (λ r c. X r c t h) (λ r. Q r j t h) (λ r. Q r i s k)
+                    ∙ ap₂ ◌-◌
+                        (form-right n n (λ r c. X r c s k) (λ r. Q r j t h) (λ r. Q r i s k) (λ r. Q r i s k) (l i s k) (λ r lr. (eigen s k).1 r i lr li))
+                        (form-left n n (λ r c. X r c t h) (λ r. Q r j t h) (λ r. Q r i s k) (λ r. Q r j t h) (l j t h)
+                            (λ c lc. sum-same _ _ n (λ r lr. ap (λ (z : ℝ). z * Q r j t h) ((eigen t h).0 r c lr lc)) ∙ (eigen t h).1 c j lc lj)
+                          ∙ ap (λ (z : ℝ). l j t h * z) (dot-turn n _ _))))
+              (form-deriv t h n n X dX moves (λ r. Q r j t h) (λ r. Q r i) (λ c lc. close c i lc li))
+          where
+            minus : (a b : ℝ) → a + neg b ≡ a - b
+            minus = solve (algebra ℝ) 2 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+            meet : (p p₀ a b : ℝ) → p₀ ≡ 𝟘 → (p - p₀) * (a + neg b) ≡ a * p - b * p
+            meet = solve (algebra ℝ) 4 _ λ ρ. simp (reify, fold-rat ρ) λ z. to_≡ (lin (multiple (var 3 ⊕ ⊖ (var 2)) (of_≡ z)) unfold follows in tt)
+
+  -- ---- Singular vectors
+
+  mod _ (m n k : ℕ) (X U V : (r c : ℕ) (s : ℝ) → D s → ℝ) (l : ℕ → (s : ℝ) → D s → ℝ) (dX over : Matrix) (under : ℕ → ℝ)
+      (moves : (r c : ℕ) → r <ℕ m → c <ℕ n → DerivAt (X r c) t h (dX r c))
+      (split : (s : ℝ) (e : D s) → Split m n k (λ r c. X r c s e) (λ r c. U r c s e) (λ r c. V r c s e) (λ i. l i s e))
+      (close-u : (r c : ℕ) → r <ℕ m → c <ℕ k → Close t h (U r c)) (close-v : (r c : ℕ) → r <ℕ n → c <ℕ k → Close t h (V r c)) where
+    -- The matrix's change, between left column `j` and right column `i`.
+    abbrev pub across : Matrix
+    across j i = form m n dX (λ r. U r j t h) (λ c. V c i t h)
+
+    pub singular-value-deriv : (i : ℕ) → i <ℕ k → DerivAt (l i) t h (across i i)
+    singular-value-deriv i li =
+        value-deriv t h m n X dX moves (λ r. U r i) (λ c. V c i) (l i) (λ s e. split-pair m n k _ _ _ _ (split s e) i li)
+          (λ r lr. close-u r i lr li) (λ c lc. close-v c i lc li)
+
+    -- How far a left column's share along another one goes.
+    abbrev pub turned : Matrix
+    turned j i = over i j * (l i t h * across j i + l j t h * across i j)
+
+    -- What the change makes of right column `i`, less what the left columns have
+    -- of it.
+    abbrev pub spare : Matrix
+    spare r i = sum (λ c. dX r c * V c i t h) n - sum (λ j. U r j t h * across j i) k
+
+    pub left-vector-deriv : (i : ℕ) → i <ℕ k
+        → ((j : ℕ) → j <ℕ k → eqb j i ≡ false → (l i t h * l i t h - l j t h * l j t h) * over i j ≡ 𝟙) → l i t h * under i ≡ 𝟙
+        → (r : ℕ) → r <ℕ m → DerivAt (U r i) t h (others i k (λ j. U r j t h * turned j i) + under i * spare r i)
+    left-vector-deriv i li apart full =
+        column-deriv t h m (λ r. U r i) (λ s e. (split s e).1 i i li li ∙ same-one i) (λ r lr. close-u r i lr li)
+          k (λ r c. U r c t h) i li (λ r _. refl) (split t h).1 (λ j. turned j i) share-moves (λ r. under i * spare r i) left-over
+          (sum-same _ _ m (λ r _. front _ _ _) ∙ sum-scale (under i) (λ r. U r i t h * spare r i) m ∙ ap (λ (z : ℝ). under i * z) square ∙ drops _)
+      where
+        front : (a b d : ℝ) → a * (b * d) ≡ b * (a * d)
+        front = solve (algebra ℝ) 3 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+        close-l : Close t h (l i)
+        close-l = deriv-close (l i) _ (singular-value-deriv i li)
+
+        gone : (s : ℝ) → D s → Matrix
+        gone s e = less (λ r c. X r c s e) (λ r c. X r c t h)
+
+        -- The change between fixed column `j` and moving column `i`, both ways.
+        one-way : (j : ℕ) → j <ℕ k → (s : ℝ) (e : D s)
+            → form m n (gone s e) (λ r. U r j t h) (λ c. V c i s e)
+                ≡ l i s e * dot m (λ r. U r j t h) (λ r. U r i s e) - l j t h * dot n (λ c. V c j t h) (λ c. V c i s e)
+        one-way j lj s e =
+            form-less m n (λ r c. X r c s e) (λ r c. X r c t h) (λ r. U r j t h) (λ c. V c i s e)
+              ∙ ap₂ ◌-◌
+                  (form-right m n (λ r c. X r c s e) (λ r. U r j t h) (λ c. V c i s e) (λ r. U r i s e) (l i s e) (split-pair m n k _ _ _ _ (split s e) i li).0)
+                  (form-left m n (λ r c. X r c t h) (λ r. U r j t h) (λ c. V c i s e) (λ c. V c j t h) (l j t h) (split-pair m n k _ _ _ _ (split t h) j lj).1
+                    ∙ ap (λ (z : ℝ). l j t h * z) (dot-turn n _ _))
+        other-way : (j : ℕ) → j <ℕ k → (s : ℝ) (e : D s)
+            → form n m (turn (gone s e)) (λ c. V c j t h) (λ r. U r i s e)
+                ≡ l i s e * dot n (λ c. V c j t h) (λ c. V c i s e) - l j t h * dot m (λ r. U r j t h) (λ r. U r i s e)
+        other-way j lj s e =
+            form-less n m (λ c r. X r c s e) (λ c r. X r c t h) (λ c. V c j t h) (λ r. U r i s e)
+              ∙ ap₂ ◌-◌
+                  (form-right n m (λ c r. X r c s e) (λ c. V c j t h) (λ r. U r i s e) (λ c. V c i s e) (l i s e) (split-pair m n k _ _ _ _ (split s e) i li).1)
+                  (form-left n m (λ c r. X r c t h) (λ c. V c j t h) (λ r. U r i s e) (λ r. U r j t h) (l j t h) (split-pair m n k _ _ _ _ (split t h) j lj).0
+                    ∙ ap (λ (z : ℝ). l j t h * z) (dot-turn m _ _))
+
+        still-form : (j : ℕ) → j <ℕ k → eqb j i ≡ false → form m n (gone t h) (λ r. U r j t h) (λ c. V c i t h) ≡ 𝟘
+        still-form j lj other =
+            one-way j lj t h
+              ∙ ap₂ (λ (a b : ℝ). l i t h * a - l j t h * b)
+                  ((split t h).1 j i lj li ∙ ap (λ (b : Bool). cond b 𝟙 𝟘) other) ((split t h).2 j i lj li ∙ ap (λ (b : Bool). cond b 𝟙 𝟘) other)
+              ∙ none _ _
+          where
+            none : (a b : ℝ) → a * 𝟘 - b * 𝟘 ≡ 𝟘
+            none = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+        share-moves : (j : ℕ) → j <ℕ k → eqb j i ≡ false → DerivAt (λ s e. dot m (λ r. U r j t h) (λ r. U r i s e)) t h (turned j i)
+        share-moves j lj other =
+            divided _ (λ s e. l i s e * l i s e + neg (l j t h * l j t h))
+              (λ s e. l i s e * form m n (gone s e) (λ r. U r j t h) (λ c. V c i s e) + l j t h * form n m (turn (gone s e)) (λ c. V c j t h) (λ r. U r i s e))
+              (l i t h * across j i + l j t h * across i j) (over i j) (ap (λ (z : ℝ). z * over i j) (minus _ _) ∙ apart j lj other)
+              (close-add t h (λ s e. l i s e * l i s e) (λ s e. neg (l j t h * l j t h))
+                (deriv-close _ _ (DerivAt-mul (l i) (l i) t h _ _ (singular-value-deriv i li) (singular-value-deriv i li))) (close-still t h _))
+              (λ s e. meet _ _ _ _ _ ((split t h).1 j i lj li ∙ ap (λ (b : Bool). cond b 𝟙 𝟘) other)
+                ∙ sym (ap₂ (λ (a b : ℝ). l i s e * a + l j t h * b) (one-way j lj s e) (other-way j lj s e)))
+              (DerivAt-add _ _ t h _ _
+                (vanishing t h (l i) (λ s e. form m n (gone s e) (λ r. U r j t h) (λ c. V c i s e)) (across j i) close-l (still-form j lj other)
+                  (form-deriv t h m n X dX moves (λ r. U r j t h) (λ c. V c i) (λ c lc. close-v c i lc li)))
+                (DerivAt-same _ t h _ _ (past _ _ _ ∙ ap (λ (z : ℝ). l j t h * z) (sym (form-turn m n dX (λ r. U r i t h) (λ c. V c j t h))))
+                  (DerivAt-mul (λ s e. l j t h) (λ s e. form n m (turn (gone s e)) (λ c. V c j t h) (λ r. U r i s e)) t h 𝟘 _ (still t h (l j t h))
+                    (form-deriv t h n m (λ c r. X r c) (turn dX) (λ c r lc lr. moves r c lr lc) (λ c. V c j t h) (λ r. U r i) (λ r lr. close-u r i lr li)))))
+          where
+            minus : (a b : ℝ) → a + neg b ≡ a - b
+            minus = solve (algebra ℝ) 2 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+            past : (x l d : ℝ) → 𝟘 * x + l * d ≡ l * d
+            past = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+            meet : (p p₀ q a b : ℝ) → p₀ ≡ 𝟘 → (p - p₀) * (a * a + neg (b * b)) ≡ a * (a * p - b * q) + b * (a * q - b * p)
+            meet = solve (algebra ℝ) 5 _ λ ρ. simp (reify, fold-rat ρ) λ z. to_≡ (lin (multiple (var 4 ⊗ var 4 ⊕ ⊖ (var 3 ⊗ var 3)) (of_≡ z)) unfold follows in tt)
+
+        -- What the change makes of the moving right column, and the part of that
+        -- which the left columns have.
+        made : (r : ℕ) (s : ℝ) → D s → ℝ
+        made r s e =
+            form m n (gone s e) (unit r) (λ c. V c i s e) + sum (λ j. neg (U r j t h) * form m n (gone s e) (λ q. U q j t h) (λ c. V c i s e)) k
+
+        row-of-form : (x : Matrix) (r : ℕ) → r <ℕ m → (b : ℕ → ℝ) → form m n x (unit r) b ≡ sum (λ c. x r c * b c) n
+        row-of-form x r lr b =
+            form-is m n x (unit r) b
+              ∙ sum-same _ _ m (λ q _. sum-same _ _ n (λ c _. ends (eqb r q) (x q c) (b c)) ∙ sum-cond (eqb r q) (λ c. x q c * b c) n)
+              ∙ pick (λ q. sum (λ c. x q c * b c) n) r m lr
+          where
+            ends : (e : Bool) (x b : ℝ) → cond e 𝟙 𝟘 * x * b ≡ cond e (x * b) 𝟘
+            ends true = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+            ends false = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+            sum-cond : (e : Bool) (f : ℕ → ℝ) (n : ℕ) → sum (λ c. cond e (f c) 𝟘) n ≡ cond e (sum f n) 𝟘
+            sum-cond true f n = refl
+            sum-cond false f n = sum-none n
+
+        rest-is : (r : ℕ) → r <ℕ m → (s : ℝ) (e : D s)
+            → (U r i s e - sum (λ j. U r j t h * dot m (λ q. U q j t h) (λ q. U q i s e)) k) * l i s e ≡ made r s e
+        rest-is r lr s e =
+            let P : ℕ → ℝ = λ j. dot m (λ q. U q j t h) (λ q. U q i s e) in
+            let R : ℕ → ℝ = λ j. dot n (λ c. V c j t h) (λ c. V c i s e) in
+            join _ _ _ _ _
+              (sum-same _ _ k (λ j lj. ap (λ (z : ℝ). neg (U r j t h) * z) (one-way j lj s e) ∙ apart-up (U r j t h) (l i s e) (P j) (l j t h) (R j))
+                ∙ sum-add (λ j. neg (l i s e) * (U r j t h * P j)) (λ j. U r j t h * (l j t h * R j)) k
+                ∙ ap (λ (z : ℝ). z + sum (λ j. U r j t h * (l j t h * R j)) k) (sum-scale (neg (l i s e)) (λ j. U r j t h * P j) k))
+              (form-less m n (λ r c. X r c s e) (λ r c. X r c t h) (unit r) (λ c. V c i s e)
+                ∙ ap₂ ◌-◌
+                    (row-of-form (λ r c. X r c s e) r lr (λ c. V c i s e) ∙ (split-pair m n k _ _ _ _ (split s e) i li).0 r lr)
+                    (row-of-form (λ r c. X r c t h) r lr (λ c. V c i s e) ∙ split-row m n k _ _ _ _ (split t h) (λ c. V c i s e) r lr))
+          where
+            apart-up : (u l p a q : ℝ) → neg u * (l * p - a * q) ≡ neg l * (u * p) + u * (a * q)
+            apart-up = solve (algebra ℝ) 5 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+            join : (u l p q f : ℝ) {g : ℝ} → g ≡ neg l * p + q → f ≡ l * u - q → (u - p) * l ≡ f + g
+            join u l p q f {g} a b = go u l p q ∙ sym (ap₂ ◌+◌ b a)
+              where
+                go : (u l p q : ℝ) → (u - p) * l ≡ l * u - q + (neg l * p + q)
+                go = solve (algebra ℝ) 4 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+
+        left-over : (r : ℕ) → r <ℕ m
+            → DerivAt (λ s e. U r i s e - sum (λ j. U r j t h * dot m (λ q. U q j t h) (λ q. U q i s e)) k) t h (under i * spare r i)
+        left-over r lr =
+            divided _ (l i) (made r) (spare r i) (under i) full close-l
+              (λ s e. ap (λ (z : ℝ). (U r i s e - sum (λ j. U r j t h * dot m (λ q. U q j t h) (λ q. U q i s e)) k - z) * l i s e) nil ∙ less-none _ _ ∙ rest-is r lr s e)
+              (DerivAt-same _ t h _ _ (ap₂ ◌+◌ (row-of-form dX r lr (λ c. V c i t h)) (sum-same _ _ k (λ j _. bring _ _) ∙ sum-scale (neg 𝟙) (λ j. U r j t h * across j i) k) ∙ minus _ _)
+                (DerivAt-add _ _ t h _ _
+                  (form-deriv t h m n X dX moves (unit r) (λ c. V c i) (λ c lc. close-v c i lc li))
+                  (sum-deriv (λ j s e. neg (U r j t h) * form m n (gone s e) (λ q. U q j t h) (λ c. V c i s e)) (λ j. neg (U r j t h) * across j i) t h k λ j lj.
+                    DerivAt-same _ t h _ _ (past _ _ _)
+                      (DerivAt-mul (λ s e. neg (U r j t h)) (λ s e. form m n (gone s e) (λ q. U q j t h) (λ c. V c i s e)) t h 𝟘 _ (still t h _)
+                        (form-deriv t h m n X dX moves (λ q. U q j t h) (λ c. V c i) (λ c lc. close-v c i lc li))))))
+          where
+            less-none : (a l : ℝ) → (a - 𝟘) * l ≡ a * l
+            less-none = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+            bring : (u d : ℝ) → neg u * d ≡ neg 𝟙 * (u * d)
+            bring = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+            minus : (a b : ℝ) → a + neg 𝟙 * b ≡ a - b
+            minus = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+            past : (x l d : ℝ) → 𝟘 * x + l * d ≡ l * d
+            past = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+            nil : U r i t h - sum (λ j. U r j t h * dot m (λ q. U q j t h) (λ q. U q i t h)) k ≡ 𝟘
+            nil =
+                ap (λ (z : ℝ). U r i t h - z)
+                  (sum-same _ _ k (λ j lj. ap (λ (z : ℝ). U r j t h * z) ((split t h).1 j i lj li) ∙ ends (eqb j i) (U r j t h)) ∙ sum-pick (λ j. U r j t h) i k li)
+                  ∙ none _
+              where
+                none : (x : ℝ) → x - x ≡ 𝟘
+                none = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+                ends : (e : Bool) (x : ℝ) → x * cond e 𝟙 𝟘 ≡ cond e x 𝟘
+                ends true = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+                ends false = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+        square : dot m (λ r. U r i t h) (λ r. spare r i) ≡ 𝟘
+        square =
+            sum-same _ _ m (λ r _. two-parts (U r i t h) _ _)
+              ∙ sum-add (λ r. U r i t h * sum (λ c. dX r c * V c i t h) n) (λ r. neg 𝟙 * (U r i t h * sum (λ j. U r j t h * across j i) k)) m
+              ∙ ap₂ ◌+◌
+                  (sum-same _ _ m (λ r _. sym (sum-scale (U r i t h) (λ c. dX r c * V c i t h) n) ∙ sum-same _ _ n (λ c _. sym (mul_assoc _ _ _)))
+                    ∙ sym (form-is m n dX (λ r. U r i t h) (λ c. V c i t h)))
+                  (sum-scale (neg 𝟙) (λ r. U r i t h * sum (λ j. U r j t h * across j i) k) m
+                    ∙ ap (λ (z : ℝ). neg 𝟙 * z)
+                        (sum-same _ _ m (λ r _. sym (sum-scale (U r i t h) (λ j. U r j t h * across j i) k))
+                          ∙ sum-swap (λ r j. U r i t h * (U r j t h * across j i)) m k
+                          ∙ sum-same _ _ k (λ j lj.
+                              sum-same _ _ m (λ r _. sym (mul_assoc _ _ _)) ∙ sum-by (across j i) (λ r. U r i t h * U r j t h) m
+                                ∙ ap (λ (z : ℝ). z * across j i) ((split t h).1 i j li lj) ∙ cond-times (eqb i j) 𝟙 (across j i) ∙ ap (λ (z : ℝ). cond (eqb i j) z 𝟘) (one-mul _))
+                          ∙ pick (λ j. across j i) i k li))
+              ∙ none _
+          where
+            two-parts : (u a b : ℝ) → u * (a - b) ≡ u * a + neg 𝟙 * (u * b)
+            two-parts = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+            none : (x : ℝ) → x + neg 𝟙 * x ≡ 𝟘
+            none = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)

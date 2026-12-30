@@ -1,0 +1,302 @@
+-- Every step has a table of slopes: it gives the derivative of the step's
+-- result, and what the step sends back is its change times the table.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌
+from Rattle.calculus.specs.Adding use sum-by, sum-deriv, sum-none, sum-pick, sum-same, sum-swap
+use Rattle.calculus.specs.Cells as One
+from Rattle.calculus.specs.Cells use alike-deriv, straight
+from Rattle.calculus.specs.Formula use Formula, Means, Side, slope, slope_left, slope_right
+from Rattle.calculus.specs.Gradient use Moving
+use Rattle.calculus.specs.Pairs as Two
+from Rattle.calculus.specs.Steps use Made, Sends, Step, adds, cells, given, joins, means-one, pairs, picks, product
+from Rattle.calculus.specs.Tables use
+    Added, AddedTwo, Table, at-one, at-two, choose, cond-sum, cond-times, drops, flip, follow-one, follow-two, keeps, moved, pass-one, pass-two, pick, sent,
+    times-cond
+from Rattle.calculus.specs.Walk use Cells
+from Rattle.kernels.types use Binary, Unary
+from native.Bool use eqb, eqb-eq-true_iff
+from reals.Analysis.Partial use DerivAt, DerivAt-add, DerivAt-after, DerivAt-mul, DerivAt-same
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_field
+from reals.Field.CompleteField use 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌
+from reals.Field.FieldLaws use algebra, fold-rat, add-zero, mul_comm, one-mul, reify, zero-add, zero-mul
+from reals.Field.Sum use sum, sum-add, sum-scale
+from reals.Solver.Linear use over as solve
+from reals.Solver.Poly use alike
+from reals.Solver.Ring use ring
+from std.Bool use Bool, cond, false, not, true
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ (size : ℕ → ℕ) {D : ℝ → Type 0} (value : (k u : ℕ) (t : ℝ) → D t → ℝ) (factor : (k which r c : ℕ) (t : ℝ) → D t → ℝ) (t : ℝ) (h : D t) (k : ℕ) where
+  -- The table of a step, and that both the derivative and the sending follow it.
+  abbrev pub Fits : (Step) → ((j u i : ℕ) → ℝ) → Type 1
+  Fits step table =
+      ((how : Cells) → Moving size value t h k how → (u : ℕ) → u <ℕ size k
+          → DerivAt (value k u) t h (sum (λ j. sum (λ i. table j u i * how j i) (size j)) k))
+        × ((old new : Cells) → Sends size value factor k t h step old new
+            → ((j i : ℕ) → j <ℕ k → i <ℕ size j → new j i ≡ old j i + sum (λ u. old k u * table j u i) (size k))
+              × ((j i : ℕ) → k ≤ℕ j → new j i ≡ old j i))
+
+  still : (c : ℝ) → DerivAt (λ s (e : D s). c) t h 𝟘
+  still c = straight _ t h _ λ s e. go c s t
+    where
+      go : (c s t : ℝ) → c - c ≡ (s - t) * 𝟘
+      go = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+  scaled-deriv : (c : ℝ) (f : (s : ℝ) → D s → ℝ) (d : ℝ) → DerivAt f t h d → DerivAt (λ s e. c * f s e) t h (c * d)
+  scaled-deriv c f d m = DerivAt-same _ t h _ _ (go c (f t h) d) (DerivAt-mul (λ s e. c) f t h 𝟘 d (still c) m)
+    where
+      go : (c v d : ℝ) → 𝟘 * v + c * d ≡ c * d
+      go = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+  -- A weighted sum of an array's cells moves with the same weights.
+  weighted : (a : ℕ) (M : Table) (u : ℕ) (how : Cells) → a <ℕ k → Moving size value t h k how
+      → DerivAt (λ s e. sum (λ i. M u i * value a i s e) (size a)) t h (moved size k a M how u)
+  weighted a M u how inside moving =
+      sum-deriv (λ i s e. M u i * value a i s e) (λ i. M u i * how a i) t h (size a) λ i l. scaled-deriv (M u i) (value a i) (how a i) (moving a i inside l)
+
+  -- ---- One and two arrays
+
+  pub one-fits : (step : Step) (a : ℕ) (M : Table) → a <ℕ k
+      → ((how : Cells) → Moving size value t h k how → (u : ℕ) → u <ℕ size k → DerivAt (value k u) t h (moved size k a M how u))
+      → ((old new : Cells) → Sends size value factor k t h step old new
+          → (r : ℕ → ℝ) × ((i : ℕ) → i <ℕ size a → r i ≡ sent (size k) (old k) M i) × Added size k a r old new)
+      → Fits step (at-one a M)
+  one-fits step a M inside slopes sends =
+      ( λ how moving u l. DerivAt-same _ t h _ _ (sym (follow-one size k a M how u inside)) (slopes how moving u l)
+      , λ old new it. let (r, is, added) = sends old new it in
+          ( λ j i l m. added.0 j i l m ∙ ap (λ (x : ℝ). old j i + x) (land old r is j i m (eqb j a) refl ∙ sym (pass-one size k a M (old k) j i))
+          , added.1 ) )
+    where
+      land : (old : Cells) (r : ℕ → ℝ) → ((i : ℕ) → i <ℕ size a → r i ≡ sent (size k) (old k) M i)
+          → (j i : ℕ) → i <ℕ size j → (b : Bool) → eqb j a ≡ b → cond b (r i) 𝟘 ≡ cond b (sent (size k) (old k) M i) 𝟘
+      land old r is j i m false _ = refl
+      land old r is j i m true same = is i (subst (λ (x : ℕ). i <ℕ size x) ((eqb-eq-true_iff j a).0 same) m)
+
+  pub two-fits : (step : Step) (a b : ℕ) (M N : Table) → a <ℕ k → b <ℕ k
+      → ((how : Cells) → Moving size value t h k how → (u : ℕ) → u <ℕ size k
+          → DerivAt (value k u) t h (moved size k a M how u + moved size k b N how u))
+      → ((old new : Cells) → Sends size value factor k t h step old new
+          → (r s : ℕ → ℝ) × ((i : ℕ) → i <ℕ size a → r i ≡ sent (size k) (old k) M i)
+              × ((i : ℕ) → i <ℕ size b → s i ≡ sent (size k) (old k) N i) × AddedTwo size k a b r s old new)
+      → Fits step (at-two a b M N)
+  two-fits step a b M N left right slopes sends =
+      ( λ how moving u l. DerivAt-same _ t h _ _ (sym (follow-two size k a b M N how u left right)) (slopes how moving u l)
+      , λ old new it. let (r, s, is, are, added) = sends old new it in
+          ( λ j i l m. added.0 j i l m
+              ∙ ap (λ (x : ℝ). old j i + x)
+                  (ap₂ ◌+◌ (land a r (sent (size k) (old k) M) is j i m (eqb j a) refl) (land b s (sent (size k) (old k) N) are j i m (eqb j b) refl)
+                    ∙ sym (pass-two size k a b M N (old k) j i))
+          , added.1 ) )
+    where
+      land : (a : ℕ) (r w : ℕ → ℝ) → ((i : ℕ) → i <ℕ size a → r i ≡ w i)
+          → (j i : ℕ) → i <ℕ size j → (b : Bool) → eqb j a ≡ b → cond b (r i) 𝟘 ≡ cond b (w i) 𝟘
+      land a r w is j i m false _ = refl
+      land a r w is j i m true same = is i (subst (λ (x : ℕ). i <ℕ size x) ((eqb-eq-true_iff j a).0 same) m)
+
+  -- ---- Each kind of step
+
+  pub cells-fit : (op : Unary) (a : ℕ) (side : ℕ → Side) → Made size value factor k (cells op a side) → (table : (j u i : ℕ) → ℝ) × Fits (cells op a side) table
+  cells-fit op a side (inside, alike, each) =
+      let slope-at : (u : ℕ) → u <ℕ size k → ℝ = λ u l. (One.cells op (side u) (value a u t h) ((each u l).0 t h)).0 in
+      let (d, is) = choose 𝟘 (size k) slope-at in
+      let M : Table = λ u i. cond (eqb i u) (d u) 𝟘 in
+      ( at-one a M
+      , one-fits (cells op a side) a M inside
+          (λ how moving u l.
+            let (m, same) = is u l in
+            let (on, eq) = each u m in
+            let within : u <ℕ size a = omega only (alike, l) in
+            DerivAt-same _ t h _ _
+              (ap (λ (x : ℝ). x * how a u) (sym same) ∙ sym (sum-same _ _ (size a) (λ i _. cond-times (eqb i u) (d u) (how a i)) ∙ sum-pick (λ i. d u * how a i) u (size a) within))
+              (alike-deriv _ _ t h _ (λ s e. sym (eq s e))
+                (DerivAt-after (One.value op (side u)) (value a u) on t h _ _ (One.cells op (side u) (value a u t h) (on t h)).1.0 (moving a u inside within))))
+          (λ old new (r, stands, added).
+            ( r
+            , λ i l.
+                let within : i <ℕ size k = omega only (alike, l) in
+                let (m, same) = is i within in
+                let (on, eq) = each i m in
+                means-one _ _ _ _ _ _ _ (stands i within)
+                    (subst (λ (y : ℝ). Means (value a i t h) (value a i t h) y (old k i) (slope op (side i)) (old k i * slope-at i m)) (sym (eq t h))
+                      ((One.cells op (side i) (value a i t h) (on t h)).1.1 (old k i)))
+                  ∙ ap (λ (x : ℝ). old k i * x) (sym same)
+                  ∙ sym (sum-same _ _ (size k) (λ u _. times-cond (eqb i u) (old k u) (d u)) ∙ pick (λ u. old k u * d u) i (size k) within)
+            , added )) )
+
+  unit-times : (b : Bool) (x : ℝ) → cond b 𝟙 𝟘 * x ≡ cond b x 𝟘
+  unit-times true x = one-mul x
+  unit-times false x = zero-mul x
+
+  times-unit : (b : Bool) (x : ℝ) → x * cond b 𝟙 𝟘 ≡ cond b x 𝟘
+  times-unit true x = keeps x
+  times-unit false x = drops x
+
+  -- One cell of an array moves on with a slope.
+  moved-cell : (a : ℕ) (p : ℕ) (c : ℝ) (how : Cells) → p <ℕ size a
+      → sum (λ i. cond (eqb p i) c 𝟘 * how a i) (size a) ≡ c * how a p
+  moved-cell a p c how inside = sum-same _ _ (size a) (λ i _. cond-times (eqb p i) c (how a i)) ∙ pick (λ i. c * how a i) p (size a) inside
+
+  moved-none : (a : ℕ) (how : Cells) → sum (λ i. 𝟘 * how a i) (size a) ≡ 𝟘
+  moved-none a how = sum-same _ _ (size a) (λ i _. zero-mul _) ∙ sum-none (size a)
+
+  pub pairs-fit : (op : Binary) (a b : ℕ) (p q : ℕ → ℕ) (side : ℕ → Side) → Made size value factor k (pairs op a b p q side)
+      → (table : (j u i : ℕ) → ℝ) × Fits (pairs op a b p q side) table
+  pairs-fit op a b p q side (left, right, each) =
+      let left-at : (u : ℕ) → u <ℕ size k → ℝ = λ u l. Two.left op (side u) (value a (p u) t h) (value b (q u) t h) ((each u l).2 t h) in
+      let right-at : (u : ℕ) → u <ℕ size k → ℝ = λ u l. Two.right op (side u) (value a (p u) t h) (value b (q u) t h) ((each u l).2 t h) in
+      let (x, is) = choose {A = ℝ × ℝ} (𝟘, 𝟘) (size k) (λ u l. (left-at u l, right-at u l)) in
+      let M : Table = λ u i. cond (eqb (p u) i) (x u).0 𝟘 in
+      let N : Table = λ u i. cond (eqb (q u) i) (x u).1 𝟘 in
+      ( at-two a b M N
+      , two-fits (pairs op a b p q side) a b M N left right
+          (λ how moving u l.
+            let (m, same) = is u l in
+            let (from-a, from-b, on, eq) = each u m in
+            DerivAt-same _ t h _ _
+              (sym (ap₂ ◌+◌ (moved-cell a (p u) (x u).0 how from-a ∙ ap (λ (z : ℝ × ℝ). z.0 * how a (p u)) same)
+                (moved-cell b (q u) (x u).1 how from-b ∙ ap (λ (z : ℝ × ℝ). z.1 * how b (q u)) same)))
+              (alike-deriv _ _ t h _ (λ s e. sym (eq s e))
+                (Two.pairs (value a (p u)) (value b (q u)) t h _ _ op (side u) on (moving a (p u) left from-a) (moving b (q u) right from-b))))
+          (λ old new (r, s, stands, stand, added).
+            ( (λ i. sum (λ u. cond (eqb (p u) i) (r u) 𝟘) (size k))
+            , (λ i. sum (λ u. cond (eqb (q u) i) (s u) 𝟘) (size k))
+            , (λ i _. sum-same _ _ (size k) λ u l.
+                let (m, same) = is u l in
+                let (from-a, from-b, on, eq) = each u m in
+                ap (λ (z : ℝ). cond (eqb (p u) i) z 𝟘)
+                    (means-one _ _ _ _ _ _ _ (stands u l)
+                        (subst (λ (z : ℝ). Means (value a (p u) t h) (value b (q u) t h) z (old k u) (slope_left op (side u)) (old k u * left-at u m)) (sym (eq t h))
+                          (Two.left-formula op (side u) _ _ (on t h) (old k u)))
+                      ∙ ap (λ (z : ℝ × ℝ). old k u * z.0) (sym same))
+                  ∙ sym (times-cond (eqb (p u) i) (old k u) (x u).0))
+            , (λ i _. sum-same _ _ (size k) λ u l.
+                let (m, same) = is u l in
+                let (from-a, from-b, on, eq) = each u m in
+                ap (λ (z : ℝ). cond (eqb (q u) i) z 𝟘)
+                    (means-one _ _ _ _ _ _ _ (stand u l)
+                        (subst (λ (z : ℝ). Means (value a (p u) t h) (value b (q u) t h) z (old k u) (slope_right op (side u)) (old k u * right-at u m)) (sym (eq t h))
+                          (Two.right-formula op (side u) _ _ (on t h) (old k u)))
+                      ∙ ap (λ (z : ℝ × ℝ). old k u * z.1) (sym same))
+                  ∙ sym (times-cond (eqb (q u) i) (old k u) (x u).1))
+            , added )) )
+
+  -- The slopes of a cell that is copied, or left out.
+  abbrev copied : (holds : Bool) (p i : ℕ) → ℝ
+  copied holds p i = cond holds (cond (eqb p i) 𝟙 𝟘) 𝟘
+
+  copied-sent : (holds : Bool) (p i : ℕ) (g : ℝ) → cond holds (cond (eqb p i) g 𝟘) 𝟘 ≡ g * copied holds p i
+  copied-sent true p i g = sym (times-unit (eqb p i) g)
+  copied-sent false p i g = sym (drops g)
+
+  copied-moved : (a : ℕ) (holds : Bool) (p : ℕ) (how : Cells) → (holds ≡ true → p <ℕ size a)
+      → sum (λ i. copied holds p i * how a i) (size a) ≡ cond holds (how a p) 𝟘
+  copied-moved a true p how inside = moved-cell a p 𝟙 how (inside refl) ∙ one-mul _
+  copied-moved a false p how inside = moved-none a how
+
+  pub picks-fit : (a : ℕ) (holds : ℕ → Bool) (p : ℕ → ℕ) → Made size value factor k (picks a holds p) → (table : (j u i : ℕ) → ℝ) × Fits (picks a holds p) table
+  picks-fit a holds p (inside, each) =
+      let M : Table = λ u i. copied (holds u) (p u) i in
+      ( at-one a M
+      , one-fits (picks a holds p) a M inside
+          (λ how moving u l.
+            let (within, eq) = each u l in
+            DerivAt-same _ t h _ _ (sym (copied-moved a (holds u) (p u) how within))
+              (alike-deriv _ _ t h _ (λ s e. sym (eq s e)) (go how moving (holds u) (p u) within)))
+          (λ old new added.
+            ( (λ i. sum (λ u. cond (holds u) (cond (eqb (p u) i) (old k u) 𝟘) 𝟘) (size k))
+            , (λ i _. sum-same _ _ (size k) λ u _. copied-sent (holds u) (p u) i (old k u))
+            , added )) )
+    where
+      go : (how : Cells) → Moving size value t h k how → (b : Bool) (p : ℕ) → (b ≡ true → p <ℕ size a)
+          → DerivAt (λ s e. cond b (value a p s e) 𝟘) t h (cond b (how a p) 𝟘)
+      go how moving true p within = moving a p inside (within refl)
+      go how moving false p within = still 𝟘
+
+  pub adds-fit : (a : ℕ) (group : ℕ → ℕ) → Made size value factor k (adds a group) → (table : (j u i : ℕ) → ℝ) × Fits (adds a group) table
+  adds-fit a group (inside, within, each) =
+      let M : Table = λ u i. cond (eqb (group i) u) 𝟙 𝟘 in
+      ( at-one a M
+      , one-fits (adds a group) a M inside
+          (λ how moving u l.
+            alike-deriv _ _ t h _ (λ s e. sum-same _ _ (size a) (λ i _. unit-times (eqb (group i) u) (value a i s e)) ∙ sym (each u l s e))
+              (weighted a M u how inside moving))
+          (λ old new added.
+            ( (λ i. old k (group i))
+            , (λ i l. sym (sum-same _ _ (size k) (λ u _. times-unit (eqb (group i) u) (old k u)) ∙ pick (old k) (group i) (size k) (within i l)))
+            , added )) )
+
+  pub joins-fit : (a b : ℕ) (left : ℕ → Bool) (p q : ℕ → ℕ) → Made size value factor k (joins a b left p q)
+      → (table : (j u i : ℕ) → ℝ) × Fits (joins a b left p q) table
+  joins-fit a b left p q (before-a, before-b, each) =
+      let M : Table = λ u i. copied (left u) (p u) i in
+      let N : Table = λ u i. copied (not (left u)) (q u) i in
+      ( at-two a b M N
+      , two-fits (joins a b left p q) a b M N before-a before-b
+          (λ how moving u l.
+            let (in-a, in-b, eq) = each u l in
+            DerivAt-same _ t h _ _
+              (sym (ap₂ ◌+◌ (copied-moved a (left u) (p u) how in-a) (copied-moved b (not (left u)) (q u) how (λ is. in-b (other (left u) is)))
+                ∙ whole (left u) _ _))
+              (alike-deriv _ _ t h _ (λ s e. sym (eq s e)) (go how moving (left u) (p u) (q u) in-a in-b)))
+          (λ old new added.
+            ( (λ i. sum (λ u. cond (left u) (cond (eqb (p u) i) (old k u) 𝟘) 𝟘) (size k))
+            , (λ i. sum (λ u. cond (left u) 𝟘 (cond (eqb (q u) i) (old k u) 𝟘)) (size k))
+            , (λ i _. sum-same _ _ (size k) λ u _. copied-sent (left u) (p u) i (old k u))
+            , (λ i _. sum-same _ _ (size k) λ u _. turned (left u) _ ∙ copied-sent (not (left u)) (q u) i (old k u))
+            , added )) )
+    where
+      other : (b : Bool) → not b ≡ true → b ≡ false
+      other true is = sym is
+      other false is = refl
+      whole : (b : Bool) (x y : ℝ) → cond b x 𝟘 + cond (not b) y 𝟘 ≡ cond b x y
+      whole true x y = add-zero x
+      whole false x y = zero-add y
+      turned : (b : Bool) (x : ℝ) → cond b 𝟘 x ≡ cond (not b) x 𝟘
+      turned true x = refl
+      turned false x = refl
+      go : (how : Cells) → Moving size value t h k how → (c : Bool) (p q : ℕ) → (c ≡ true → p <ℕ size a) → (c ≡ false → q <ℕ size b)
+          → DerivAt (λ s e. cond c (value a p s e) (value b q s e)) t h (cond c (how a p) (how b q))
+      go how moving true p q in-a in-b = moving a p before-a (in-a refl)
+      go how moving false p q in-a in-b = moving b q before-b (in-b refl)
+
+  -- Slopes of a sum of products in the cells of one side. `o` is the other side.
+  side-slope : (inner : ℕ) (p : ℕ → ℕ) (o : ℕ → ℝ) (i : ℕ) → ℝ
+  side-slope inner p o i = sum (λ m. cond (eqb (p m) i) (o m) 𝟘) inner
+
+  side-moved : (a inner : ℕ) (p : ℕ → ℕ) (o : ℕ → ℝ) (how : Cells) → ((m : ℕ) → m <ℕ inner → p m <ℕ size a)
+      → sum (λ i. side-slope inner p o i * how a i) (size a) ≡ sum (λ m. o m * how a (p m)) inner
+  unfolding side-slope
+  side-moved a inner p o how inside =
+      sum-same _ _ (size a) (λ i _. sym (sum-by (how a i) (λ m. cond (eqb (p m) i) (o m) 𝟘) inner))
+        ∙ sum-swap (λ i m. cond (eqb (p m) i) (o m) 𝟘 * how a i) (size a) inner
+        ∙ sum-same _ _ inner (λ m l. moved-cell a (p m) (o m) how (inside m l))
+
+  side-sent : (inner : ℕ) (p : ℕ → ℕ) (o : ℕ → ℝ) (i : ℕ) (g : ℝ)
+      → sum (λ m. cond (eqb (p m) i) (g * o m) 𝟘) inner ≡ g * side-slope inner p o i
+  unfolding side-slope
+  side-sent inner p o i g = sum-same _ _ inner (λ m _. sym (times-cond (eqb (p m) i) g (o m))) ∙ sum-scale g (λ m. cond (eqb (p m) i) (o m) 𝟘) inner
+
+  pub product-fit : (a b inner : ℕ) (p q : ℕ → ℕ → ℕ) → Made size value factor k (product a b inner p q)
+      → (table : (j u i : ℕ) → ℝ) × Fits (product a b inner p q) table
+  product-fit a b inner p q (left, right, inside, each) =
+      let M : Table = λ u i. side-slope inner (p u) (λ m. value b (q u m) t h) i in
+      let N : Table = λ u i. side-slope inner (q u) (λ m. value a (p u m) t h) i in
+      ( at-two a b M N
+      , two-fits (product a b inner p q) a b M N left right
+          (λ how moving u l.
+            DerivAt-same _ t h _ _
+              (sum-same _ _ inner (λ m _. ap (λ (it : ℝ). it + value a (p u m) t h * how b (q u m)) (mul_comm _ _))
+                ∙ sum-add (λ m. value b (q u m) t h * how a (p u m)) (λ m. value a (p u m) t h * how b (q u m)) inner
+                ∙ sym (ap₂ ◌+◌ (side-moved a inner (p u) (λ m. value b (q u m) t h) how (λ m n. (inside u m l n).0))
+                  (side-moved b inner (q u) (λ m. value a (p u m) t h) how (λ m n. (inside u m l n).1))))
+              (alike-deriv _ _ t h _ (λ s e. sym (each u l s e))
+                (sum-deriv (λ m s e. value a (p u m) s e * value b (q u m) s e)
+                  (λ m. how a (p u m) * value b (q u m) t h + value a (p u m) t h * how b (q u m)) t h inner
+                  λ m n. DerivAt-mul (value a (p u m)) (value b (q u m)) t h _ _ (moving a (p u m) left (inside u m l n).0) (moving b (q u m) right (inside u m l n).1))))
+          (λ old new added.
+            ( (λ i. sum (λ u. sum (λ m. cond (eqb (p u m) i) (old k u * value b (q u m) t h) 𝟘) inner) (size k))
+            , (λ i. sum (λ u. sum (λ m. cond (eqb (q u m) i) (old k u * value a (p u m) t h) 𝟘) inner) (size k))
+            , (λ i _. sum-same _ _ (size k) λ u _. side-sent inner (p u) (λ m. value b (q u m) t h) i (old k u))
+            , (λ i _. sum-same _ _ (size k) λ u _. side-sent inner (q u) (λ m. value a (p u m) t h) i (old k u))
+            , added )) )

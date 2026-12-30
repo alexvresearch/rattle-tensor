@@ -1,0 +1,117 @@
+-- The backward walk gives the gradient.
+--
+-- An array of a tape is given, or an operation made it from earlier arrays.
+-- `table k j u i` is the slope of cell `u` of array `k` in cell `i` of array
+-- `j`. An operation passes its change on by adding to each earlier array the
+-- change of its result times that table. The walk does this from the last array
+-- to the first, as `tapes.specs.Walked` does with floats.
+--
+-- The theorem holds for any tables. `Rules` gives those of the library's steps.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from reals.Analysis.Partial use DerivAt, DerivAt-same
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_field
+from reals.Field.CompleteField use 𝟘, 𝟙, ◌*◌, ◌+◌
+from reals.Field.FieldLaws use add-zero, algebra, fold-rat, one-mul, reify, zero-mul
+from reals.Field.Sum use sum, sum-add, sum-scale
+from reals.Solver.Linear use over as solve
+from reals.Solver.Poly use alike
+from reals.Solver.Ring use ring
+from Rattle.calculus.specs.Adding use sum-by, sum-none, sum-pick, sum-same, sum-swap
+from std.Bool use Bool, cond, false, false≢true, true
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What each array has in each of its cells.
+abbrev pub Cells : Type 1
+Cells = ℕ → ℕ → ℝ
+
+abbrev pub Tables : Type 1
+Tables = (k j u i : ℕ) → ℝ
+
+-- An array's change times how fast it moves.
+abbrev pub paired : (size : ℕ → ℕ) (change speed : Cells) (j : ℕ) → ℝ
+paired size change speed j = sum (λ i. change j i * speed j i) (size j)
+
+-- The same for the given arrays only.
+abbrev pub gradient : (size : ℕ → ℕ) (given : ℕ → Bool) (change speed : Cells) (j : ℕ) → ℝ
+gradient size given change speed j = cond (given j) (paired size change speed j) 𝟘
+
+mod _ (size : ℕ → ℕ) (given : ℕ → Bool) (table : Tables) where
+  -- What array `k` passes on to cell `i` of array `j`.
+  abbrev pub passed : (k : ℕ) (g : ℕ → ℝ) (j i : ℕ) → ℝ
+  passed k g j i = sum (λ u. g u * table k j u i) (size k)
+
+  -- One array passes its change on. A given one passes nothing.
+  abbrev pub Sent : (k : ℕ) (old new : Cells) → Type 1
+  Sent k old new =
+      ((j i : ℕ) → given k ≡ false → j <ℕ k → i <ℕ size j → new j i ≡ old j i + passed k (old k) j i)
+        × ((j i : ℕ) → given k ≡ true → new j i ≡ old j i)
+        × ((j i : ℕ) → k ≤ℕ j → new j i ≡ old j i)
+
+  -- The first `count` arrays, from the last to the first.
+  abbrev pub Walked : (count : ℕ) (old new : Cells) → Type 1
+  Walked zero old new = (j i : ℕ) → new j i ≡ old j i
+  Walked (suc k) old new = (mid : Cells) × Sent k old mid × Walked k mid new
+
+  -- How fast a made array moves: its table times how fast the earlier ones do.
+  abbrev pub follows-from : (k : ℕ) (speed : Cells) (u : ℕ) → ℝ
+  follows-from k speed u = sum (λ j. sum (λ i. table k j u i * speed j i) (size j)) k
+
+  abbrev pub Moves : (count : ℕ) (speed : Cells) → Type 1
+  Moves count speed = (k u : ℕ) → k <ℕ count → given k ≡ false → u <ℕ size k → speed k u ≡ follows-from k speed u
+
+  -- What the array passes on makes up for its own change.
+  handed : (k : ℕ) (g : ℕ → ℝ) (speed : Cells)
+      → sum (λ j. sum (λ i. passed k g j i * speed j i) (size j)) k ≡ sum (λ u. g u * follows-from k speed u) (size k)
+  handed k g speed =
+      sum-same _ _ k (λ j _.
+        sum-same _ _ (size j) (λ i _. sym (sum-by (speed j i) (λ u. g u * table k j u i) (size k)))
+          ∙ sum-swap (λ i u. g u * table k j u i * speed j i) (size j) (size k)
+          ∙ sum-same _ _ (size k) (λ u _.
+              sum-same _ _ (size j) (λ i _. group (g u) (table k j u i) (speed j i)) ∙ sum-scale (g u) (λ i. table k j u i * speed j i) (size j)))
+        ∙ sum-swap (λ j u. g u * sum (λ i. table k j u i * speed j i) (size j)) k (size k)
+        ∙ sum-same _ _ (size k) (λ u _. sum-scale (g u) (λ j. sum (λ i. table k j u i * speed j i) (size j)) k)
+    where
+      group : (a b c : ℝ) → a * b * c ≡ a * (b * c)
+      group = solve (algebra ℝ) 3 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+
+  shared : (a b c : ℝ) → (a + b) * c ≡ a * c + b * c
+  shared = solve (algebra ℝ) 3 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+
+  sent-made : (k : ℕ) (old new speed : Cells) → given k ≡ false → Moves (suc k) speed → Sent k old new
+      → sum (paired size new speed) k ≡ sum (paired size old speed) (suc k)
+  unfolding sum
+  sent-made k old new speed made moves sent =
+      sum-same _ _ k (λ j l.
+        sum-same _ _ (size j) (λ i m. ap (λ (it : ℝ). it * speed j i) (sent.0 j i made l m) ∙ shared (old j i) (passed k (old k) j i) (speed j i))
+          ∙ sum-add (λ i. old j i * speed j i) (λ i. passed k (old k) j i * speed j i) (size j))
+        ∙ sum-add (paired size old speed) (λ j. sum (λ i. passed k (old k) j i * speed j i) (size j)) k
+        ∙ ap (λ (it : ℝ). sum (paired size old speed) k + it)
+            (handed k (old k) speed ∙ sum-same _ _ (size k) (λ u l. ap (λ (it : ℝ). old k u * it) (sym (moves k u omega made l))))
+
+  walked-keeps : (n : ℕ) (old new : Cells) → Walked n old new → (j i : ℕ) → n ≤ℕ j → new j i ≡ old j i
+  walked-keeps zero old new walked j i far = walked j i
+  walked-keeps (suc n) old new (mid, sent, walked) j i far =
+      walked-keeps n mid new walked j i (let it : n ≤ℕ j = omega only far in it) ∙ sent.2 j i (let it : n ≤ℕ j = omega only far in it)
+
+  -- The sum over the arrays not yet reached and the given ones never changes.
+  pub balance : (n : ℕ) (old new speed : Cells) → Moves n speed → Walked n old new
+      → sum (gradient size given new speed) n ≡ sum (paired size old speed) n
+  unfolding sum
+  balance zero old new speed moves walked = refl
+  balance (suc k) old new speed moves (mid, sent, walked) =
+      by-kind (given k) refl (balance k mid new speed (λ j u l. moves j u omega) walked)
+    where
+      by-kind : (b : Bool) → given k ≡ b → sum (gradient size given new speed) k ≡ sum (paired size mid speed) k
+          → sum (gradient size given new speed) k + gradient size given new speed k ≡ sum (paired size old speed) k + paired size old speed k
+      by-kind true is before =
+          ap₂ ◌+◌
+            (before ∙ sum-same _ _ k (λ j _. sum-same _ _ (size j) (λ i _. ap (λ (it : ℝ). it * speed j i) (sent.1 j i is))))
+            (ap (λ (it : Bool). cond it (paired size new speed k) 𝟘) is
+              ∙ sum-same _ _ (size k) (λ i _.
+                  ap (λ (it : ℝ). it * speed k i) (walked-keeps k mid new walked k i omega ∙ sent.2 k i omega)))
+      by-kind false is before =
+          ap₂ ◌+◌ before (ap (λ (it : Bool). cond it (paired size new speed k) 𝟘) is)
+            ∙ add-zero _ ∙ sent-made k old mid speed is moves sent

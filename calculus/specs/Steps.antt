@@ -1,0 +1,243 @@
+-- The steps of a tape on real numbers: what each computes and what it sends
+-- back. Every one sends its change times its table of slopes.
+--
+-- A step says which cell goes where with functions on places, so one step here
+-- stands for several of `tapes.types.Step`:
+--   `cells`    Cells
+--   `pairs`    Pairs, where `p` and `q` repeat the cells of smaller arrays
+--   `picks`    Shaped, Repeated, Turned, Cuts, Views and Pads, and Peaks where
+--              each line has a single greatest or least cell
+--   `joins`    Joins
+--   `adds`     Along
+--   `product`  Product and Matrices
+--   `inverts`, `solves`, `determines`, `logs`     Inverts, Solves, Determines, Logs
+--   `values`   Values, of singular values and of eigenvalues
+--   `eigenvectors`, `left-vectors`, `right-vectors`   Eigenvectors, SingularVectors
+--
+-- `factor k` has the matrices that step `k` finds on its way and that are not
+-- arrays of the tape, such as the triangles of a determinant.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌ as ◌*ℕ◌, ◌+◌ as ◌+ℕ◌, ◌/◌, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌
+from Rattle.calculus.specs.Adding use sum-by, sum-deriv, sum-none, sum-pick, sum-same, sum-swap
+use Rattle.calculus.specs.Cells as One
+from Rattle.calculus.specs.Cells use alike-deriv, straight
+from Rattle.calculus.specs.Determinant use log-sizes, product-of
+from Rattle.calculus.specs.Grid use table, turn
+from Rattle.calculus.specs.Limits use Close
+from Rattle.calculus.specs.Matrix use Inverse, Matrix, mul
+from Rattle.calculus.specs.Passing use left-back, rebuilt, vectors-back
+from Rattle.calculus.specs.Pivots use Reorders, Triangles
+from Rattle.calculus.specs.Spectral use Paired
+from Rattle.calculus.specs.Vectors use Eigen, Split
+from Rattle.calculus.specs.Formula use Formula, Means, Side, change, first, minus, nothing, opposite, over, plus, result, second, slope, slope_left, slope_right, times, unit
+from Rattle.calculus.specs.Gradient use Moving
+use Rattle.calculus.specs.Pairs as Two
+from Rattle.calculus.specs.Tables use
+    Added, AddedTwo, Table, choose, cond-sum, cond-times, drops, flip, keeps, moved, pick, sent, times-cond
+from Rattle.calculus.specs.Walk use Cells
+from Rattle.kernels.types use Binary, Unary
+from native.Bool use eqb
+from reals.Analysis.Partial use DerivAt, DerivAt-add, DerivAt-after, DerivAt-mul, DerivAt-same
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_field
+from reals.Field.CompleteField use 𝟘, 𝟙, inv, neg, ◌#◌, ◌*◌, ◌+◌, ◌-◌
+from reals.Field.FieldLaws use algebra, fold-rat, mul-inv, mul_comm, one-mul, reify, zero-mul
+from reals.Field.Sum use sum, sum-add, sum-scale
+from reals.Solver.Linear use lin, multiple, of_≡, over as solve, to_≡, ◌&◌
+from reals.Solver.Poly use alike, follows, var, ⊖
+from reals.Solver.Ring use ring
+from std.Bool use Bool, cond, false, true
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- A formula stands for one number only
+
+pub means-one : (a b y g : ℝ) (f : Formula) (r s : ℝ) → Means a b y g f r → Means a b y g f s → r ≡ s
+means-one a b y g nothing r s m n = m ∙ sym n
+means-one a b y g unit r s m n = m ∙ sym n
+means-one a b y g first r s m n = m ∙ sym n
+means-one a b y g second r s m n = m ∙ sym n
+means-one a b y g result r s m n = m ∙ sym n
+means-one a b y g change r s m n = m ∙ sym n
+means-one a b y g opposite r s m n = m ∙ sym n
+means-one a b y g (plus p q) r s (u, v, m, n, is) (w, z, m', n', is') =
+    is ∙ ap₂ ◌+◌ (means-one a b y g p u w m m') (means-one a b y g q v z n n') ∙ sym is'
+means-one a b y g (minus p q) r s (u, v, m, n, is) (w, z, m', n', is') =
+    is ∙ ap₂ ◌-◌ (means-one a b y g p u w m m') (means-one a b y g q v z n n') ∙ sym is'
+means-one a b y g (times p q) r s (u, v, m, n, is) (w, z, m', n', is') =
+    is ∙ ap₂ ◌*◌ (means-one a b y g p u w m m') (means-one a b y g q v z n n') ∙ sym is'
+means-one a b y g (over p q) r s (u, v, m, n, far, is) (w, z, m', n', far', is') =
+    go r s v _ (mul-inv v far) (is ∙ means-one a b y g p u w m m' ∙ sym is' ∙ ap (λ (it : ℝ). s * it) (sym (means-one a b y g q v z n n')))
+  where
+    go : (r s v i : ℝ) → v * i ≡ 𝟙 → r * v ≡ s * v → r ≡ s
+    go = solve (algebra ℝ) 4 _ λ ρ.
+        simp (reify, fold-rat ρ) λ e m. to_≡ (lin (multiple (var 3) (of_≡ m) & multiple (⊖ (var 0)) (of_≡ e) & multiple (var 1) (of_≡ e)) unfold follows in tt)
+
+-- ---- The steps
+
+pub data Step : Type 0 where
+  given : Step
+  cells : Unary → (a : ℕ) → (side : ℕ → Side) → Step
+  pairs : Binary → (a b : ℕ) → (p q : ℕ → ℕ) → (side : ℕ → Side) → Step
+  picks : (a : ℕ) → (holds : ℕ → Bool) → (p : ℕ → ℕ) → Step
+  joins : (a b : ℕ) → (left : ℕ → Bool) → (p q : ℕ → ℕ) → Step
+  adds : (a : ℕ) → (group : ℕ → ℕ) → Step
+  product : (a b inner : ℕ) → (p q : ℕ → ℕ → ℕ) → Step
+  -- `n` rows and columns.
+  inverts : (a n : ℕ) → Step
+  -- The second array has `n` rows and `m` columns.
+  solves : (a b n m : ℕ) → Step
+  -- The order of the rows, the way back, and whether the order is an odd one.
+  determines : (a n : ℕ) → (order back : ℕ → ℕ) → (odd : Bool) → Step
+  logs : (a n : ℕ) → (order back : ℕ → ℕ) → Step
+  -- `m` rows, `n` columns and `wide` values.
+  values : (a m n wide : ℕ) → Step
+  eigenvectors : (a n : ℕ) → Step
+  left-vectors right-vectors : (a m n wide : ℕ) → Step
+
+mod _ (size : ℕ → ℕ) {D : ℝ → Type 0} (value : (k u : ℕ) (t : ℝ) → D t → ℝ) (factor : (k which r c : ℕ) (t : ℝ) → D t → ℝ) (k : ℕ) where
+  -- Array `j` as a matrix, and a matrix found on the way.
+  abbrev pub cells-of : (j wide : ℕ) (r c : ℕ) (s : ℝ) → D s → ℝ
+  cells-of j wide r c s e = value j (r *ℕ wide +ℕ c) s e
+
+  -- Cells that come close to their values at every point.
+  abbrev pub Steady : (rows cols : ℕ) (f : (r c : ℕ) (s : ℝ) → D s → ℝ) → Type 1
+  Steady rows cols f = (r c : ℕ) → r <ℕ rows → c <ℕ cols → (s : ℝ) (e : D s) → Close s e (f r c)
+
+  -- No two singular values are the same, and none is zero.
+  abbrev pub Distinct : (wide : ℕ) → Type 1
+  Distinct wide =
+      ((s : ℝ) (e : D s) (i j : ℕ) → i <ℕ wide → j <ℕ wide → eqb j i ≡ false
+          → (factor k 0 0 i s e * factor k 0 0 i s e - factor k 0 0 j s e * factor k 0 0 j s e) * factor k 1 i j s e ≡ 𝟙)
+        × ((s : ℝ) (e : D s) (i : ℕ) → i <ℕ wide → factor k 0 0 i s e * factor k 2 0 i s e ≡ 𝟙)
+
+  -- What the array holds, at every point of the curves.
+  abbrev pub Made : Step → Type 1
+  Made given = 𝟘 {R = ℝ} ≡ 𝟘
+  Made (cells op a side) =
+      (a <ℕ k) × (size a ≡ size k)
+        × ((u : ℕ) → u <ℕ size k
+            → (on : (s : ℝ) (e : D s) → One.On op (side u) (value a u s e))
+              × ((s : ℝ) (e : D s) → value k u s e ≡ One.value op (side u) (value a u s e) (on s e)))
+  Made (pairs op a b p q side) =
+      (a <ℕ k) × (b <ℕ k)
+        × ((u : ℕ) → u <ℕ size k
+            → (p u <ℕ size a) × (q u <ℕ size b)
+              × (on : (s : ℝ) (e : D s) → Two.On op (side u) (value a (p u) s e) (value b (q u) s e))
+              × ((s : ℝ) (e : D s) → value k u s e ≡ Two.value op (side u) (value a (p u) s e) (value b (q u) s e) (on s e)))
+  Made (picks a holds p) =
+      (a <ℕ k)
+        × ((u : ℕ) → u <ℕ size k
+            → (holds u ≡ true → p u <ℕ size a)
+              × ((s : ℝ) (e : D s) → value k u s e ≡ cond (holds u) (value a (p u) s e) 𝟘))
+  Made (joins a b left p q) =
+      (a <ℕ k) × (b <ℕ k)
+        × ((u : ℕ) → u <ℕ size k
+            → (left u ≡ true → p u <ℕ size a) × (left u ≡ false → q u <ℕ size b)
+              × ((s : ℝ) (e : D s) → value k u s e ≡ cond (left u) (value a (p u) s e) (value b (q u) s e)))
+  Made (adds a group) =
+      (a <ℕ k) × ((i : ℕ) → i <ℕ size a → group i <ℕ size k)
+        × ((u : ℕ) → u <ℕ size k
+            → (s : ℝ) (e : D s) → value k u s e ≡ sum (λ i. cond (eqb (group i) u) (value a i s e) 𝟘) (size a))
+  Made (product a b inner p q) =
+      (a <ℕ k) × (b <ℕ k)
+        × ((u m : ℕ) → u <ℕ size k → m <ℕ inner → (p u m <ℕ size a) × (q u m <ℕ size b))
+        × ((u : ℕ) → u <ℕ size k
+            → (s : ℝ) (e : D s) → value k u s e ≡ sum (λ m. value a (p u m) s e * value b (q u m) s e) inner)
+
+  Made (inverts a n) =
+      (a <ℕ k) × (size a ≡ n *ℕ n) × (size k ≡ n *ℕ n)
+        × ((s : ℝ) (e : D s) → Inverse n (λ r c. cells-of a n r c s e) (λ r c. cells-of k n r c s e))
+  -- Factor 0 is the inverse of the first array.
+  Made (solves a b n m) =
+      (a <ℕ k) × (b <ℕ k) × (size a ≡ n *ℕ n) × (size b ≡ n *ℕ m) × (size k ≡ n *ℕ m)
+        × ((s : ℝ) (e : D s) → Inverse n (λ r c. cells-of a n r c s e) (λ r c. factor k 0 r c s e))
+        × ((s : ℝ) (e : D s) (r c : ℕ) → r <ℕ n → c <ℕ m
+            → mul n (λ r c. cells-of a n r c s e) (λ r c. cells-of k m r c s e) r c ≡ cells-of b m r c s e)
+  -- Factors 0 and 1 are the triangles, and factor 2 is the inverse.
+  Made (determines a n order back odd) =
+      (a <ℕ k) × (size a ≡ n *ℕ n) × (size k ≡ 1) × Reorders n order back
+        × ((s : ℝ) (e : D s) → Triangles n order (λ r c. cells-of a n r c s e) (λ r c. factor k 0 r c s e) (λ r c. factor k 1 r c s e))
+        × ((s : ℝ) (e : D s) → Inverse n (λ r c. cells-of a n r c s e) (λ r c. factor k 2 r c s e))
+        × ((s : ℝ) (e : D s) → value k 0 s e ≡ cond odd (neg 𝟙) 𝟙 * product-of (λ i. factor k 1 i i s e) n)
+  Made (logs a n order back) =
+      (a <ℕ k) × (size a ≡ n *ℕ n) × (size k ≡ 1) × Reorders n order back
+        × (triangles : (s : ℝ) (e : D s) → Triangles n order (λ r c. cells-of a n r c s e) (λ r c. factor k 0 r c s e) (λ r c. factor k 1 r c s e))
+        × ((s : ℝ) (e : D s) → Inverse n (λ r c. cells-of a n r c s e) (λ r c. factor k 2 r c s e))
+        × ((s : ℝ) (e : D s) → value k 0 s e ≡ log-sizes n (λ i s e. factor k 1 i i s e) (λ i l s e. (triangles s e).4 i l) s e)
+  -- Factors 0 and 1 are the left and right vectors. For eigenvalues both are
+  -- the same.
+  Made (values a m n wide) =
+      (a <ℕ k) × (size a ≡ m *ℕ n) × (size k ≡ wide)
+        × ((s : ℝ) (e : D s) (i : ℕ) → i <ℕ wide
+            → Paired m n (λ r c. cells-of a n r c s e) (λ r. factor k 0 r i s e) (λ c. factor k 1 c i s e) (value k i s e))
+        × Steady m wide (factor k 0) × Steady n wide (factor k 1)
+  -- Factor 0 has the eigenvalues in its row 0, and factor 1 one over their
+  -- differences.
+  Made (eigenvectors a n) =
+      (a <ℕ k) × (size a ≡ n *ℕ n) × (size k ≡ n *ℕ n)
+        × ((s : ℝ) (e : D s) → Eigen n (λ r c. cells-of a n r c s e) (λ r c. cells-of k n r c s e) (λ i. factor k 0 0 i s e))
+        × ((s : ℝ) (e : D s) (i j : ℕ) → i <ℕ n → j <ℕ n → eqb j i ≡ false → (factor k 0 0 i s e - factor k 0 0 j s e) * factor k 1 i j s e ≡ 𝟙)
+        × Steady n n (cells-of k n)
+  -- Factor 0 has the singular values in its row 0, factor 1 one over the
+  -- differences of their squares, factor 2 one over the values, and factor 3 the
+  -- vectors of the other side.
+  Made (left-vectors a m n wide) =
+      (a <ℕ k) × (size a ≡ m *ℕ n) × (size k ≡ m *ℕ wide)
+        × ((s : ℝ) (e : D s) → Split m n wide (λ r c. cells-of a n r c s e) (λ r c. cells-of k wide r c s e) (λ r c. factor k 3 r c s e) (λ i. factor k 0 0 i s e))
+        × Distinct wide × Steady m wide (cells-of k wide) × Steady n wide (factor k 3)
+  Made (right-vectors a m n wide) =
+      (a <ℕ k) × (size a ≡ m *ℕ n) × (size k ≡ n *ℕ wide)
+        × ((s : ℝ) (e : D s) → Split m n wide (λ r c. cells-of a n r c s e) (λ r c. factor k 3 r c s e) (λ r c. cells-of k wide r c s e) (λ i. factor k 0 0 i s e))
+        × Distinct wide × Steady m wide (factor k 3) × Steady n wide (cells-of k wide)
+
+  mod _ (t : ℝ) (h : D t) where
+    -- The number at a cell, at the point where the gradient is taken.
+    abbrev pub at : (j i : ℕ) → ℝ
+    at j i = value j i t h
+
+    abbrev pub found : (which : ℕ) → Matrix
+    found which r c = factor k which r c t h
+
+    -- What the step adds to the changes of the arrays it used, from its own.
+    abbrev pub Sends : Step → (old new : Cells) → Type 1
+    Sends given old new = (j i : ℕ) → new j i ≡ old j i
+    Sends (cells op a side) old new =
+        (r : ℕ → ℝ) × ((u : ℕ) → u <ℕ size k → Means (at a u) (at a u) (at k u) (old k u) (slope op (side u)) (r u))
+          × Added size k a r old new
+    Sends (pairs op a b p q side) old new =
+        (r s : ℕ → ℝ)
+          × ((u : ℕ) → u <ℕ size k → Means (at a (p u)) (at b (q u)) (at k u) (old k u) (slope_left op (side u)) (r u))
+          × ((u : ℕ) → u <ℕ size k → Means (at a (p u)) (at b (q u)) (at k u) (old k u) (slope_right op (side u)) (s u))
+          × AddedTwo size k a b
+              (λ i. sum (λ u. cond (eqb (p u) i) (r u) 𝟘) (size k))
+              (λ i. sum (λ u. cond (eqb (q u) i) (s u) 𝟘) (size k)) old new
+    Sends (picks a holds p) old new =
+        Added size k a (λ i. sum (λ u. cond (holds u) (cond (eqb (p u) i) (old k u) 𝟘) 𝟘) (size k)) old new
+    Sends (joins a b left p q) old new =
+        AddedTwo size k a b
+          (λ i. sum (λ u. cond (left u) (cond (eqb (p u) i) (old k u) 𝟘) 𝟘) (size k))
+          (λ i. sum (λ u. cond (left u) 𝟘 (cond (eqb (q u) i) (old k u) 𝟘)) (size k)) old new
+    Sends (adds a group) old new = Added size k a (λ i. old k (group i)) old new
+    Sends (product a b inner p q) old new =
+        AddedTwo size k a b
+          (λ i. sum (λ u. sum (λ m. cond (eqb (p u m) i) (old k u * at b (q u m)) 𝟘) inner) (size k))
+          (λ i. sum (λ u. sum (λ m. cond (eqb (q u m) i) (old k u * at a (p u m)) 𝟘) inner) (size k)) old new
+    -- Less the inverse turned over, times the change, times it again.
+    Sends (inverts a n) old new =
+        Added size k a (λ i. neg (mul n (mul n (turn (table n (at k))) (table n (old k))) (turn (table n (at k))) (i / n) (i % n))) old new
+    -- The change solved with the first array turned over goes to the second one,
+    -- and less its product with the result to the first one.
+    Sends (solves a b n m) old new =
+        let back = mul n (turn (found 0)) (table m (old k)) in
+        AddedTwo size k a b (λ i. neg (mul m back (turn (table m (at k))) (i / n) (i % n))) (λ i. back (i / m) (i % m)) old new
+    -- The change times the determinant times the inverse turned over.
+    Sends (determines a n order back odd) old new = Added size k a (λ i. old k 0 * at k 0 * found 2 (i % n) (i / n)) old new
+    Sends (logs a n order back) old new = Added size k a (λ i. old k 0 * found 2 (i % n) (i / n)) old new
+    Sends (values a m n wide) old new = Added size k a (λ i. rebuilt m n wide (found 0) (found 1) (old k) (i / n) (i % n)) old new
+    Sends (eigenvectors a n) old new =
+        Added size k a (λ i. vectors-back n (table n (at k)) (found 1) (table n (old k)) (i / n) (i % n)) old new
+    Sends (left-vectors a m n wide) old new =
+        Added size k a (λ i. left-back m n wide (table wide (at k)) (found 3) (found 0 0) (found 1) (found 2 0) (table wide (old k)) (i / n) (i % n)) old new
+    -- The same with the array turned over.
+    Sends (right-vectors a m n wide) old new =
+        Added size k a (λ i. left-back n m wide (table wide (at k)) (found 3) (found 0 0) (found 1) (found 2 0) (table wide (old k)) (i % n) (i / n)) old new

@@ -1,0 +1,93 @@
+-- Slopes that put a matrix between two others, and what is sent back through
+-- them. `A` has `n` columns, `B` has `n` rows and `m` columns.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌ as ◌*ℕ◌, ◌+◌ as ◌+ℕ◌, ◌/◌, ◌<◌ as ◌<ℕ◌
+from Rattle.calculus.specs.Adding use sum-by, sum-pick, sum-same, sum-swap
+from Rattle.calculus.specs.Grid use cell-inside, column-inside, column-of, row-inside, row-of, sum-grid, table, turn, whole-cell
+from Rattle.calculus.specs.Matrix use Matrix, mul, mul-is
+from Rattle.calculus.specs.Tables use Table, cond-times, pick, times-cond
+from native.Bool use eqb
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use neg, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌
+from reals.Field.FieldLaws use algebra, fold-rat, mul_assoc, mul_comm, reify
+from reals.Field.Sum use sum, sum-scale
+from reals.Solver.Linear use over as solve
+from reals.Solver.Poly use alike
+from reals.Solver.Ring use ring
+from std.Bool use Bool, cond
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub neg-sum : (f : ℕ → ℝ) (n : ℕ) → sum (λ k. neg (f k)) n ≡ neg (sum f n)
+neg-sum f n = sum-same _ _ n (λ k _. go (f k)) ∙ sum-scale (neg 𝟙) f n ∙ sym (go _)
+  where
+    go : (x : ℝ) → neg x ≡ neg 𝟙 * x
+    go = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+mod _ (n m : ℕ) (A B : Matrix) where
+  -- Less the middle matrix between `A` and `B`.
+  abbrev pub around : Table
+  around u i = neg (A (u / m) (i / n) * B (i % n) (u % m))
+
+  pub around-moved : (d : ℕ → ℝ) (u : ℕ)
+      → sum (λ i. around u i * d i) (n *ℕ n) ≡ neg (mul n A (mul n (table n d) B) (u / m) (u % m))
+  around-moved d u =
+      sum-grid (λ i. around u i * d i) n n
+        ∙ sum-same _ _ n (λ r _.
+            sum-same _ _ n (λ c l.
+              ap₂ (λ (x y : ℕ). neg (A (u / m) x * B y (u % m)) * d (r *ℕ n +ℕ c)) (row-of n r c l) (column-of n r c l)
+                ∙ go (A (u / m) r) (B c (u % m)) (d (r *ℕ n +ℕ c)))
+              ∙ neg-sum (λ c. A (u / m) r * (d (r *ℕ n +ℕ c) * B c (u % m))) n
+              ∙ ap (λ (x : ℝ). neg x) (sum-scale (A (u / m) r) (λ c. d (r *ℕ n +ℕ c) * B c (u % m)) n ∙ ap (λ (x : ℝ). A (u / m) r * x) (sym (mul-is n (table n d) B r (u % m)))))
+        ∙ neg-sum (λ r. A (u / m) r * mul n (table n d) B r (u % m)) n
+        ∙ ap (λ (x : ℝ). neg x) (sym (mul-is n A (mul n (table n d) B) (u / m) (u % m)))
+    where
+      go : (a b d : ℝ) → neg (a * b) * d ≡ neg (a * (d * b))
+      go = solve (algebra ℝ) 3 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+
+  pub around-sent : (g : ℕ → ℝ) (i : ℕ)
+      → sum (λ u. g u * around u i) (n *ℕ m) ≡ neg (mul m (mul n (turn A) (table m g)) (turn B) (i / n) (i % n))
+  around-sent g i =
+      sum-grid (λ u. g u * around u i) n m
+        ∙ sum-same _ _ n (λ r _.
+            sum-same _ _ m (λ c l.
+              ap₂ (λ (x y : ℕ). g (r *ℕ m +ℕ c) * neg (A x (i / n) * B (i % n) y)) (row-of m r c l) (column-of m r c l)
+                ∙ go (g (r *ℕ m +ℕ c)) (A r (i / n)) (B (i % n) c)))
+        ∙ sum-swap (λ r c. neg (A r (i / n) * g (r *ℕ m +ℕ c) * B (i % n) c)) n m
+        ∙ sum-same _ _ m (λ c _.
+            neg-sum (λ r. A r (i / n) * g (r *ℕ m +ℕ c) * B (i % n) c) n
+              ∙ ap (λ (x : ℝ). neg x) (sum-by (B (i % n) c) (λ r. A r (i / n) * g (r *ℕ m +ℕ c)) n
+                ∙ ap (λ (x : ℝ). x * B (i % n) c) (sym (mul-is n (turn A) (table m g) (i / n) c))))
+        ∙ neg-sum (λ c. mul n (turn A) (table m g) (i / n) c * B (i % n) c) m
+        ∙ ap (λ (x : ℝ). neg x) (sym (mul-is m (mul n (turn A) (table m g)) (turn B) (i / n) (i % n)))
+    where
+      go : (g a b : ℝ) → g * neg (a * b) ≡ neg (a * g * b)
+      go = solve (algebra ℝ) 3 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+
+mod _ (n m : ℕ) (A : Matrix) where
+  -- `A` times the matrix.
+  abbrev pub ahead : Table
+  ahead u i = cond (eqb (i % m) (u % m)) (A (u / m) (i / m)) 𝟘
+
+  pub ahead-moved : (d : ℕ → ℝ) (u : ℕ) → u <ℕ n *ℕ m
+      → sum (λ i. ahead u i * d i) (n *ℕ m) ≡ mul n A (table m d) (u / m) (u % m)
+  ahead-moved d u inside =
+      sum-grid (λ i. ahead u i * d i) n m
+        ∙ sum-same _ _ n (λ r _.
+            sum-same _ _ m (λ c l.
+              ap₂ (λ (x y : ℕ). cond (eqb y (u % m)) (A (u / m) x) 𝟘 * d (r *ℕ m +ℕ c)) (row-of m r c l) (column-of m r c l)
+                ∙ cond-times (eqb c (u % m)) (A (u / m) r) (d (r *ℕ m +ℕ c)))
+              ∙ sum-pick (λ c. A (u / m) r * d (r *ℕ m +ℕ c)) (u % m) m (column-inside n m u inside))
+        ∙ sym (mul-is n A (table m d) (u / m) (u % m))
+
+  pub ahead-sent : (g : ℕ → ℝ) (i : ℕ) → i <ℕ n *ℕ m
+      → sum (λ u. g u * ahead u i) (n *ℕ m) ≡ mul n (turn A) (table m g) (i / m) (i % m)
+  ahead-sent g i inside =
+      sum-grid (λ u. g u * ahead u i) n m
+        ∙ sum-same _ _ n (λ r _.
+            sum-same _ _ m (λ c l.
+              ap₂ (λ (x y : ℕ). g (r *ℕ m +ℕ c) * cond (eqb (i % m) y) (A x (i / m)) 𝟘) (row-of m r c l) (column-of m r c l)
+                ∙ times-cond (eqb (i % m) c) (g (r *ℕ m +ℕ c)) (A r (i / m)))
+              ∙ pick (λ c. g (r *ℕ m +ℕ c) * A r (i / m)) (i % m) m (column-inside n m i inside)
+              ∙ mul_comm _ _)
+        ∙ sym (mul-is n (turn A) (table m g) (i / m) (i % m))

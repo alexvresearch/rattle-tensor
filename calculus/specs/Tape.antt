@@ -1,0 +1,150 @@
+-- A whole tape. `Backward` is the library's backward pass on real numbers. The
+-- theorems say that what it leaves at a given array is its gradient.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌
+from Rattle.calculus.specs.Gradient use Moving, Smooth, backward, partial, single
+from Rattle.calculus.specs.Rules use Fits, adds-fit, cells-fit, joins-fit, pairs-fit, picks-fit, product-fit
+from Rattle.calculus.specs.Solving use
+    determines-fit, eigenvectors-fit, inverts-fit, left-vectors-fit, logs-fit, right-vectors-fit, solves-fit, values-fit
+from Rattle.calculus.specs.Steps use
+    Made, Sends, Step, adds, cells, determines, eigenvectors, given, inverts, joins, left-vectors, logs, pairs, picks, product, right-vectors, solves, values
+from Rattle.calculus.specs.Tables use choose
+use Rattle.calculus.specs.Walk as Walk
+from Rattle.calculus.specs.Walk use Cells, Tables, gradient
+from reals.Analysis.DerivUnique use LimitPoint
+from reals.Analysis.Partial use DerivAt
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_field
+from reals.Field.CompleteField use 𝟘
+from reals.Field.Sum use sum
+from std.Bool use Bool, false, false≢true, true
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub is-given : Step → Bool
+is-given given = true
+is-given (cells _ _ _) = false
+is-given (pairs _ _ _ _ _ _) = false
+is-given (picks _ _ _) = false
+is-given (joins _ _ _ _ _) = false
+is-given (adds _ _) = false
+is-given (product _ _ _ _ _) = false
+is-given (inverts _ _) = false
+is-given (solves _ _ _ _) = false
+is-given (determines _ _ _ _ _) = false
+is-given (logs _ _ _ _) = false
+is-given (values _ _ _ _) = false
+is-given (eigenvectors _ _) = false
+is-given (left-vectors _ _ _ _) = false
+is-given (right-vectors _ _ _ _) = false
+
+mod _ (size : ℕ → ℕ) (steps : ℕ → Step) {D : ℝ → Type 0} (value : (k u : ℕ) (t : ℝ) → D t → ℝ) (factor : (k which r c : ℕ) (t : ℝ) → D t → ℝ) (t : ℝ) (h : D t)
+    (dense : LimitPoint D t) where
+  -- The first `count` arrays send their changes on, from the last to the first.
+  abbrev pub Walked : (count : ℕ) (old new : Cells) → Type 1
+  Walked zero old new = (j i : ℕ) → new j i ≡ old j i
+  Walked (suc k) old new = (mid : Cells) × Sends size value factor k t h (steps k) old mid × Walked k mid new
+
+  -- Cell `c` of array `from` starts with a change of one, and no other has any.
+  abbrev pub Backward : (from c : ℕ) (new : Cells) → Type 1
+  Backward from c new = Walked (suc from) (single from c) new
+
+  -- Each array up to `from` is what its step makes of the earlier ones.
+  abbrev pub Taped : (from : ℕ) → Type 1
+  Taped from = (k : ℕ) → k <ℕ suc from → Made size value factor k (steps k)
+
+  blank : (j u i : ℕ) → ℝ
+  blank j u i = 𝟘
+
+  fit : (k : ℕ) (step : Step) → is-given step ≡ false → Made size value factor k step → (table : (j u i : ℕ) → ℝ) × Fits size value factor t h k step table
+  fit k given is made = absurd (false≢true (sym is))
+  fit k (cells op a side) is made = cells-fit size value factor t h k op a side made
+  fit k (pairs op a b p q side) is made = pairs-fit size value factor t h k op a b p q side made
+  fit k (picks a holds p) is made = picks-fit size value factor t h k a holds p made
+  fit k (joins a b left p q) is made = joins-fit size value factor t h k a b left p q made
+  fit k (adds a group) is made = adds-fit size value factor t h k a group made
+  fit k (product a b inner p q) is made = product-fit size value factor t h k a b inner p q made
+  fit k (inverts a n) is made = inverts-fit size value factor t h dense k a n made
+  fit k (solves a b n m) is made = solves-fit size value factor t h dense k a b n m made
+  fit k (determines a n order back odd) is made = determines-fit size value factor t h dense k a n order back odd made
+  fit k (logs a n order back) is made = logs-fit size value factor t h dense k a n order back made
+  fit k (values a m n wide) is made = values-fit size value factor t h dense k a m n wide made
+  fit k (eigenvectors a n) is made = eigenvectors-fit size value factor t h dense k a n made
+  fit k (left-vectors a m n wide) is made = left-vectors-fit size value factor t h dense k a m n wide made
+  fit k (right-vectors a m n wide) is made = right-vectors-fit size value factor t h dense k a m n wide made
+
+  table-of : (k : ℕ) (b : Bool) → is-given (steps k) ≡ b → Made size value factor k (steps k) → (j u i : ℕ) → ℝ
+  table-of k true is made = blank
+  table-of k false is made = (fit k (steps k) is made).0
+
+  sends-nothing : (k : ℕ) (step : Step) → is-given step ≡ true → (old new : Cells) → Sends size value factor k t h step old new → (j i : ℕ) → new j i ≡ old j i
+  sends-nothing k given is old new it = it
+  sends-nothing k (cells _ _ _) is old new it = absurd (false≢true is)
+  sends-nothing k (pairs _ _ _ _ _ _) is old new it = absurd (false≢true is)
+  sends-nothing k (picks _ _ _) is old new it = absurd (false≢true is)
+  sends-nothing k (joins _ _ _ _ _) is old new it = absurd (false≢true is)
+  sends-nothing k (adds _ _) is old new it = absurd (false≢true is)
+  sends-nothing k (product _ _ _ _ _) is old new it = absurd (false≢true is)
+  sends-nothing k (inverts _ _) is old new it = absurd (false≢true is)
+  sends-nothing k (solves _ _ _ _) is old new it = absurd (false≢true is)
+  sends-nothing k (determines _ _ _ _ _) is old new it = absurd (false≢true is)
+  sends-nothing k (logs _ _ _ _) is old new it = absurd (false≢true is)
+  sends-nothing k (values _ _ _ _) is old new it = absurd (false≢true is)
+  sends-nothing k (eigenvectors _ _) is old new it = absurd (false≢true is)
+  sends-nothing k (left-vectors _ _ _ _) is old new it = absurd (false≢true is)
+  sends-nothing k (right-vectors _ _ _ _) is old new it = absurd (false≢true is)
+
+  -- Tables for all steps at once.
+  abbrev Good : (from : ℕ) (table : Tables) → Type 1
+  Good from table = (k : ℕ) → k <ℕ suc from → is-given (steps k) ≡ false → Fits size value factor t h k (steps k) (table k)
+
+  tables : (from : ℕ) → Taped from → (table : Tables) × Good from table
+  unfolding table-of fit
+  tables from taped =
+      let (table, is) = choose {A = (j u i : ℕ) → ℝ} blank (suc from) (λ k l. table-of k (is-given (steps k)) refl (taped k l)) in
+      ( table
+      , λ k l kind.
+          let (m, same) = is k l in
+          subst (λ (it : (j u i : ℕ) → ℝ). Fits size value factor t h k (steps k) it) (sym same) (go k (taped k m) (is-given (steps k)) refl kind) )
+    where
+      go : (k : ℕ) (made : Made size value factor k (steps k)) (b : Bool) (is : is-given (steps k) ≡ b) → is-given (steps k) ≡ false
+          → Fits size value factor t h k (steps k) (table-of k b is made)
+      go k made true is kind = absurd (false≢true (sym kind ∙ is))
+      go k made false is kind = (fit k (steps k) is made).1
+
+  walk : (from : ℕ) (table : Tables) → Good from table → (count : ℕ) → count ≤ℕ suc from → (old new : Cells) → Walked count old new
+      → Walk.Walked size (λ k. is-given (steps k)) table count old new
+  walk from table good zero _ old new walked = walked
+  walk from table good (suc k) below old new (mid, sends, walked) =
+      ( mid
+      , ( λ j i kind l m. ((good k omega kind).1 old mid sends).0 j i l m
+        , λ j i kind. sends-nothing k (steps k) kind old mid sends j i
+        , λ j i far. stays (is-given (steps k)) refl j i far )
+      , walk from table good k omega mid new walked )
+    where
+      stays : (b : Bool) → is-given (steps k) ≡ b → (j i : ℕ) → k ≤ℕ j → mid j i ≡ old j i
+      stays true kind j i far = sends-nothing k (steps k) kind old mid sends j i
+      stays false kind j i far = ((good k omega kind).1 old mid sends).1 j i far
+
+  -- However the given arrays move, the derivative of the cell is the sum of
+  -- each given cell's change times its speed.
+  pub along : (speed : Cells) (from c : ℕ) (new : Cells) → c <ℕ size from → Taped from
+      → ((k u : ℕ) → k ≤ℕ from → is-given (steps k) ≡ true → u <ℕ size k → DerivAt (value k u) t h (speed k u))
+      → Backward from c new
+      → DerivAt (value from c) t h (sum (gradient size (λ k. is-given (steps k)) new speed) (suc from))
+  along speed from c new inside taped starts walked =
+      let (table, good) = tables from taped in
+      backward size (λ k. is-given (steps k)) table speed value t h from c new inside starts
+        (λ k l kind. (good k omega kind).0)
+        (walk from table good (suc from) omega _ new walked)
+
+  -- When only cell `e` of the given array `a` moves, at speed one, the
+  -- derivative is the change that the backward pass left at that cell.
+  pub gradients : (from c a e : ℕ) (new : Cells) → c <ℕ size from → a ≤ℕ from → is-given (steps a) ≡ true → e <ℕ size a → Taped from
+      → ((k u : ℕ) → k ≤ℕ from → is-given (steps k) ≡ true → u <ℕ size k → DerivAt (value k u) t h (single a e k u))
+      → Backward from c new
+      → DerivAt (value from c) t h (new a e)
+  gradients from c a e new inside before kind within taped starts walked =
+      let (table, good) = tables from taped in
+      partial size (λ k. is-given (steps k)) table value t h from c a e new inside before kind within starts
+        (λ k l kind. (good k omega kind).0)
+        (walk from table good (suc from) omega _ new walked)
