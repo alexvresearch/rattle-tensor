@@ -3,6 +3,14 @@
 Import from the `tensor` crate. See the [CPU error table](docs/errors.md) for
 check order and what you can reuse after an error.
 
+## Matrix products with a shared pool (main)
+
+The [optional tiles module](tiles/README.md) takes a borrowed
+`threads::Pool`, two row-major slices and a tile height. Use
+`tiles::checked_matmul` to reject invalid lengths and oversized
+outputs before dispatch. The module keeps each dot product in kernel
+order and leaves the pool available for other calls.
+
 ## `Tensor`
 
 A shape and its cells in row-major order. A shape without axes has one cell.

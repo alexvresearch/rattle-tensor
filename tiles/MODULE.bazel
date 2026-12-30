@@ -1,0 +1,5 @@
+module(name = "tensor_tiles")
+
+bazel_dep(name = "rattle")
+bazel_dep(name = "rattle_threads", version = "0.1.1")
+local_path_override(module_name = "rattle_threads", path = "pool")

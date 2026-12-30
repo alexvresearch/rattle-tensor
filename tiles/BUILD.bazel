@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "tiles",
+    const_eval = True,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//kernels:kernels",
+        "@rattle_threads//:threads",
+        "@rattle_threads//pieces:threads_pieces",
+        "@rattle//library/std",
+    ],
+)

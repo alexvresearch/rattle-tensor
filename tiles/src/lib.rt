@@ -1,0 +1,87 @@
+//! Parallel row tiles for Tensor's forward matrix product.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use threads::Pool;
+
+ghost { use Rattle.kernels.specs as kernel_specs };
+ghost { use Rattle.tiles.specs as specs };
+ghost { from Prim.Native.Nat use max, min, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from native.List use length };
+ghost { from std.Logic use ◌⊎◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// Check both row-major input lengths and the output size before packing
+/// or starting any work. Return `None` for a shape mismatch, overflow, or
+/// an output too large for the signed byte range of an f64 buffer.
+/// On success this calls `matmul` and inherits its scheduler progress limit.
+#[partial]
+#[never_panics]
+pub fn checked_matmul(pool: &Pool, left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usize, tile_rows: usize) -> Option<Vec<f64>>
+    ensures accepted {
+        (out : _) → result ≡ Some out → specs.Valid rows inner cols left.now right.now
+          × specs.TiledProduct rows (min (max tile_rows 1) rows) inner cols left.now right.now out
+    }
+    ensures refused { result ≡ None → specs.Valid rows inner cols left.now right.now → ⊥ }
+{
+    let Some(a) = rows.checked_mul(inner) else { return None; };
+    let Some(b) = inner.checked_mul(cols) else { return None; };
+    if left.len() != a || right.len() != b { return None; }
+    let Some(cells) = rows.checked_mul(cols) else { return None; };
+    if cells >= 1152921504606846976usize { return None; }
+    Some(matmul(pool, left, right, rows, inner, cols, tile_rows))
+}
+
+/// Multiply row-major tables of shapes `rows × inner` and `inner × cols` on
+/// the caller's pool. Each tile owns up to `tile_rows` entire output rows.
+/// Zero requests one row per tile. Empty outputs schedule no work.
+///
+/// The inner dimension stays intact. Each cell uses the same sequence of
+/// fused multiply-adds as `kernels::matmul`. As with `Pool::map` and
+/// `Pool::each_chunk`, the proof covers the result on return and assumes
+/// no progress guarantee for the scheduler.
+#[partial]
+#[never_panics]
+pub fn matmul(pool: &Pool, left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usize, tile_rows: usize) -> Vec<f64>
+    requires left { length left.now ≡ rows * inner }
+    requires right { length right.now ≡ inner * cols }
+    requires fits { rows * cols < 2 ^ 60 }
+    ensures { specs.TiledProduct rows (min (max tile_rows 1) rows) inner cols left.now right.now result }
+{
+    if rows == 0 || cols == 0 { return Vec::new(); }
+
+    // Pack each group of columns once, then share the panels read-only.
+    let cuts = kernels::cuts(cols);
+    let panels = pool.map(
+        &cuts,
+        |cut: &(usize, usize)|
+            requires long { length right.now ≡ inner.now * cols.now }
+            requires inside { cut.now.0 + cut.now.1 ≤ cols.now }
+            requires small { (cut.now.1 ≡ 12) ⊎ (cut.now.1 ≤ 8) }
+            ensures wide { result.wide ≡ cut.now.1 }
+            ensures cells { kernel_specs.Holds inner.now cols.now cut.now.0 right.now result }
+        { kernels::panel(right, inner, cols, cut.0, cut.1) },
+    );
+
+    let height = tile_rows.max(1).min(rows);
+    let mut out = vec![0.0; rows * cols];
+    pool.each_chunk(
+        &mut out,
+        height * cols,
+        |index: usize, part: &mut [f64]|
+            requires left { length left.now ≡ rows.now * inner.now }
+            requires panels { kernel_specs.Packs inner.now cols.now right.now 0 panels.now }
+            requires inside { index * height.now < rows.now }
+            requires whole { length part.old ≡ specs.count rows.now height.now index * cols.now }
+            ensures { specs.Tile rows.now height.now inner.now cols.now left.now right.now index part.new }
+        {
+            let first = index * height;
+            let count = height.min(rows - first);
+            let slab = left.split_at(first * inner).1.split_at(count * inner).0;
+            kernels::fill(slab, right, &panels, count, inner, cols, part);
+        },
+    );
+    out
+}

@@ -1,0 +1,91 @@
+use std::sync::Barrier;
+use std::thread;
+use threads::Pool;
+use tiles::matmul;
+
+fn numbers(count: usize, seed: usize) -> Vec<f64> {
+    (0..count).map(|i| ((i * 7919 + seed) % 1009) as f64 / 97.0 - 5.0).collect()
+}
+
+fn same_bits(actual: &[f64], expected: &[f64]) {
+    assert_eq!(actual.len(), expected.len());
+    for i in 0..actual.len() {
+        assert_eq!(actual[i].to_bits(), expected[i].to_bits(), "cell {i}");
+    }
+}
+
+fn check(pool: &Pool, left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usize, tile_rows: usize) -> Vec<f64> {
+    let (a, b) = (left.to_vec(), right.to_vec());
+    let one = kernels::matmul(&a, &b, rows, inner, cols);
+    let out = matmul(pool, left, right, rows, inner, cols, tile_rows);
+    assert_eq!(out.len(), rows * cols);
+    same_bits(&out, &one);
+    same_bits(left, &a);
+    same_bits(right, &b);
+    out
+}
+
+fn arithmetic(pool: &Pool) {
+    // In the final row, reversing the first sum loses its last term.
+    // In column two, rounding (1 + d) * (1 - d) before adding -1 gives zero.
+    let d = f64::EPSILON;
+    let mut a = numbers(4 * 3, 19);
+    a.extend_from_slice(&[1.0, -1.0, 1.0 + d]);
+    let b = [1e20, -0.0, 1e20, 1.0, 1.0, 1.0 - d];
+    let out = check(pool, &a, &b, 5, 3, 2, 4);
+    same_bits(&out[8..], &[1.0 + d, -d * d]);
+}
+
+fn concurrent() {
+    let callers = 4usize;
+    let pool = Pool::for_callers(6, callers).unwrap();
+    let ready = Barrier::new(callers);
+    thread::scope(|scope| {
+        for caller in 0..callers {
+            let pool = &pool;
+            let ready = &ready;
+            scope.spawn(move || {
+                let (rows, inner, cols) = (51 + caller, 65, 28 + caller);
+                ready.wait();
+                for turn in 0..16usize {
+                    let seed = turn * callers + caller;
+                    let a = numbers(rows * inner, seed);
+                    let b = numbers(inner * cols, seed + 11);
+                    check(pool, &a, &b, rows, inner, cols, 2 + turn % 7);
+                }
+            });
+        }
+    });
+}
+
+fn invalid_shapes(pool: &Pool) {
+    let prices = [3.0, 5.0, 2.0, 7.0, 1.0, 0.0];
+    let units = [7.0, 2.0];
+    let totals = tiles::checked_matmul(pool, &prices, &units, 3, 2, 1, 2);
+    assert_eq!(totals.unwrap(), vec![31.0, 28.0, 7.0]);
+    assert!(tiles::checked_matmul(pool, &[], &[2.0], 1, 1, 1, 1).is_none());
+    assert!(tiles::checked_matmul(pool, &[1.0], &[], 1, 1, 1, 1).is_none());
+    assert!(tiles::checked_matmul(pool, &[], &[], 1usize << 60, 0, 1, 1).is_none());
+    assert!(tiles::checked_matmul(pool, &[], &[], usize::MAX, 0, 2, 1).is_none());
+    assert!(tiles::checked_matmul(pool, &[], &[], usize::MAX, 2, 0, 1).is_none());
+    assert!(tiles::checked_matmul(pool, &[], &[], 0, 2, usize::MAX, 1).is_none());
+}
+
+fn main() {
+    for budget in [1usize, 4] {
+        let pool = Pool::new(budget);
+        invalid_shapes(&pool);
+        arithmetic(&pool);
+        check(&pool, &[], &[], usize::MAX, 0, 0, usize::MAX);
+        for rows in [0usize, 1, 8, 11] {
+            for (inner, cols) in [(7usize, 0usize), (0, 17), (4, 1), (4, 17), (4, 28), (31, 28)] {
+                let (a, b) = (numbers(rows * inner, 3), numbers(inner * cols, 11));
+                for tile_rows in [0usize, 1, 4, usize::MAX] {
+                    check(&pool, &a, &b, rows, inner, cols, tile_rows);
+                }
+            }
+        }
+    }
+    concurrent();
+    println!("tiles ok");
+}

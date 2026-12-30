@@ -11,6 +11,10 @@ The [optional sparse adapter](API.md#sparse-coordinates-main) on main reads coor
 
 The [CPU error table](docs/errors.md) and [downstream orders project](docs/install.md#compile-a-separate-project-from-main) cover the current f64 interface. Matrix products check the complete output size before dispatch.
 
+The optional [Threads adapter](tiles/README.md) on main shares forward
+matrix products across row tiles. Convolution and pooling gradients still
+use their existing paths.
+
 1. Faster gradients of convolution and pooling.
 2. Proofs that the slopes of the functions are their true derivatives.
 3. Avoid storing both expanded stacks for [broadcast matrix products](API.md#broadcast-matrix-products-main). The tape now records both expansions and sums repeated gradients back to each input shape.

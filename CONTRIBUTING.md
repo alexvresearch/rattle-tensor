@@ -9,16 +9,19 @@ set [`RATTLE_SOURCE`](docs/install.md#use-a-compiler-that-you-built).
 | Command | Check |
 | --- | --- |
 | `./run` | Run the quick start example |
-| `./run test` | Run every test program |
+| `./run test` | Run the main module’s test programs |
 | `./run prove` | Build the library and check the AnTT proofs |
-| `./run check` | Run all of these |
+| `./run check` | Run these main module checks |
+| `sh tiles/test.sh ../rattle-threads` | Compare the optional [tile adapter](tiles/README.md) with the serial kernel |
 
 Write new code in plain Rattle and add its contract in the same change. Put
 an explicit expected result in the crate's `tests/main.rt`.
 
 ## Proof coverage
 
-`./run prove` checks every crate and the public [tensor target](BUILD.bazel).
+`./run prove` checks the main module and the public [tensor target](BUILD.bazel).
+The optional [Threads adapter](tiles/README.md#check-the-proofs) has its own
+target. Its contracts cover row partitioning and ordered products on return.
 When a call meets a function's requirements, the library is proved to stay
 inside its slices, not to overflow an integer and not to panic. `shapes`,
 `kernels`, `slopes` and `stretching` use `#![total]`, so they are also proved to

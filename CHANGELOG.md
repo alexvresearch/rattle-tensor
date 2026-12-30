@@ -2,6 +2,9 @@
 
 ## Unreleased on main
 
+- [Matrix tiles](tiles/README.md) can share a Threads pool between callers.
+  The optional module accepts a row count per tile and checks output sizes.
+
 - Dense matrix products reject outputs of 2⁶⁰ or more cells before
   starting a worker. This includes all matrices in a stack.
 - The [CPU error guide](docs/errors.md) explains how to retry a failed

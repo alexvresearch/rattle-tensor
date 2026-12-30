@@ -1,0 +1,39 @@
+from Prim.Native.Nat use min, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.kernels.specs use Product
+from Rattle.threads_pieces.specs use chunk
+from RattleIeee.Float use Float
+from native.List use drop, length, take
+from std.List use List
+from std.Path use ◌≡◌
+
+abbrev pub Valid : (rows inner cols : ℕ) (left right : List Float) → Type 0
+Valid rows inner cols left right =
+    (length left ≡ rows * inner) × (length right ≡ inner * cols) × (rows * cols < 2 ^ 60)
+
+-- The last tile can have fewer rows than requested.
+abbrev pub count : (rows height q : ℕ) → ℕ
+count rows height q = min height (rows - q * height)
+
+abbrev pub slab : (inner first n : ℕ) → List Float → List Float
+slab inner first n left = take (n * inner) (drop (first * inner) left)
+
+-- A tile keeps every term of every dot product in its rows.
+abbrev pub Tile : (rows height inner cols : ℕ) (left right : List Float) (q : ℕ) (part : List Float) → Type 0
+Tile rows height inner cols left right q part =
+    Product (count rows height q) inner cols (slab inner (q * height) (count rows height q) left) right part
+
+-- Each live chunk starts on a row boundary, ends within the output and
+-- before any later chunk, and contains the product for exactly its rows.
+abbrev pub Destinations : (rows height inner cols : ℕ) (left right out : List Float) → Type 0
+Destinations rows height inner cols left right out =
+    (q : ℕ) → q * (height * cols) < length out
+      → (q * height < rows)
+        × (q * (height * cols) + length (chunk (height * cols) q out) ≤ length out)
+        × ((later : ℕ) → q < later
+            → q * (height * cols) + length (chunk (height * cols) q out) ≤ later * (height * cols))
+        × Tile rows height inner cols left right q (chunk (height * cols) q out)
+
+-- The full output also satisfies the sequential kernel's ordered FMA contract.
+abbrev pub TiledProduct : (rows height inner cols : ℕ) (left right out : List Float) → Type 0
+TiledProduct rows height inner cols left right out =
+    Product rows inner cols left right out × Destinations rows height inner cols left right out
