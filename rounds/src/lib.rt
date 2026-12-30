@@ -1,0 +1,306 @@
+//! One update at a time from the gradients of a fixed number of workers,
+//! whatever happens to their messages on the way.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use kernels::Binary;
+use layers::AdamModel;
+use saves::{put_size, put_tensor, Reader};
+use std::num::casts::FloatCast;
+use std::num::MaybeNan;
+use tensors::{Error, Tensor};
+
+ghost { use Rattle.kernels.specs as kernel_specs };
+ghost { use Rattle.layers.specs as layer_specs };
+ghost { use Rattle.saves.specs as saves };
+ghost { use Rattle.tensors.types as tensor_types };
+ghost { use Rattle.rounds.specs as specs };
+ghost { use Rattle.rounds.types as types };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from RattleIntegers.Integer use pos };
+ghost { from RattleIeee.Float use binary64 };
+ghost { from RattleIeee.Convert use of_int };
+ghost { from native.List use get_or, length, replicate };
+ghost { from std.List use ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// The gradients of one worker: a place for each parameter, in the order of
+/// registration, as `Tape::backward` gives them.
+#[derive(Clone, Debug, Drop)]
+pub struct Message {
+    /// The step of the parameters that the gradients belong to.
+    pub step: usize,
+    pub worker: usize,
+    pub changes: Vec<Option<Tensor>>,
+}
+
+impl Message {
+    /// Bytes to send. They hold every number bit for bit.
+    pub fn to_bytes(&self) -> Vec<u8>
+        ensures written { result ≡ specs.message_bytes self.now }
+        /// `from_bytes` gives the same back. The one condition is about
+        /// gradients without cells whose other axes overflow.
+        ensures again { specs.Countable self.now.changes → specs.received result ≡ Some self.now }
+    {
+        let mut bytes = vec![b'R', b'T', b'M', b'1'];
+        put_size(&mut bytes, self.step);
+        put_size(&mut bytes, self.worker);
+        put_size(&mut bytes, self.changes.len());
+        put_changes(&mut bytes, &self.changes);
+        bytes
+    }
+
+    /// Read what `to_bytes` wrote. Any other bytes give `Error::Mismatch`.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error>
+        ensures loaded { (it : _) → result ≡ Ok it → specs.received bytes.now ≡ Some it }
+        ensures refused { (error : _) → result ≡ Err error → (error ≡ tensor_types.Mismatch) × (specs.received bytes.now ≡ None) }
+    {
+        let mut from = Reader::new(bytes);
+        if !from.expect(&[b'R', b'T', b'M', b'1']) { return Err(Error::Mismatch); }
+        let Some(step) = from.size() else { return Err(Error::Mismatch); };
+        let Some(worker) = from.size() else { return Err(Error::Mismatch); };
+        let Some(count) = from.size() else { return Err(Error::Mismatch); };
+        let Some(changes) = next_changes(&mut from, count) else { return Err(Error::Mismatch); };
+        if !from.finished() { return Err(Error::Mismatch); }
+        Ok(Self { step, worker, changes })
+    }
+}
+
+fn put_change(bytes: &mut Vec<u8>, change: &Option<Tensor>)
+    ensures value { bytes.new ≡ bytes.old ++ specs.change_bytes change.now }
+    ensures whole { specs.Sendable change.now }
+{
+    match change {
+        None => put_size(bytes, 0),
+        Some(it) => { put_size(bytes, 1); put_tensor(bytes, it); }
+    }
+}
+
+fn put_changes(bytes: &mut Vec<u8>, changes: &[Option<Tensor>])
+    ensures value { bytes.new ≡ bytes.old ++ specs.changes_bytes changes.now }
+    ensures whole { (place : ℕ) → place < length changes.now → specs.Sendable (get_or changes.now place None) }
+{
+    let mut place = 0usize;
+    while place < changes.len() {
+        put_change(bytes, &changes[place]);
+        place += 1;
+    }
+}
+
+fn next_change(from: &mut Reader<'_>) -> Option<Option<Tensor>>
+    ensures told { saves.Reads result (specs.next_change from.old.left.now) from.new.left.now }
+{
+    let Some(kind) = from.size() else { return None; };
+    if kind == 0 { return Some(None); }
+    if kind != 1 { return None; }
+    let Some(it) = from.tensor() else { return None; };
+    Some(Some(it))
+}
+
+fn next_changes(from: &mut Reader<'_>, count: usize) -> Option<Vec<Option<Tensor>>>
+    ensures told { saves.Reads result (saves.next_many specs.next_change count from.old.left.now) from.new.left.now }
+{
+    let mut changes = Vec::new();
+    while changes.len() < count {
+        let Some(change) = next_change(from) else { return None; };
+        changes.push(change);
+    }
+    Some(changes)
+}
+
+/// What became of a message. All but `Taken` change nothing.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub enum Reply {
+    Taken,
+    /// It belongs to a step that is over.
+    Late,
+    /// It belongs to a step that has not begun.
+    Early,
+    /// There is no such worker.
+    Unknown,
+    /// This worker's gradients are here already.
+    Repeated,
+    /// The gradients don't fit the parameters.
+    Unfit,
+}
+
+/// Why there was no update.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub enum Held {
+    /// Gradients of some worker are missing.
+    Waiting,
+    /// The step can't be counted any more.
+    Full,
+}
+
+/// A model that a fixed number of workers train together. Each update takes
+/// the mean of one message from every worker, added in the order of the workers.
+#[derive(Debug, Drop)]
+pub struct Rounds {
+    model: AdamModel,
+    step: usize,
+    arrived: Vec<Option<Vec<Option<Tensor>>>>,
+    ghost fitting: { specs.Fitting model.parameters.entries arrived },
+}
+
+fn count_of(count: usize) -> f64
+    ensures { kernel_specs.number result ≡ kernel_specs.number (of_int binary64 (pos count)) }
+{
+    let near: MaybeNan<f64> = FloatCast::cast(count);
+    f64::from_bits(near.to_bits())
+}
+
+fn nobody(workers: usize) -> Vec<Option<Vec<Option<Tensor>>>>
+    ensures { result ≡ replicate workers None }
+{
+    let mut arrived = Vec::new();
+    while arrived.len() < workers { arrived.push(None); }
+    arrived
+}
+
+// What this worker sent for the parameter at `place`.
+fn part(slot: &Option<Vec<Option<Tensor>>>, place: usize) -> Option<&Tensor>
+    ensures some { (it : _) → result ≡ Some it → specs.part slot.now place ≡ Some it.now }
+    ensures none { result ≡ None → specs.part slot.now place ≡ None }
+{
+    let Some(changes) = slot else { return None; };
+    if place >= changes.len() { return None; }
+    changes[place].as_ref()
+}
+
+fn add(sum: &mut Option<Tensor>, change: &Tensor, threads: usize)
+    requires same { (old : _) → sum.old ≡ Some old → change.now.shape ≡ old.shape }
+    ensures { (it : _) × (sum.new ≡ Some it) × specs.Added sum.old change.now it }
+{
+    match sum {
+        None => *sum = Some(change.clone()),
+        Some(so_far) => if let Err(_) = so_far.combine_in_place(Binary::Add, change, threads) { unreachable!() },
+    }
+}
+
+// The sum of one parameter's gradients in the order of the workers, or nothing
+// if no worker has one.
+fn sum(arrived: &[Option<Vec<Option<Tensor>>>], place: usize, threads: usize) -> Option<Tensor>
+    requires alike { specs.Alike arrived.now place }
+    ensures { specs.Summed place arrived.now result }
+{
+    let mut sum: Option<Tensor> = None;
+    let mut worker = 0usize;
+    while worker < arrived.len() {
+        if let Some(change) = part(&arrived[worker], place) { add(&mut sum, change, threads); }
+        worker += 1;
+    }
+    sum
+}
+
+impl Rounds {
+    /// Start at step 0 and wait for this many workers.
+    pub fn new(model: AdamModel, workers: usize) -> Self
+        ensures { (result.model ≡ «model») × (result.step ≡ 0) × (result.arrived ≡ replicate workers None) }
+    { Self { model, step: 0, arrived: nobody(workers) } }
+
+    /// The parameters to send to the workers, with `step`.
+    pub fn model(&self) -> &AdamModel
+        ensures { result.now ≡ self.now.model }
+    { &self.model }
+
+    /// The number of updates so far.
+    pub fn step(&self) -> usize
+        ensures { result ≡ self.now.step }
+    { self.step }
+
+    pub fn workers(&self) -> usize
+        ensures { result ≡ length self.now.arrived }
+    { self.arrived.len() }
+
+    /// The first worker whose gradients are missing. Ask it again after a while.
+    pub fn missing(&self) -> Option<usize>
+        ensures found { (worker : _) → result ≡ Some worker → specs.Missing worker self.now.arrived }
+        ensures full { result ≡ None → specs.Full self.now.arrived }
+    {
+        let mut worker = 0usize;
+        while worker < self.arrived.len() {
+            if self.arrived[worker].is_none() { return Some(worker); }
+            worker += 1;
+        }
+        None
+    }
+
+    /// Keep the gradients of a worker for this step.
+    pub fn deliver(&mut self, message: Message) -> Reply
+        ensures { specs.Delivered self.old «message» self.new result }
+    {
+        if message.step < self.step { return Reply::Late; }
+        if message.step > self.step { return Reply::Early; }
+        if message.worker >= self.arrived.len() { return Reply::Unknown; }
+        if self.arrived[message.worker].is_some() { return Reply::Repeated; }
+        if !self.model.parameters().agrees(&message.changes) { return Reply::Unfit; }
+        self.arrived[message.worker] = Some(message.changes);
+        Reply::Taken
+    }
+
+    // The mean of each parameter's gradients.
+    fn means(&self, threads: usize) -> Vec<Option<Tensor>>
+        ensures { specs.Means self.now.arrived (length self.now.model.parameters.entries) result }
+        ensures { layer_specs.Agrees self.now.model.parameters.entries result }
+    {
+        let by = count_of(self.arrived.len());
+        let mut means = Vec::new();
+        while means.len() < self.model.parameters().len() {
+            let mut mean = sum(&self.arrived, means.len(), threads);
+            if let Some(it) = &mut mean { it.scale_in_place(Binary::Div, by, threads); }
+            means.push(mean);
+        }
+        means
+    }
+
+    /// Take one step with Adam once every worker's gradients are here. Then
+    /// wait for the next ones. If it returns `Held`, nothing changed.
+    pub fn commit(&mut self, threads: usize) -> Result<(), Held>
+        ensures done { (it : _) → result ≡ Ok it → specs.Committed self.old self.new }
+        ensures kept { (held : _) → result ≡ Err held → self.new ≡ self.old }
+        ensures waiting { result ≡ Err types.Waiting → (worker : ℕ) × specs.Missing worker self.old.arrived }
+        ensures counted { result ≡ Err types.Full → self.old.step + 1 ≡ 2 ^ 64 }
+    {
+        if let Some(_) = self.missing() { return Err(Held::Waiting); }
+        if self.step == usize::MAX { return Err(Held::Full); }
+        let means = self.means(threads);
+        if let Err(_) = self.model.follow(&means, threads) { unreachable!() }
+        self.arrived = nobody(self.arrived.len());
+        self.step += 1;
+        Ok(())
+    }
+
+    /// Bytes to keep in a file: the model with its Adam histories and the step.
+    /// Gradients of an unfinished step are left out.
+    pub fn save(&self) -> Vec<u8>
+        ensures written { result ≡ specs.saved self.now }
+        /// `load` gives the same back, waiting for every worker. The one condition
+        /// is about parameters without cells whose other axes overflow.
+        ensures again { layer_specs.Counted self.now.model → specs.loaded (length self.now.arrived) result ≡ Some (specs.fresh self.now) }
+    {
+        let mut bytes = vec![b'R', b'T', b'G', b'1'];
+        put_size(&mut bytes, self.arrived.len());
+        put_size(&mut bytes, self.step);
+        self.model.save(&mut bytes);
+        bytes
+    }
+
+    /// Go on from what `save` wrote with the same number of workers. Any other
+    /// number or bytes give `Error::Mismatch`.
+    pub fn load(bytes: &[u8], workers: usize) -> Result<Self, Error>
+        ensures loaded { (it : _) → result ≡ Ok it → specs.loaded workers bytes.now ≡ Some it }
+        ensures refused { (error : _) → result ≡ Err error → (error ≡ tensor_types.Mismatch) × (specs.loaded workers bytes.now ≡ None) }
+    {
+        let mut from = Reader::new(bytes);
+        if !from.expect(&[b'R', b'T', b'G', b'1']) { return Err(Error::Mismatch); }
+        let Some(count) = from.size() else { return Err(Error::Mismatch); };
+        if count != workers { return Err(Error::Mismatch); }
+        let Some(step) = from.size() else { return Err(Error::Mismatch); };
+        let Some(model) = AdamModel::load(&mut from) else { return Err(Error::Mismatch); };
+        if !from.finished() { return Err(Error::Mismatch); }
+        Ok(Self { model, step, arrived: nobody(workers) })
+    }
+}

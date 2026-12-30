@@ -19,4 +19,5 @@ pub use single_optimizers::{descent as single_descent, descent_in_place as singl
 pub use singles::{Single, View as SingleView};
 pub use tapes::Tape;
 pub use tensors::{Backend, Binary, Error, Fold, Tensor, Unary, View};
-pub use training::{evaluate, export, learn, learn_by_descent, predict, shuffled, take_rows, Fit, Outcome, Places, Snapshot};
+pub use rounds::{Held, Message, Reply, Rounds};
+pub use training::{evaluate, export, gradients, learn, learn_by_descent, predict, shuffled, take_rows, Fit, Outcome, Places, Snapshot};

@@ -74,6 +74,7 @@ or check [which errors leave state unchanged](docs/errors.md).
 | Resume Adam at a batch boundary | [`AdamModel` and `Epoch::resume`](examples/resume.rt) (main) |
 | Keep training state in a file | [`AdamCheckpoint::to_bytes` and `from_bytes`](examples/save_file.rt) (main) |
 | Train over shuffled epochs, with a score after each and an early stop | [`Fit`, `learn`, `evaluate`](examples/training_loop.rt) (main) |
+| Train one model with several workers over an unreliable network | [`Rounds`](examples/together.rt) (main) |
 | Predict in batches | [`predict`](examples/training_loop.rt) (main) |
 | Stop such a training and go on from a file | [`Snapshot`](examples/training_loop.rt) (main) |
 | Keep a trained network as a file that runs on its own | [`export` and `Program`](examples/export.rt) (main) |

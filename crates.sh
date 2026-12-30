@@ -24,6 +24,7 @@ mixed halves,single_kernels,single_optimizers,singles,tensors
 layers gradients,kernels,optimizers,saves,shapes,slopes,stretching,tapes,tensors,workers
 exports kernels,saves,shapes,tapes,tensors
 training exports,kernels,layers,saves,shapes,tapes,tensors
+rounds kernels,layers,saves,tensors
 coordinates kernels,shapes,tensors'
 
 # Crates with proofs alone. Nothing links to them.

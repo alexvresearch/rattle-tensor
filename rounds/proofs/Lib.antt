@@ -1,0 +1,543 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.rounds.crate.needs {𝓁} as goal
+use Rattle.rounds.specs as specs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.kernels.specs use item, number
+from Rattle.tensors.types use Tensor
+from RattleGenerated.Prelude use None, Option, Some
+from RattleIeee.Float use Float, binary64
+use Rattle.kernels.specs as kernel_specs
+from Rattle.kernels.types use Div
+use Rattle.layers.specs as layer_specs
+from Rattle.layers.specs use Entries, model_bytes, next_model
+from Rattle.rounds.types use Message, Rounds
+use Rattle.saves.specs as saves
+from Rattle.saves.specs.Again use exact-again, joined, joined-step, read-some, Small, size-again, tensor-again
+from RattleIeee.Arithmetic use div
+from RattleIeee.Convert use of_int
+from RattleIntegers.Integer use pos
+from native.Bool use eqb
+from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-append, replicate, set, take, take_of_length-le
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌≡◌, ◌∙◌
+pub from Rattle.core.specs.Lemmas.Auto use with_lists as default_tactic
+
+-- ---- Sums over the workers
+
+gathered-next : (place cell : ℕ) (so-far : Option Float) (slots : specs.Slots) (worker : ℕ) → worker < length slots
+    → specs.gathered place cell so-far (take (suc worker) slots)
+      ≡ specs.plus cell (specs.gathered place cell so-far (take worker slots)) (specs.part (get_or slots worker None) place)
+gathered-next place cell so-far [] worker inside = absurd (omega only inside)
+gathered-next place cell so-far (slot ∷ slots) zero inside = refl
+gathered-next place cell so-far (slot ∷ slots) (suc worker) inside =
+    gathered-next place cell (specs.plus cell so-far (specs.part slot place)) slots worker (omega only inside)
+
+next-none : (worker place : ℕ) (slots : specs.Slots) (sum : Option Tensor) → worker < length slots
+    → specs.part (get_or slots worker None) place ≡ None → specs.SummedTo worker place slots sum → specs.SummedTo (suc worker) place slots sum
+next-none worker place slots None inside nothing (none, cells) =
+    ( (λ k less.
+        let cases : (k < worker) ⊎ (k ≡ worker) = omega only less in
+        elim cases [ | inl early ↦ none k early | inr last ↦ ap (λ k. specs.part (get_or slots k None) place) last ∙ nothing ])
+    , λ cell. gathered-next place cell None slots worker inside
+        ∙ ap (specs.plus cell (specs.gathered place cell None (take worker slots))) nothing ∙ cells cell)
+next-none worker place slots (Some it) inside nothing (shaped, cells) =
+    (shaped, λ cell less. gathered-next place cell None slots worker inside
+        ∙ ap (specs.plus cell (specs.gathered place cell None (take worker slots))) nothing ∙ cells cell less)
+
+next-some : (worker place : ℕ) (slots : specs.Slots) (sum : Option Tensor) (change it : Tensor) → worker < length slots
+    → specs.part (get_or slots worker None) place ≡ Some change → specs.Added sum change it
+    → specs.SummedTo worker place slots sum → specs.SummedTo (suc worker) place slots (Some it)
+next-some worker place slots None change it inside here (shape, long, added) (none, cells) =
+    ( (worker, change, here, shape)
+    , λ cell less. gathered-next place cell None slots worker inside
+        ∙ ap (specs.plus cell (specs.gathered place cell None (take worker slots))) here
+        ∙ ap (λ so-far. specs.plus cell so-far (Some change)) (cells cell) ∙ added cell less)
+next-some worker place slots (Some old) change it inside here (shape, long, added) (shaped, cells) =
+    ( (worker, change, here, shape)
+    , λ cell less. gathered-next place cell None slots worker inside
+        ∙ ap (specs.plus cell (specs.gathered place cell None (take worker slots))) here
+        ∙ ap (λ so-far. specs.plus cell so-far (Some change)) (cells cell (subst (λ n. cell < n) (long old refl) less))
+        ∙ added cell less)
+
+snoc : {A : Type 0} (count : ℕ) (x : A) → replicate count x ++ x ∷ [] ≡ replicate (suc count) x
+unfolding replicate
+snoc zero x = refl
+snoc (suc count) x = ap (λ list. x ∷ list) (snoc count x)
+
+blank : (count worker : ℕ) (changes : specs.Changes) → get_or (replicate count None) worker None ≡ Some changes → ⊥
+unfolding replicate
+blank zero worker changes at = grind only at
+blank (suc count) zero changes at = grind only at
+blank (suc count) (suc worker) changes at = blank count worker changes at
+
+-- ---- Places in lists
+
+at-of : {A : Type 0} (list : List A) (i : ℕ) (x other : A) → get_elem? list i ≡ Some x → get_or list i other ≡ x
+at-of [] i x other is = grind only is
+at-of (first ∷ list) zero x other is = grind only is
+at-of (first ∷ list) (suc i) x other is = at-of list i x other (grind only is)
+
+elem-of : (list : specs.Changes) (i : ℕ) (x : Tensor) → get_or list i None ≡ Some x → get_elem? list i ≡ Some (Some x)
+elem-of [] i x is = grind only is
+elem-of (first ∷ list) zero x is = ap Some is
+elem-of (first ∷ list) (suc i) x is = grind only (elem-of list i x is)
+
+elem-at : {A : Type 0} (list : List A) (i : ℕ) → i < length list → (x : A) × (get_elem? list i ≡ Some x)
+elem-at [] i inside = absurd (omega only inside)
+elem-at (first ∷ list) zero inside = (first, grind only)
+elem-at (first ∷ list) (suc i) inside = let (x, is) = elem-at list i (omega only inside) in (x, grind only is)
+
+elem-inside : {A : Type 0} (list : List A) (i : ℕ) (x : A) → get_elem? list i ≡ Some x → i < length list
+elem-inside [] i x is = absurd (grind only is)
+elem-inside (first ∷ list) zero x is = omega
+elem-inside (first ∷ list) (suc i) x is = let less = elem-inside list i x (grind only is) in omega only less
+
+get_or-outside : {A : Type 0} (list : List A) (i : ℕ) (other : A) → length list ≤ i → get_or list i other ≡ other
+get_or-outside [] i other past = grind only
+get_or-outside (first ∷ list) zero other past = absurd (omega only past)
+get_or-outside (first ∷ list) (suc i) other past = get_or-outside list i other (omega only past)
+
+get_or-before : {A : Type 0} (list : List A) (x : A) (i : ℕ) (other : A) → i < length list → get_or (list ++ x ∷ []) i other ≡ get_or list i other
+get_or-before [] x i other inside = absurd (omega only inside)
+get_or-before (first ∷ list) x zero other inside = refl
+get_or-before (first ∷ list) x (suc i) other inside = get_or-before list x i other (omega only inside)
+
+get_or-last : {A : Type 0} (list : List A) (x other : A) → get_or (list ++ x ∷ []) (length list) other ≡ x
+get_or-last [] x other = refl
+get_or-last (first ∷ list) x other = get_or-last list x other
+
+-- ---- Shapes
+
+part-fits : (entries : Entries) (slots : specs.Slots) → specs.Fitting entries slots → (worker place : ℕ) (a it : Tensor) (name : List ℕ)
+    → specs.part (get_or slots worker None) place ≡ Some a → get_elem? entries place ≡ Some (name, it) → a.shape ≡ it.shape
+part-fits entries slots fitting worker place a it name here at = go (get_or slots worker None) refl here
+  where
+    go : (slot : Option specs.Changes) → get_or slots worker None ≡ slot → specs.part slot place ≡ Some a → a.shape ≡ it.shape
+    go None is here = absurd (grind only here)
+    go (Some changes) is here =
+        (fitting worker changes is).1 place (elem-inside entries place (name, it) at) name it a at (elem-of changes place a here)
+
+alike : (entries : Entries) (slots : specs.Slots) → specs.Fitting entries slots → (place : ℕ) → place < length entries → specs.Alike slots place
+alike entries slots fitting place inside one two a b first second =
+    let ((name, it), at) = elem-at entries place inside in
+    part-fits entries slots fitting one place a it name first at ∙ sym (part-fits entries slots fitting two place b it name second at)
+
+blank-fits : (entries : Entries) (slots : specs.Slots) (workers : ℕ) → slots ≡ replicate workers None → specs.Fitting entries slots
+blank-fits entries slots workers is worker changes at = absurd (blank workers worker changes (sym (ap (λ slots. get_or slots worker None) is) ∙ at))
+
+-- ---- The functions
+
+pub nobody-loop-arrived-preserved : goal.nobody-loop-arrived-preserved-goal
+nobody-loop-arrived-preserved known =
+    let old = known.loop-arrived.invariant in
+    let long : length known.borrow-push.new ≡ suc (length known.loop-arrived.arrived) = grind only (known.push.ensures.value, length-append) in
+    record {
+      inside = omega only (long, known.loop-arrived-test.is, known.len.ensures.value);
+      empty = known.push.ensures.value ∙ ap (λ list. list ++ None ∷ []) old.empty ∙ snoc (length known.loop-arrived.arrived) None
+        ∙ ap (λ n. replicate n None) (sym long);
+    }
+
+pub part-returns-then-place-len-clause-none : goal.part-returns-then-place-len-clause-none-goal
+part-returns-then-place-len-clause-none known _ =
+    ap (λ slot. specs.part slot known.args.place) known.in-Some.is
+      ∙ get_or-outside known.in-Some.field-0 known.args.place None (omega only (known.if-place-len.is, known.len.ensures.value))
+
+pub part-returns-clause-some : goal.part-returns-clause-some-goal
+part-returns-clause-some known it is =
+    ap (λ slot. specs.part slot known.args.place) known.in-Some.is
+      ∙ at-of known.in-Some.field-0 known.args.place known.element-value.value None (ap (λ list. get_elem? list known.args.place) (sym known.deref.ensures.value) ∙ known.element-value.is)
+      ∙ known.as_ref.ensures.value ∙ ap (λ found. elim found as (λ _. Option Tensor) [ | Some it ↦ Some it.now | None ↦ None ]) is
+
+pub part-returns-clause-none : goal.part-returns-clause-none-goal
+part-returns-clause-none known is =
+    ap (λ slot. specs.part slot known.args.place) known.in-Some.is
+      ∙ at-of known.in-Some.field-0 known.args.place known.element-value.value None (ap (λ list. get_elem? list known.args.place) (sym known.deref.ensures.value) ∙ known.element-value.is)
+      ∙ known.as_ref.ensures.value ∙ ap (λ found. elim found as (λ _. Option Tensor) [ | Some it ↦ Some it.now | None ↦ None ]) is
+
+pub sum-add-requires-clause-same : goal.sum-add-requires-clause-same-goal
+sum-add-requires-clause-same known old is =
+    let slots = known.args.arrived.now in
+    let here = ap (λ slot. specs.part slot known.args.place) (at-of slots known.loop-worker.worker known.element-arrived.value None known.element-arrived.is)
+      ∙ known.part.ensures.some known.in-Some.field-0 known.in-Some.is in
+    let before = subst (specs.SummedTo known.loop-worker.worker known.args.place slots) is known.loop-worker.invariant.so-far in
+    let (worker, change, there, shape) = before.0 in
+    known.requires.alike known.loop-worker.worker worker known.in-Some.field-0.now change here there ∙ sym shape
+
+pub sum-loop-worker-preserved : goal.sum-loop-worker-preserved-goal
+sum-loop-worker-preserved known =
+    let slots = known.args.arrived.now in
+    let at = at-of slots known.loop-worker.worker known.element-arrived.value None known.element-arrived.is in
+    let inside : known.loop-worker.worker < length slots = omega only (known.loop-worker-test.is, known.len.ensures.value) in
+    let next : suc known.loop-worker.worker ≡ known.worker.result = omega only known.worker.is in
+    let old = known.loop-worker.invariant.so-far in
+    record {
+      inside = omega only (inside, next);
+      so-far = subst (λ n. specs.SummedTo n known.args.place slots known.after-match-part.sum) next
+        (elim known.after-match-part.branch [
+        | inl way ↦
+          let (it, is, added) = way.add.ensures.value in
+          subst (specs.SummedTo (suc known.loop-worker.worker) known.args.place slots) (sym (way.sum-is ∙ is))
+            (next-some known.loop-worker.worker known.args.place slots known.loop-worker.sum way.in-Some.field-0.now it inside
+              (ap (λ slot. specs.part slot known.args.place) at ∙ known.part.ensures.some way.in-Some.field-0 way.in-Some.is) added old)
+        | inr way ↦
+          subst (specs.SummedTo (suc known.loop-worker.worker) known.args.place slots) (sym way.sum-is)
+            (next-none known.loop-worker.worker known.args.place slots known.loop-worker.sum inside
+              (ap (λ slot. specs.part slot known.args.place) at ∙ known.part.ensures.none way.in-None.is) old)
+        ]);
+    }
+
+summed-all : (place worker : ℕ) (slots : specs.Slots) (sum : Option Tensor) → length slots ≤ worker
+    → specs.SummedTo worker place slots sum → specs.Summed place slots sum
+summed-all place worker slots None past (none, _) = λ k.
+    let cases : (k < worker) ⊎ (worker ≤ k) = omega in
+    elim cases [
+    | inl early ↦ none k early
+    | inr late ↦ ap (λ slot. specs.part slot place) (get_or-outside slots k None (omega only (past, late)))
+    ]
+summed-all place worker slots (Some it) past (shaped, cells) =
+    (shaped, λ cell less. ap (specs.gathered place cell None) (sym (take_of_length-le slots past)) ∙ cells cell less)
+
+pub sum-returns : goal.sum-returns-goal
+sum-returns known =
+    summed-all known.args.place known.loop-worker.worker known.args.arrived.now known.loop-worker.sum
+      (omega only (known.loop-worker-test.is, known.len.ensures.value)) known.loop-worker.invariant.so-far
+
+pub impl-Rounds-new-invariant_of-result : goal.impl-Rounds-new-invariant_of-result-goal
+impl-Rounds-new-invariant_of-result known =
+    record { fitting = blank-fits known.args.model.parameters.entries known.nobody.result known.args.workers known.nobody.ensures.value; }
+
+pub impl-Rounds-load-invariant_of-result : goal.impl-Rounds-load-invariant_of-result-goal
+impl-Rounds-load-invariant_of-result known =
+    record { fitting = blank-fits known.in-Some-load.field-0.parameters.entries known.nobody.result known.args.workers known.nobody.ensures.value; }
+
+pub impl-Rounds-commit-invariant_of-self : goal.impl-Rounds-commit-invariant_of-self-goal
+impl-Rounds-commit-invariant_of-self known =
+    record { fitting = blank-fits known.borrow-follow.new.parameters.entries known.nobody-arrived.result _ known.nobody-arrived.ensures.value; }
+
+none-of : {A : Type 0} (slot : Option A) → elim slot as (λ _. Bool) [ | Some _ ↦ false | None ↦ true ] ≡ true → slot ≡ None
+none-of None is = refl
+none-of (Some it) is = absurd (grind only is)
+
+some-of : {A : Type 0} (slot : Option A) → elim slot as (λ _. Bool) [ | Some _ ↦ false | None ↦ true ] ≡ false → (it : A) × (slot ≡ Some it)
+some-of None is = absurd (grind only is)
+some-of (Some it) is = (it, refl)
+
+there-is : {A : Type 0} (slot : Option A) → elim slot as (λ _. Bool) [ | Some _ ↦ true | None ↦ false ] ≡ true → (it : A) × (slot ≡ Some it)
+there-is None is = absurd (grind only is)
+there-is (Some it) is = (it, refl)
+
+not-there : {A : Type 0} (slot : Option A) → elim slot as (λ _. Bool) [ | Some _ ↦ true | None ↦ false ] ≡ false → slot ≡ None
+not-there None is = refl
+not-there (Some it) is = absurd (grind only is)
+
+some-is : {A : Type 0} {x y : A} → Some x ≡ Some y → x ≡ y
+some-is {A} {x} {y} e = ap (λ it. elim it as (λ _. A) [ | Some a ↦ a | None ↦ x ]) e
+
+pub impl-Rounds-missing-returns-then-is_none-clause-found : goal.impl-Rounds-missing-returns-then-is_none-clause-found-goal
+impl-Rounds-missing-returns-then-is_none-clause-found known worker is =
+    let slots = known.args.self.now.arrived in
+    let at = at-of slots known.loop-worker.worker known.element-value.value None
+      (ap (λ list. get_elem? list known.loop-worker.worker) (sym known.deref.ensures.value) ∙ known.element-value.is) in
+    subst (λ worker. specs.Missing worker slots) (some-is is)
+      (omega only (known.loop-worker-test.is, known.len.ensures.value)
+      , at ∙ none-of known.element-value.value (sym known.is_none.ensures.value ∙ known.if-is_none.is))
+
+pub impl-Rounds-missing-loop-worker-preserved : goal.impl-Rounds-missing-loop-worker-preserved-goal
+impl-Rounds-missing-loop-worker-preserved known = record {
+  here = λ worker less.
+    let slots = known.args.self.now.arrived in
+    let at = at-of slots known.loop-worker.worker known.element-value.value None
+      (ap (λ list. get_elem? list known.loop-worker.worker) (sym known.deref.ensures.value) ∙ known.element-value.is) in
+    let (changes, is) = some-of known.element-value.value (sym known.is_none.ensures.value ∙ known.if-is_none.is) in
+    let cases : (worker < known.loop-worker.worker) ⊎ (worker ≡ known.loop-worker.worker) = omega only (less, known.worker.is) in
+    elim cases [
+    | inl early ↦ known.loop-worker.invariant.here worker early
+    | inr last ↦ (changes, ap (λ worker. get_or slots worker None) last ∙ at ∙ is)
+    ];
+}
+
+pub impl-Rounds-deliver-returns-then-is_some : goal.impl-Rounds-deliver-returns-then-is_some-goal
+impl-Rounds-deliver-returns-then-is_some known =
+    let slots = known.args.self.old.arrived in
+    let at = at-of slots known.args.message.worker known.element-value.value None
+      (ap (λ list. get_elem? list known.args.message.worker) (sym known.deref.ensures.value) ∙ known.element-value.is) in
+    let (changes, is) = there-is known.element-value.value (sym known.is_some.ensures.value ∙ known.if-is_some.is) in
+    (omega only (known.if-step-step.is, known.if-step-step-2.is), (changes, at ∙ is), known.end-self)
+
+pub impl-Rounds-deliver-returns : goal.impl-Rounds-deliver-returns-goal
+impl-Rounds-deliver-returns known =
+    let slots = known.args.self.old.arrived in
+    let it = known.args.message in
+    let at = at-of slots it.worker known.element-value.value None
+      (ap (λ list. get_elem? list it.worker) (sym known.deref.ensures.value) ∙ known.element-value.is) in
+    ( omega only (known.if-step-step.is, known.if-step-step-2.is)
+    , (omega only (known.if-worker-len.is, known.len.ensures.value)
+      , at ∙ not-there known.element-value.value (sym known.is_some.ensures.value ∙ known.if-is_some.is))
+    , subst (λ changes. layer_specs.Agrees known.args.self.old.model.parameters.entries changes) known.deref-2.ensures.value
+        (subst (λ it. layer_specs.Agrees it.entries known.deref-2.result.now) known.parameters.ensures.value (known.agrees.ensures.yes known.if-not-agrees.is))
+    , ap (λ it. it.model) known.end-self
+    , ap (λ it. it.step) known.end-self
+    , ap (λ it. it.arrived) known.end-self ∙ sym known.deref_mut.ensures.after ∙ known.end-value
+        ∙ ap (λ list. set list it.worker (Some it.changes)) known.deref_mut.ensures.before )
+
+fits-set : (entries : Entries) (slots : specs.Slots) (worker : ℕ) (it : specs.Changes) → worker < length slots → specs.Fitting entries slots
+    → layer_specs.Agrees entries it → specs.Fitting entries (set slots worker (Some it))
+fits-set entries slots worker it inside old new other changes at =
+    let cases : (other ≡ worker) ⊎ (other < worker) ⊎ (worker < other) = omega in
+    elim cases [
+    | inl is ↦
+      let got : Some it ≡ Some changes =
+          sym (ap (λ i. get_or (set slots worker (Some it)) i None) is ∙ get_or-set_same slots worker (Some it) None inside) ∙ at in
+      subst (layer_specs.Agrees entries) (some-is got) new
+    | inr (inl before) ↦ old other changes (sym (get_or-set-ne slots worker other (Some it) None (λ is. omega only (is, before))) ∙ at)
+    | inr (inr after) ↦ old other changes (sym (get_or-set-ne slots worker other (Some it) None (λ is. omega only (is, after))) ∙ at)
+    ]
+
+pub impl-Rounds-deliver-invariant_of-self : goal.impl-Rounds-deliver-invariant_of-self-goal
+impl-Rounds-deliver-invariant_of-self known =
+    let entries = known.args.self.old.model.parameters.entries in
+    let it = known.args.message in
+    let new : known.borrow-deref_mut.new ≡ set known.args.self.old.arrived it.worker (Some it.changes) =
+        sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ list. set list it.worker (Some it.changes)) known.deref_mut.ensures.before in
+    record {
+      fitting = subst (specs.Fitting entries) (sym new)
+        (fits-set entries known.args.self.old.arrived it.worker it.changes (omega only (known.if-worker-len.is, known.len.ensures.value))
+          known.ranges.self-invariant.fitting
+          (subst (λ changes. layer_specs.Agrees entries changes) known.deref-2.ensures.value
+            (subst (λ it. layer_specs.Agrees it.entries known.deref-2.result.now) known.parameters.ensures.value (known.agrees.ensures.yes known.if-not-agrees.is))));
+    }
+
+-- ---- Means
+
+pub impl-Rounds-means-sum-mean-requires-clause-alike : goal.impl-Rounds-means-sum-mean-requires-clause-alike-goal
+impl-Rounds-means-sum-mean-requires-clause-alike known =
+    subst (λ slots. specs.Alike slots known.len-4.result) (sym known.deref.ensures.value)
+      (alike known.args.self.now.model.parameters.entries known.args.self.now.arrived known.ranges.self-invariant.fitting known.len-4.result
+        (grind only (known.len-4.ensures.value, known.len-2.ensures.value, known.len-3.ensures.value, known.parameters.ensures.value, known.loop-means-test.is)))
+
+scaled-mean : (place : ℕ) (slots : specs.Slots) (sum it : Tensor) (by : Float) → number by ≡ number (of_int binary64 (pos (length slots)))
+    → specs.Summed place slots (Some sum) → it.shape ≡ sum.shape
+    → kernel_specs.Each (kernel_specs.scaled Div sum.values by) (length sum.values) it.values → specs.Mean place slots (Some it)
+scaled-mean place slots sum it by count ((worker, change, here, shape), cells) same (long, each) =
+    ( (worker, change, here, same ∙ shape)
+    , λ cell less.
+        let inside : cell < length sum.values = subst (λ n. cell < n) long less in
+        each cell inside ∙ ap₂ (div binary64) (ap specs.value (sym (cells cell inside))) count )
+
+pub impl-Rounds-means-loop-means-preserved : goal.impl-Rounds-means-loop-means-preserved-goal
+impl-Rounds-means-loop-means-preserved known =
+    let slots = known.args.self.now.arrived in
+    let old = known.loop-means.means in
+    let new = known.borrow-push.new in
+    let long : length new ≡ suc (length old) = grind only (known.push.ensures.value, length-append) in
+    let summed = subst (λ slots. specs.Summed (length old) slots known.sum-mean.result) known.deref.ensures.value
+        (subst (λ n. specs.Summed n known.deref.result.now known.sum-mean.result) known.len-4.ensures.value known.sum-mean.ensures.value) in
+    let count = known.count_of-by.ensures.value ∙ ap (λ n. number (of_int binary64 (pos n))) known.len.ensures.value in
+    let last : specs.Mean (length old) slots known.borrow-mean.new =
+        elim known.after-match-mean.branch [
+        | inl way ↦ subst (specs.Mean (length old) slots) (sym way.end-value)
+            (scaled-mean (length old) slots way.in-Some.field-0 way.borrow-it.new known.count_of-by.result count
+              (subst (specs.Summed (length old) slots) way.in-Some.is summed) way.scale_in_place.ensures.shape way.scale_in_place.ensures.cells)
+        | inr way ↦ subst (specs.Mean (length old) slots) (sym (way.end-value ∙ way.in-None.is)) (subst (specs.Summed (length old) slots) way.in-None.is summed)
+        ] in
+    record {
+      inside = grind only (long, known.len-2.ensures.value, known.len-3.ensures.value, known.parameters.ensures.value, known.loop-means-test.is);
+      so-far = λ place less.
+        let cases : (place < length old) ⊎ (place ≡ length old) = omega only (less, long) in
+        elim cases [
+        | inl early ↦ subst (specs.Mean place slots) (sym (ap (λ list. get_or list place None) known.push.ensures.value ∙ get_or-before old known.borrow-mean.new place None early))
+            (known.loop-means.invariant.so-far place early)
+        | inr is ↦ subst (λ place. specs.Mean place slots (get_or new place None)) (sym is)
+            (subst (specs.Mean (length old) slots) (sym (ap (λ list. get_or list (length old) None) known.push.ensures.value ∙ get_or-last old known.borrow-mean.new None)) last)
+        ];
+    }
+
+pub impl-Rounds-means-returns-clause-unnamed-2 : goal.impl-Rounds-means-returns-clause-unnamed-2-goal
+impl-Rounds-means-returns-clause-unnamed-2 known =
+    let entries = known.args.self.now.model.parameters.entries in
+    let slots = known.args.self.now.arrived in
+    let long : length entries ≤ length known.loop-means.means =
+        grind only (known.len-2.ensures.value, known.len-3.ensures.value, known.parameters.ensures.value, known.loop-means-test.is) in
+    ( long
+    , λ place inside name it change at here.
+        let mean = subst (specs.Mean place slots) (at-of known.loop-means.means place (Some change) None here)
+          (known.loop-means.invariant.so-far place (omega only (long, inside))) in
+        let (worker, sent, there, shape) = mean.0 in
+        shape ∙ part-fits entries slots known.ranges.self-invariant.fitting worker place sent it name there at )
+
+-- ---- Files
+
+saved-again : (it : Rounds) → Small (length it.arrived) → Small it.step → next_model (model_bytes it.model) ≡ Some (it.model, [])
+    → specs.loaded (length it.arrived) (specs.saved it) ≡ Some (specs.fresh it)
+saved-again it workers step model =
+    ap (λ left. saves.and_then left (λ left. saves.and_then (saves.next_size left) (λ count.
+        cond (eqb count.0 (length it.arrived)) (saves.and_then (saves.next_size count.1) (λ step. specs.finished (length it.arrived) step.0 (next_model step.1))) None)))
+      (exact-again specs.tag (specs.parts it))
+      ∙ ap (λ read. saves.and_then {B = Rounds} read (λ count.
+          cond (eqb count.0 (length it.arrived)) (saves.and_then (saves.next_size count.1) (λ step. specs.finished (length it.arrived) step.0 (next_model step.1))) None))
+        (size-again (length it.arrived) (saves.word it.step ++ model_bytes it.model) workers)
+      ∙ ap (λ same. cond same (saves.and_then (saves.next_size (saves.word it.step ++ model_bytes it.model)) (λ step. specs.finished (length it.arrived) step.0 (next_model step.1))) None)
+        (let same : eqb (length it.arrived) (length it.arrived) ≡ true = grind only in same)
+      ∙ ap (λ read. saves.and_then {B = Rounds} read (λ step. specs.finished (length it.arrived) step.0 (next_model step.1)))
+        (size-again it.step (model_bytes it.model) step)
+      ∙ ap (specs.finished (length it.arrived) it.step) model
+
+pub impl-Rounds-save-returns-clause-written : goal.impl-Rounds-save-returns-clause-written-goal
+impl-Rounds-save-returns-clause-written known =
+    let it = known.args.self.now in
+    let workers = saves.word (length it.arrived) in
+    let step = saves.word it.step in
+    known.save.ensures.written
+      ∙ ap (λ old. old ++ model_bytes it.model) (known.put_size-2.ensures.value
+        ∙ ap (λ old. old ++ step) (known.put_size.ensures.value
+          ∙ ap₂ (λ old n. old ++ saves.word n) known.vec!from_array-bytes.ensures.value known.len.ensures.value))
+      ∙ append_assoc (specs.tag ++ workers) step (model_bytes it.model) ∙ append_assoc specs.tag workers (step ++ model_bytes it.model)
+
+pub impl-Rounds-save-returns-clause-again : goal.impl-Rounds-save-returns-clause-again-goal
+impl-Rounds-save-returns-clause-again known counted =
+    let it = known.args.self.now in
+    ap (specs.loaded (length it.arrived)) (impl-Rounds-save-returns-clause-written known)
+      ∙ saved-again it (subst Small known.len.ensures.value known.put_size.ensures.small) known.put_size-2.ensures.small
+        (ap next_model (sym (append-nil (model_bytes it.model))) ∙ known.save.ensures.again counted [])
+
+-- ---- Messages
+
+changes-next : (changes : specs.Changes) (place : ℕ) → place < length changes
+    → specs.changes_bytes (take (suc place) changes) ≡ specs.changes_bytes (take place changes) ++ specs.change_bytes (get_or changes place None)
+changes-next [] place inside = absurd (omega only inside)
+changes-next (change ∷ changes) zero inside = append-nil (specs.change_bytes change)
+changes-next (change ∷ changes) (suc place) inside =
+    ap (λ rest. specs.change_bytes change ++ rest) (changes-next changes place (omega only inside))
+      ∙ sym (append_assoc (specs.change_bytes change) (specs.changes_bytes (take place changes)) (specs.change_bytes (get_or changes place None)))
+
+pub put_change-returns : goal.put_change-returns-goal
+put_change-returns known =
+    let bytes = known.args.bytes.old in
+    elim known.match-change.branch [
+    | inl way ↦ way.put_size.ensures.value ∙ ap (λ change. bytes ++ specs.change_bytes change) (sym way.in-None.is)
+    | inr way ↦ way.put_tensor.ensures.value ∙ ap (λ old. old ++ saves.tensor_bytes way.in-Some.field-0) way.put_size-in-Some.ensures.value
+        ∙ append_assoc bytes (saves.word 1) (saves.tensor_bytes way.in-Some.field-0) ∙ ap (λ change. bytes ++ specs.change_bytes change) (sym way.in-Some.is)
+    ]
+
+pub put_changes-loop-place-init : goal.put_changes-loop-place-init-goal
+put_changes-loop-place-init known = record {
+  inside = omega;
+  written = sym (append-nil known.args.bytes.old);
+  whole = λ place less. absurd (omega only less);
+}
+
+pub put_changes-loop-place-preserved : goal.put_changes-loop-place-preserved-goal
+put_changes-loop-place-preserved known =
+    let changes = known.args.changes.now in
+    let place = known.loop-place.place in
+    let at = at-of changes place known.element-changes.value None known.element-changes.is in
+    let inside : place < length changes = omega only (known.loop-place-test.is, known.len.ensures.value) in
+    let next : known.place.result ≡ suc place = omega only known.place.is in
+    record {
+      inside = omega only (inside, next);
+      written = known.put_change.ensures.value
+        ∙ ap₂ (λ old change. old ++ specs.change_bytes change) known.loop-place.invariant.written (sym at)
+        ∙ append_assoc known.args.bytes.old (specs.changes_bytes (take place changes)) (specs.change_bytes (get_or changes place None))
+        ∙ ap (λ more. known.args.bytes.old ++ more) (sym (changes-next changes place inside))
+        ∙ ap (λ n. known.args.bytes.old ++ specs.changes_bytes (take n changes)) (sym next);
+      whole = λ k less.
+        let cases : (k < place) ⊎ (k ≡ place) = omega only (less, next) in
+        elim cases [
+        | inl early ↦ known.loop-place.invariant.whole k early
+        | inr last ↦ subst specs.Sendable (sym (ap (λ k. get_or changes k None) last ∙ at)) known.put_change.ensures.whole
+        ];
+    }
+
+pub put_changes-returns : goal.put_changes-returns-goal
+put_changes-returns known =
+    known.end-bytes ∙ known.loop-place.invariant.written
+      ∙ ap (λ list. known.args.bytes.old ++ specs.changes_bytes list)
+          (take_of_length-le known.args.changes.now (omega only (known.loop-place-test.is, known.len.ensures.value)))
+
+pub next_changes-loop-changes-preserved : goal.next_changes-loop-changes-preserved-goal
+next_changes-loop-changes-preserved known =
+    let old = known.loop-changes.changes in
+    let new = known.borrow-push.new in
+    let count = known.args.count in
+    let long : length new ≡ suc (length old) = grind only (known.push.ensures.value, length-append) in
+    let less : length old < count = omega only (known.loop-changes-test.is, known.len.ensures.value) in
+    let next : count - length old ≡ suc (count - length new) = omega only (long, less) in
+    let left = known.loop-changes.from.left.now in
+    let rest = known.borrow-next_change.new.left.now in
+    record {
+      few = omega only (long, less);
+      told = ap (λ list. joined list (saves.next_many specs.next_change (count - length new) rest)) known.push.ensures.value
+        ∙ joined-step specs.next_change old (count - length new) left rest known.in-Some.field-0 (read-some known.next_change-change.ensures.told known.in-Some.is)
+        ∙ ap (λ n. joined old (saves.next_many specs.next_change n left)) (sym next) ∙ known.loop-changes.invariant.told;
+    }
+
+pub next_changes-returns-clause-told : goal.next_changes-returns-clause-told-goal
+next_changes-returns-clause-told known =
+    let old = known.loop-changes.changes in
+    let left = known.loop-changes.from.left.now in
+    let done : known.args.count - length old ≡ 0 = omega only (known.loop-changes-test.is, known.len.ensures.value) in
+    sym known.loop-changes.invariant.told ∙ ap (λ n. joined old (saves.next_many specs.next_change n left)) done
+      ∙ ap₂ (λ (list : specs.Changes) (left : List ℕ). Some (list, left)) (append-nil old) (sym (ap (λ from. from.left.now) known.end-from))
+
+change-again : (change : Option Tensor) (rest : List ℕ) → specs.Sendable change → specs.CountableOne change
+    → specs.next_change (specs.change_bytes change ++ rest) ≡ Some (change, rest)
+change-again None rest _ _ = ap (λ read. saves.and_then read (λ kind. specs.change_of kind.0 kind.1)) (size-again 0 rest omega)
+change-again (Some it) rest whole counts =
+    ap specs.next_change (append_assoc (saves.word 1) (saves.tensor_bytes it) rest)
+      ∙ ap (λ read. saves.and_then read (λ kind. specs.change_of kind.0 kind.1)) (size-again 1 (saves.tensor_bytes it ++ rest) omega)
+      ∙ ap specs.gradient (tensor-again it rest (whole counts))
+
+changes-again : (changes : specs.Changes) → ((place : ℕ) → place < length changes → specs.Sendable (get_or changes place None)) → specs.Countable changes
+    → saves.next_many specs.next_change (length changes) (specs.changes_bytes changes) ≡ Some (changes, [])
+changes-again [] whole counts = refl
+changes-again (change ∷ changes) whole counts =
+    ap (λ it. saves.and_then it (λ first. saves.and_then (saves.next_many specs.next_change (length changes) first.1) (λ rest. Some (first.0 ∷ rest.0, rest.1))))
+        (change-again change (specs.changes_bytes changes) (whole 0 omega) (counts 0 omega))
+      ∙ ap (λ it. saves.and_then it (λ rest. Some (change ∷ rest.0, rest.1)))
+        (changes-again changes (λ place less. whole (suc place) (omega only less)) (λ place less. counts (suc place) (omega only less)))
+
+message-again : (it : Message) → Small it.step → Small it.worker → Small (length it.changes)
+    → ((place : ℕ) → place < length it.changes → specs.Sendable (get_or it.changes place None)) → specs.Countable it.changes
+    → specs.received (specs.message_bytes it) ≡ Some it
+message-again it step worker count whole counts =
+    ap (λ left. saves.and_then left (λ left. saves.and_then (saves.next_size left) third)) (exact-again specs.message_tag (saves.word it.step ++ two))
+      ∙ ap (λ read. saves.and_then read third) (size-again it.step two step)
+      ∙ ap (λ read. saves.and_then read (second it.step)) (size-again it.worker one worker)
+      ∙ ap (λ read. saves.and_then read (first it.step it.worker)) (size-again (length it.changes) (specs.changes_bytes it.changes) count)
+      ∙ ap (specs.received_all it.step it.worker) (changes-again it.changes whole counts)
+  where
+    one : List ℕ
+    one = saves.word (length it.changes) ++ specs.changes_bytes it.changes
+    two : List ℕ
+    two = saves.word it.worker ++ one
+    first : ℕ → ℕ → (ℕ × List ℕ) → Option Message
+    first step worker count = specs.received_all step worker (saves.next_many specs.next_change count.0 count.1)
+    second : ℕ → (ℕ × List ℕ) → Option Message
+    second step worker = saves.and_then (saves.next_size worker.1) (first step worker.0)
+    third : (ℕ × List ℕ) → Option Message
+    third step = saves.and_then (saves.next_size step.1) (second step.0)
+
+pub impl-Message-to_bytes-returns-clause-written : goal.impl-Message-to_bytes-returns-clause-written-goal
+impl-Message-to_bytes-returns-clause-written known =
+    let it = known.args.self.now in
+    let step = saves.word it.step in
+    let worker = saves.word it.worker in
+    let count = saves.word (length it.changes) in
+    let changes = specs.changes_bytes it.changes in
+    known.put_changes.ensures.value
+      ∙ ap₂ (λ old list. old ++ specs.changes_bytes list) (known.put_size-3.ensures.value
+        ∙ ap₂ (λ old n. old ++ saves.word n) (known.put_size-2.ensures.value
+          ∙ ap (λ old. old ++ worker) (known.put_size.ensures.value ∙ ap (λ old. old ++ step) known.vec!from_array-bytes.ensures.value))
+          known.len.ensures.value) known.deref.ensures.value
+      ∙ append_assoc ((specs.message_tag ++ step) ++ worker) count changes ∙ append_assoc (specs.message_tag ++ step) worker (count ++ changes)
+      ∙ append_assoc specs.message_tag step (worker ++ (count ++ changes))
+
+pub impl-Message-to_bytes-returns-clause-again : goal.impl-Message-to_bytes-returns-clause-again-goal
+impl-Message-to_bytes-returns-clause-again known counts =
+    let it = known.args.self.now in
+    ap specs.received (impl-Message-to_bytes-returns-clause-written known)
+      ∙ message-again it known.put_size.ensures.small known.put_size-2.ensures.small (subst Small known.len.ensures.value known.put_size-3.ensures.small)
+          (subst (λ list. (place : ℕ) → place < length list → specs.Sendable (get_or list place None)) known.deref.ensures.value known.put_changes.ensures.whole) counts

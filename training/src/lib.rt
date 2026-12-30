@@ -370,6 +370,23 @@ where
     Ok((tape, at, mean))
 }
 
+/// The gradient of each parameter for one batch, in the order of registration,
+/// and the loss. Nothing is updated, so that several workers can each take a part
+/// of a batch and `Rounds` can add up what they find.
+pub fn gradients<N, L>(parameters: &Parameters, x: Tensor, y: Tensor, network: &N, loss: &L, threads: usize) -> Result<(Vec<Option<Tensor>>, f64), Error>
+where
+    N: Fn<0>(&mut Tape, Places<'_>, usize) -> Result<usize, Error>,
+    L: Fn<0>(&mut Tape, usize, usize) -> Result<usize, Error>,
+    requires accepts { (args : _) → N-Fn.pre network.now args }
+    requires never_panics { (call : _) (it : _) (args : _) → N-Fn.call-allows call it args panic → ⊥ }
+    requires accepts_loss { (args : _) → L-Fn.pre loss.now args }
+    requires never_panics_loss { (call : _) (it : _) (args : _) → L-Fn.call-allows call it args panic → ⊥ }
+    ensures found { specs.Slopes (N-Fn.post network.now) (L-Fn.post loss.now) parameters.now «x» «y» result }
+{
+    let (tape, at, mean) = match graded(parameters, true, x, y, network, loss) { Ok(it) => it, Err(error) => return Err(error) };
+    match tape.backward(at, threads) { Ok(changes) => Ok((changes, mean)), Err(error) => Err(error) }
+}
+
 /// Learn from one batch with Adam and return its loss before the update.
 ///
 /// `network(tape, places, input)` records the network and returns the place of

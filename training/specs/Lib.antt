@@ -250,6 +250,18 @@ abbrev pub BacksUp : Tape → ℕ → Result Changes Error → Type 0
 BacksUp tape at (Err error) = Unbacked tape.steps tape.values at (Some error)
 BacksUp tape at (Ok changes) = Backward tape.steps tape.values at changes
 
+abbrev pub beside : Float → Result Changes Error → Result (Changes × Float) Error
+beside mean (Err error) = Err error
+beside mean (Ok changes) = Ok (changes, mean)
+
+abbrev pub Sloped : Result (Tape × ℕ × Float) Error → Result (Changes × Float) Error → Type 0
+Sloped (Err error) result = result ≡ Err error
+Sloped (Ok graded) result = (changes : Result Changes Error) × BacksUp graded.0 graded.1 changes × (result ≡ beside graded.2 changes)
+
+abbrev pub Slopes : Network → Loss → Parameters → Tensor → Tensor → Result (Changes × Float) Error → Type 0
+Slopes network loss parameters x y result =
+    (graded : Result (Tape × ℕ × Float) Error) × Grades network loss parameters true x y graded × Sloped graded result
+
 -- `Moves` says what the gradients make of the old model. Without an update the
 -- model stays.
 abbrev pub Applied : {M : Type 0} → (M → Entries) → (Changes → M → M → Type 0) → Float → M → M → Result Changes Error → Result Float Error → Type 0

@@ -1,0 +1,167 @@
+use layers::{mix, random, AdamModel, Parameters};
+use rounds::{Held, Message, Reply, Rounds};
+use tensors::{Error, Tensor};
+
+const SIZES: [(&[u8], usize, usize); 3] = [(b"a", 3, 5), (b"b", 1, 5), (b"empty", 0, 4)];
+const WORKERS: usize = 5;
+
+fn table(rows: usize, columns: usize, seed: u64) -> Tensor { random(vec![rows, columns], 1.0, seed).unwrap() }
+
+fn model() -> AdamModel {
+    let mut model = AdamModel::new();
+    for (i, (name, rows, columns)) in SIZES.iter().enumerate() { model.insert(name, table(*rows, *columns, i as u64), 0.02).unwrap(); }
+    model
+}
+
+// What an honest worker finds. It depends on the parameters. Nobody has a
+// gradient for the last one, and worker 3 has none for the second.
+fn honest(parameters: &Parameters, step: usize, worker: usize) -> Message {
+    let mut changes = Vec::new();
+    for i in 0..parameters.len() {
+        let (_, value) = parameters.entry(i).unwrap();
+        let noise = table(value.shape()[0], value.shape()[1], (step * 100 + worker * 10 + i) as u64);
+        let cells = value.data().iter().zip(noise.data()).map(|(a, b)| a * 0.3 + b).collect::<Vec<f64>>();
+        changes.push(if i == 2 || (i == 1 && worker == 3) { None } else { Some(Tensor::new(value.shape().to_vec(), cells).unwrap()) });
+    }
+    Message { step, worker, changes }
+}
+
+fn bits(model: &AdamModel) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    model.save(&mut bytes);
+    bytes
+}
+
+// The same sums, written out by hand.
+fn by_hand(steps: usize) -> AdamModel {
+    let mut model = model();
+    for step in 0..steps {
+        let sent = (0..WORKERS).map(|worker| honest(model.parameters(), step, worker)).collect::<Vec<_>>();
+        let mut changes = Vec::new();
+        for i in 0..SIZES.len() {
+            let mut sum: Option<Vec<f64>> = None;
+            for it in &sent {
+                let Some(change) = &it.changes[i] else { continue };
+                sum = Some(match sum {
+                    None => change.data().to_vec(),
+                    Some(old) => old.iter().zip(change.data()).map(|(a, b)| a + b).collect(),
+                });
+            }
+            let shape = vec![SIZES[i].1, SIZES[i].2];
+            changes.push(sum.map(|cells| Tensor::new(shape, cells.iter().map(|it| it / WORKERS as f64).collect()).unwrap()));
+        }
+        model.follow(&changes, 1).unwrap();
+    }
+    model
+}
+
+fn replies() {
+    let mut rounds = Rounds::new(model(), 2);
+    let before = rounds.save();
+    let message = honest(rounds.model().parameters(), 0, 1);
+    assert_eq!(rounds.deliver(Message { step: 1, ..message.clone() }), Reply::Early);
+    assert_eq!(rounds.deliver(Message { worker: 2, ..message.clone() }), Reply::Unknown);
+    assert_eq!(rounds.deliver(Message { changes: Vec::new(), ..message.clone() }), Reply::Unfit);
+    let turned = vec![Some(table(5, 3, 1)), None, None];
+    assert_eq!(rounds.deliver(Message { changes: turned, ..message.clone() }), Reply::Unfit);
+    assert_eq!(rounds.commit(1), Err(Held::Waiting));
+    assert_eq!(rounds.missing(), Some(0));
+    assert_eq!(rounds.deliver(message.clone()), Reply::Taken);
+    assert_eq!(rounds.deliver(message.clone()), Reply::Repeated);
+    assert_eq!(rounds.missing(), Some(0));
+    assert_eq!(rounds.commit(1), Err(Held::Waiting));
+    assert_eq!(rounds.save(), before);
+    assert_eq!(rounds.deliver(Message { worker: 0, ..message.clone() }), Reply::Taken);
+    assert_eq!(rounds.missing(), None);
+    assert_eq!(rounds.commit(1), Ok(()));
+    assert_eq!((rounds.step(), rounds.workers(), rounds.missing()), (1, 2, Some(0)));
+    assert_eq!(rounds.deliver(message), Reply::Late);
+    // Without workers there is nothing to wait for and no gradient.
+    let mut alone = Rounds::new(model(), 0);
+    assert_eq!(alone.commit(1), Ok(()));
+    assert_eq!(bits(alone.model()), bits(&model()));
+}
+
+// Messages are lost, repeated, swapped and held back, and the coordinator
+// restarts from its last save. The model is bit for bit the one without faults.
+fn faults() {
+    let want = bits(&by_hand(12));
+    for seed in 0..60 {
+        let mut rounds = Rounds::new(model(), WORKERS);
+        let mut kept = rounds.save();
+        let mut state = seed;
+        let mut wire: Vec<Vec<u8>> = Vec::new();
+        let (mut restarts, mut late, mut repeated) = (0, 0, 0);
+        while rounds.step() < 12 {
+            state += 1;
+            let draw = mix(state);
+            match draw % 16 {
+                0 if restarts < 6 => {
+                    rounds = Rounds::load(&kept, WORKERS).unwrap();
+                    restarts += 1;
+                }
+                1 => kept = rounds.save(),
+                2..=8 => {
+                    let worker = (draw >> 8) as usize % WORKERS;
+                    wire.push(honest(rounds.model().parameters(), rounds.step(), worker).to_bytes());
+                }
+                _ if !wire.is_empty() => {
+                    let at = (draw >> 8) as usize % wire.len();
+                    let bytes = if draw >> 32 & 3 == 0 { wire[at].clone() } else { wire.swap_remove(at) };
+                    if draw >> 34 & 7 != 0 {
+                        match rounds.deliver(Message::from_bytes(&bytes).unwrap()) {
+                            Reply::Taken => {}
+                            // An older save can meet messages of the steps after it.
+                            Reply::Early => assert!(restarts > 0),
+                            Reply::Late => late += 1,
+                            Reply::Repeated => repeated += 1,
+                            other => panic!("{other:?}"),
+                        }
+                    }
+                    let ready = rounds.missing().is_none();
+                    assert_eq!(rounds.commit(1 + seed as usize % 3).is_ok(), ready);
+                }
+                _ => {}
+            }
+        }
+        assert!(late > 0 && repeated > 0);
+        assert_eq!(bits(rounds.model()), want);
+    }
+}
+
+fn files() {
+    let mut rounds = Rounds::new(model(), 3);
+    for worker in 0..3 { assert_eq!(rounds.deliver(honest(&rounds.model().parameters().clone(), 0, worker)), Reply::Taken); }
+    rounds.commit(1).unwrap();
+    assert_eq!(rounds.deliver(honest(&rounds.model().parameters().clone(), 1, 2)), Reply::Taken);
+    let bytes = rounds.save();
+    let again = Rounds::load(&bytes, 3).unwrap();
+    assert_eq!((again.step(), again.missing(), again.save() == bytes), (1, Some(0), true));
+    assert!(matches!(Rounds::load(&bytes, 4), Err(Error::Mismatch)));
+    for end in 0..bytes.len() { assert!(Rounds::load(&bytes[..end], 3).is_err()); }
+    let mut longer = bytes.clone();
+    longer.push(0);
+    assert!(Rounds::load(&longer, 3).is_err());
+
+    let odd = [f64::NAN, -0.0, f64::INFINITY, 5e-324];
+    let message = Message { step: 7, worker: 2, changes: vec![None, Some(Tensor::new(vec![2, 2], odd.to_vec()).unwrap()), None] };
+    let bytes = message.to_bytes();
+    let back = Message::from_bytes(&bytes).unwrap();
+    assert_eq!((back.step, back.worker, back.changes.len()), (7, 2, 3));
+    assert_eq!(back.to_bytes(), bytes);
+    for end in 0..bytes.len() { assert!(Message::from_bytes(&bytes[..end]).is_err()); }
+    // A place is empty or has one array, and a huge count needs its bytes.
+    let mut wrong = bytes.clone();
+    wrong[28] = 2;
+    assert!(Message::from_bytes(&wrong).is_err());
+    let mut huge = bytes;
+    for i in 20..28 { huge[i] = 255; }
+    assert!(Message::from_bytes(&huge).is_err());
+}
+
+fn main() {
+    replies();
+    faults();
+    files();
+    println!("rounds ok");
+}

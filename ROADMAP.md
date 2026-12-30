@@ -18,6 +18,10 @@ and 32-bit optimizers, with gradients that you write yourself.
 The [backward pass](docs/calculus.md) on main is proved to give the derivatives of a
 tape on real numbers. Bounds on its rounding are open.
 
+[Several workers](API.md#training-on-several-workers-main) can train one model on
+main, and lost messages and restarts are proved not to change it. Every worker runs
+on a processor. There is no accelerator.
+
 The optional [Threads adapter](tiles/README.md) on main shares forward
 matrix products across row tiles. Convolution and pooling don't use it.
 

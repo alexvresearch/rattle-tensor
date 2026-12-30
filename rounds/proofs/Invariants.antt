@@ -1,0 +1,61 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.rounds.crate.given {𝓁} as goal
+use Rattle.rounds.specs as specs
+use Rattle.saves.specs as saves
+from Rattle.saves.specs.Again use joined
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.tensors.types use Tensor
+from RattleGenerated.Prelude use None, Some
+from native.List use get_or, length, replicate, take
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub nobody : goal.nobody-given {0}
+nobody = record {
+  loop-arrived = λ now. record {
+    inside : length now.arrived ≤ now.args.workers;
+    empty : now.arrived ≡ replicate (length now.arrived) None;
+  };
+}
+
+abbrev pub sum : goal.sum-given {0}
+sum = record {
+  loop-worker = λ now. record {
+    inside : now.worker ≤ length now.arrived.now;
+    so-far : specs.SummedTo now.worker now.place now.arrived.now now.sum;
+  };
+}
+
+abbrev pub put_changes : goal.put_changes-given {0}
+put_changes = record {
+  loop-place = λ now. record {
+    inside : now.place ≤ length now.changes.now;
+    written : now.bytes.old ≡ now.args.bytes.old ++ specs.changes_bytes (take now.place now.changes.now);
+    whole : (place : ℕ) → place < now.place → specs.Sendable (get_or now.changes.now place None);
+  };
+}
+
+abbrev pub next_changes : goal.next_changes-given {0}
+next_changes = record {
+  loop-changes = λ now. record {
+    few : length now.changes ≤ now.count;
+    told : joined now.changes (saves.next_many specs.next_change (now.count - length now.changes) now.from.old.left.now)
+      ≡ saves.next_many specs.next_change now.args.count now.args.from.old.left.now;
+  };
+}
+
+abbrev pub impl-Rounds-missing : goal.impl-Rounds-missing-given {0}
+impl-Rounds-missing = record {
+  loop-worker = λ now. record {
+    here : (worker : ℕ) → worker < now.worker → (changes : specs.Changes) × (get_or now.self.now.arrived worker None ≡ Some changes);
+  };
+}
+
+abbrev pub impl-Rounds-means : goal.impl-Rounds-means-given {0}
+impl-Rounds-means = record {
+  loop-means = λ now. record {
+    inside : length now.means ≤ length now.self.now.model.parameters.entries;
+    so-far : (place : ℕ) → place < length now.means → specs.Mean place now.self.now.arrived (get_or now.means place None);
+  };
+}

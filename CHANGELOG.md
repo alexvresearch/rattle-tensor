@@ -2,6 +2,9 @@
 
 ## Unreleased on main
 
+- [`Rounds`](API.md#training-on-several-workers-main) trains one model with several workers.
+  Lost, repeated and late messages and restarts are proved not to change the result.
+  `gradients` gives the gradients of a batch without an update.
 - [Matrix tiles](tiles/README.md) can share a Threads pool between callers.
   The optional module accepts a row count per tile and checks output sizes.
 - Training with images takes [less time on one thread](README.md#speed). For 16 images of 16 x 32 x 32,

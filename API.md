@@ -719,6 +719,35 @@ with a seed holds a second copy of the data while it runs.
 A snapshot has no data in it. Pass the same data after a restart: `run` checks
 only the shapes. The file is `RTR1`, the `Fit`, the note and the model.
 
+## Training on several workers (main)
+
+[`Rounds`](examples/together.rt) keeps one model that a fixed number of workers
+train together. For each step every worker finds the gradients of its own rows.
+`Rounds` adds them up in the order of the workers, divides by their number and
+takes one step with Adam.
+
+| Call | Result |
+| --- | --- |
+| `gradients(&parameters, x, y, &network, &loss, threads)` | For a worker: the gradient of each parameter, and the loss. Nothing is updated. |
+| `Message { step, worker, changes }` | What a worker sends back. `to_bytes` and `Message::from_bytes` keep every bit. |
+| `Rounds::new(model, workers)` | Start at step 0. |
+| `rounds.model()`, `step()`, `workers()` | What to send to the workers, and how many there are. |
+| `rounds.deliver(message)` | `Reply::Taken`, or why the message changed nothing: `Late`, `Early`, `Unknown`, `Repeated` or `Unfit`. |
+| `rounds.missing()` | The first worker that hasn't answered this step. Ask it again. |
+| `rounds.commit(threads)` | One update once everyone has answered. `Err(Held::Waiting)` changes nothing. |
+| `rounds.save()`, `Rounds::load(&bytes, workers)` | The model, its Adam histories and the step. Another number of workers gives `Error::Mismatch`. |
+
+Messages can be lost, come twice, late or in any order, and the program can
+stop at any moment and go on from its last save. The model is still the one from
+training without faults. [That is proved](rounds/specs/Runs.antt) for every such
+history, if each worker gives gradients for the parameters of the step it names.
+The proof leaves the bits of a NaN open.
+
+Sending the bytes is up to you, and so is asking a worker again. `Rounds` can't
+tell a wrong gradient of the right shape from a good one. If it restarts from an
+older save, messages of steps after it are `Early` and come again later. Give
+each worker the same number of rows, or the mean is not that of the whole batch.
+
 ## Exported networks (main)
 
 [The example](examples/export.rt) trains an image classifier, exports it and

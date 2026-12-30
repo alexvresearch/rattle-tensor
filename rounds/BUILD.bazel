@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "rounds",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//exports:exports",
+        "//kernels:kernels",
+        "//layers:layers",
+        "//saves:saves",
+        "//shapes:shapes",
+        "//tapes:tapes",
+        "//tensors:tensors",
+        "@rattle//library/std",
+    ],
+)

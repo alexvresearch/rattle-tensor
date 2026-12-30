@@ -17,6 +17,7 @@ rattle_library(
         "//solving:solving",
         "//tapes:tapes",
         "//tensors:tensors",
+        "//rounds:rounds",
         "//training:training",
         "//workers:workers",
         "@rattle//library/std",

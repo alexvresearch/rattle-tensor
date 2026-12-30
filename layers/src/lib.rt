@@ -740,9 +740,9 @@ impl Parameters {
         Some((&entry.0, &entry.1))
     }
 
-    // Whether there is a place for each parameter, and every change there has
-    // the parameter's shape.
-    fn agrees(&self, changes: &[Option<Tensor>]) -> bool
+    /// Whether there is a place for each parameter, and every change there has
+    /// the parameter's shape. `AdamModel::follow` and `descend` need this.
+    pub fn agrees(&self, changes: &[Option<Tensor>]) -> bool
         ensures yes { result ≡ true → specs.Agrees self.now.entries changes.now }
         ensures no { result ≡ false → specs.Agrees self.now.entries changes.now → ⊥ }
     {

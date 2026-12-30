@@ -1,0 +1,120 @@
+-- Whole histories of a coordinator. Messages can be lost, repeated, late or in
+-- any order, and the coordinator can stop at any moment and go on from its last
+-- saved bytes. Every update still takes one honest message from each worker.
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.layers.types use AdamModel
+from Rattle.rounds.specs use Changes, Committed, Delivered, fresh, Full, Missing, Slots, Updated
+from Rattle.rounds.types use Early, Late, Message, Repeated, Reply, Rounds, Taken, Unfit, Unknown
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use get_or, get_or-set-ne, get_or-set_same, length, length-replicate, length-set, replicate, set
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- `Honest step worker changes`: the gradients that this worker finds for the
+-- parameters of this step.
+abbrev pub Honesty : Type 1
+Honesty = ℕ → ℕ → Changes → Type 0
+
+-- From `start`, the coordinator has become `now`, and `kept` is what it last
+-- saved. Lost messages leave no trace. The rest of the network is in the order
+-- and in the number of the messages.
+pub data Run (Honest : Honesty) (start : Rounds) : (now kept : Rounds) → Type 0 where
+  starts : Run Honest start (fresh start) (fresh start)
+  message : {now next kept : Rounds} → Run Honest start now kept → (it : Message) → Honest it.step it.worker it.changes
+      → (reply : Reply) → Delivered now it next reply → Run Honest start next kept
+  update : {now next kept : Rounds} → Run Honest start now kept → Committed now next → Run Honest start next kept
+  save : {now kept : Rounds} → Run Honest start now kept → Run Honest start now (fresh now)
+  crash : {now kept : Rounds} → Run Honest start now kept → Run Honest start kept kept
+
+-- One honest message from each worker for this step.
+abbrev pub All-honest : Honesty → ℕ → ℕ → Slots → Type 0
+All-honest Honest step workers slots =
+    (length slots ≡ workers)
+      × ((worker : ℕ) → worker < workers → (changes : Changes) × (get_or slots worker None ≡ Some changes) × Honest step worker changes)
+
+-- Training without any faults: update after update, from step `first` to `step`.
+pub data Trained (Honest : Honesty) (workers first : ℕ) (start : AdamModel) : ℕ → AdamModel → Type 0 where
+  none : Trained Honest workers first start first start
+  more : {step : ℕ} {old new : AdamModel} → Trained Honest workers first start step old → (slots : Slots)
+      → All-honest Honest step workers slots → Updated slots old new → Trained Honest workers first start (suc step) new
+
+-- What holds of `now` and of `kept` throughout.
+abbrev pub Sound : Honesty → Rounds → Rounds → Type 0
+Sound Honest start it =
+    (length it.arrived ≡ length start.arrived)
+      × ((worker : ℕ) (changes : Changes) → get_or it.arrived worker None ≡ Some changes → Honest it.step worker changes)
+      × Trained Honest (length start.arrived) start.step start.model it.step it.model
+
+blank : (count worker : ℕ) (changes : Changes) → get_or (replicate count None) worker None ≡ Some changes → ⊥
+unfolding replicate
+blank zero worker changes at = grind only at
+blank (suc count) zero changes at = grind only at
+blank (suc count) (suc worker) changes at = blank count worker changes at
+
+pub fresh-sound : (Honest : Honesty) (start it : Rounds) → Sound Honest start it → Sound Honest start (fresh it)
+fresh-sound Honest start it (long, _, trained) =
+    (length-replicate (length it.arrived) None ∙ long, λ worker changes at. absurd (blank (length it.arrived) worker changes at), trained)
+
+some-is : {A : Type 0} {x y : A} → Some x ≡ Some y → x ≡ y
+some-is {A} {x} {y} e = ap (λ it. elim it as (λ _. A) [ | Some a ↦ a | None ↦ x ]) e
+
+deliver-sound : (Honest : Honesty) (start now next : Rounds) (it : Message) (reply : Reply)
+    → Honest it.step it.worker it.changes → Delivered now it next reply → Sound Honest start now → Sound Honest start next
+deliver-sound Honest start now next it Taken honest (step, missing, _, model, same, arrived) (long, here, trained) = (
+    ap length arrived ∙ length-set now.arrived it.worker (Some it.changes) ∙ long,
+    (λ worker changes at. taken worker changes (sym (ap (λ slots. get_or slots worker None) arrived) ∙ at)),
+    subst (λ step. Trained Honest (length start.arrived) start.step start.model step next.model) (sym same)
+      (subst (Trained Honest (length start.arrived) start.step start.model now.step) (sym model) trained))
+  where
+    apart : (worker : ℕ) (changes : Changes) → get_or (set now.arrived it.worker (Some it.changes)) worker None ≡ Some changes
+        → ¬ (it.worker ≡ worker) → Honest next.step worker changes
+    apart worker changes at other =
+        subst (λ step. Honest step worker changes) (sym same)
+          (here worker changes (sym (get_or-set-ne now.arrived it.worker worker (Some it.changes) None other) ∙ at))
+    taken : (worker : ℕ) (changes : Changes) → get_or (set now.arrived it.worker (Some it.changes)) worker None ≡ Some changes
+        → Honest next.step worker changes
+    taken worker changes at = let cases : (worker ≡ it.worker) ⊎ (worker < it.worker) ⊎ (it.worker < worker) = omega in
+      elim cases [
+      | inl is ↦
+        let got : Some it.changes ≡ Some changes =
+            sym (ap (λ i. get_or (set now.arrived it.worker (Some it.changes)) i None) is ∙ get_or-set_same now.arrived it.worker (Some it.changes) None missing.0) ∙ at in
+        subst (Honest next.step worker) (some-is got)
+          (subst (λ i. Honest next.step i it.changes) (sym is) (subst (λ step. Honest step it.worker it.changes) (step ∙ sym same) honest))
+      | inr (inl before) ↦ apart worker changes at (λ is. omega only (is, before))
+      | inr (inr after) ↦ apart worker changes at (λ is. omega only (is, after))
+    ]
+deliver-sound Honest start now next it Late honest (_, same) sound = subst (Sound Honest start) (sym same) sound
+deliver-sound Honest start now next it Early honest (_, same) sound = subst (Sound Honest start) (sym same) sound
+deliver-sound Honest start now next it Unknown honest (_, same) sound = subst (Sound Honest start) (sym same) sound
+deliver-sound Honest start now next it Repeated honest (_, _, same) sound = subst (Sound Honest start) (sym same) sound
+deliver-sound Honest start now next it Unfit honest (_, same) sound = subst (Sound Honest start) (sym same) sound
+
+commit-sound : (Honest : Honesty) (start now next : Rounds) → Committed now next → Sound Honest start now → Sound Honest start next
+commit-sound Honest start now next (full, updated, step, arrived) (long, here, trained) = (
+    ap length arrived ∙ length-replicate (length now.arrived) None ∙ long,
+    (λ worker changes at. absurd (blank (length now.arrived) worker changes (sym (ap (λ slots. get_or slots worker None) arrived) ∙ at))),
+    subst (λ step. Trained Honest (length start.arrived) start.step start.model step next.model) (sym step)
+      (more trained now.arrived
+        (long, λ worker inside. let (changes, at) = full worker (subst (λ n. worker < n) (sym long) inside) in (changes, at, here worker changes at))
+        updated))
+
+-- The model at each moment, and the saved one, are those of training without
+-- faults: as many updates as steps, each from one honest message per worker.
+pub faultless : (Honest : Honesty) (start now kept : Rounds) → Run Honest start now kept
+    → Sound Honest start now × Sound Honest start kept
+faultless Honest start _ _ starts =
+    let begun : Sound Honest start (fresh start) =
+        (length-replicate (length start.arrived) None, λ worker changes at. absurd (blank (length start.arrived) worker changes at), none) in
+    (begun, begun)
+faultless Honest start next kept (message {now} run it honest reply delivered) =
+    let (sound, safe) = faultless Honest start now kept run in
+    (deliver-sound Honest start now next it reply honest delivered sound, safe)
+faultless Honest start next kept (update {now} run committed) =
+    let (sound, safe) = faultless Honest start now kept run in
+    (commit-sound Honest start now next committed sound, safe)
+faultless Honest start _ _ (save {now} {kept = before} run) =
+    let (sound, _) = faultless Honest start now before run in
+    (sound, fresh-sound Honest start now sound)
+faultless Honest start _ kept (crash {now = before} run) =
+    let (_, safe) = faultless Honest start before kept run in
+    (safe, safe)

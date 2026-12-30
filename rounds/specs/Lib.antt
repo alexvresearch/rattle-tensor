@@ -1,0 +1,208 @@
+-- Rounds of a fixed number of workers: what a message changes, what an update
+-- takes, and what a saved coordinator holds. `Runs` has whole histories.
+pub mod Runs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from Rattle.kernels.specs use item, none, number
+from Rattle.layers.specs use Agrees, Entries, Followed, model_bytes, next_model
+from Rattle.layers.types use AdamModel
+from Rattle.rounds.types use Early, Late, Repeated, Reply, Rounds, Taken, Unfit, Unknown
+use Rattle.saves.specs as saves
+from Rattle.saves.specs.Again use Whole
+from Rattle.tensors.specs use Counts
+from Rattle.tensors.types use Tensor
+from Rattle.rounds.types use Message
+from RattleGenerated.Prelude use None, Option, Some, ⊤
+from RattleIeee.Arithmetic use add, div
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from native.Bool use eqb
+from native.List use get_elem?, get_or, length, replicate, set, take
+from std.Bool use cond
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ◌≡◌
+
+-- The gradients of one worker, and what is here of each worker's.
+abbrev pub Changes : Type 0
+Changes = List (Option Tensor)
+
+abbrev pub Slots : Type 0
+Slots = List (Option Changes)
+
+-- ---- Sums
+
+-- What this worker sent for the parameter at `place`.
+abbrev pub part : Option Changes → ℕ → Option Tensor
+part None place = None
+part (Some changes) place = get_or changes place None
+
+abbrev pub plus : ℕ → Option Float → Option Tensor → Option Float
+plus cell so-far None = so-far
+plus cell None (Some it) = Some (number (item it.values cell))
+plus cell (Some so-far) (Some it) = Some (add binary64 so-far (number (item it.values cell)))
+
+-- One cell, added up from the first worker to the last. Each sum is rounded.
+abbrev pub gathered : (place cell : ℕ) → Option Float → Slots → Option Float
+gathered place cell so-far [] = so-far
+gathered place cell so-far (slot ∷ slots) = gathered place cell (plus cell so-far (part slot place)) slots
+
+-- All gradients of a parameter have one shape.
+abbrev pub Alike : Slots → ℕ → Type 0
+Alike slots place =
+    (one two : ℕ) (a b : Tensor) → part (get_or slots one None) place ≡ Some a → part (get_or slots two None) place ≡ Some b
+      → a.shape ≡ b.shape
+
+abbrev pub Nowhere : ℕ → Slots → Type 0
+Nowhere place slots = (worker : ℕ) → part (get_or slots worker None) place ≡ None
+
+abbrev pub Shaped : ℕ → Slots → Tensor → Type 0
+Shaped place slots it =
+    (worker : ℕ) × (change : Tensor) × (part (get_or slots worker None) place ≡ Some change) × (it.shape ≡ change.shape)
+
+abbrev pub Summed : ℕ → Slots → Option Tensor → Type 0
+Summed place slots None = Nowhere place slots
+Summed place slots (Some it) =
+    Shaped place slots it
+      × ((cell : ℕ) → cell < length it.values → gathered place cell None slots ≡ Some (number (item it.values cell)))
+
+-- The same after the first `count` workers.
+abbrev pub SummedTo : ℕ → ℕ → Slots → Option Tensor → Type 0
+SummedTo count place slots None =
+    ((worker : ℕ) → worker < count → part (get_or slots worker None) place ≡ None)
+      × ((cell : ℕ) → gathered place cell None (take count slots) ≡ None)
+SummedTo count place slots (Some it) =
+    Shaped place slots it
+      × ((cell : ℕ) → cell < length it.values → gathered place cell None (take count slots) ≡ Some (number (item it.values cell)))
+
+abbrev pub held : Option Tensor → ℕ → Option Float
+held None cell = None
+held (Some it) cell = Some (number (item it.values cell))
+
+-- One more gradient joins a sum.
+abbrev pub Added : Option Tensor → Tensor → Tensor → Type 0
+Added old change it =
+    (it.shape ≡ change.shape) × ((so-far : Tensor) → old ≡ Some so-far → length it.values ≡ length so-far.values)
+      × ((cell : ℕ) → cell < length it.values → plus cell (held old cell) (Some change) ≡ Some (number (item it.values cell)))
+
+abbrev pub value : Option Float → Float
+value None = none
+value (Some it) = it
+
+-- The sum over the number of workers, where a missing gradient counts as zero.
+abbrev pub mean : (place cell : ℕ) → Slots → Float
+mean place cell slots = div binary64 (value (gathered place cell None slots)) (number (of_int binary64 (pos (length slots))))
+
+abbrev pub Mean : ℕ → Slots → Option Tensor → Type 0
+Mean place slots None = Nowhere place slots
+Mean place slots (Some it) =
+    Shaped place slots it × ((cell : ℕ) → cell < length it.values → number (item it.values cell) ≡ mean place cell slots)
+
+abbrev pub Means : Slots → ℕ → Changes → Type 0
+Means slots count means = (length means ≡ count) × ((place : ℕ) → place < count → Mean place slots (get_or means place None))
+
+-- ---- Rounds
+
+abbrev pub Fitting : Entries → Slots → Type 0
+Fitting entries slots = (worker : ℕ) (changes : Changes) → get_or slots worker None ≡ Some changes → Agrees entries changes
+
+abbrev pub Missing : ℕ → Slots → Type 0
+Missing worker slots = (worker < length slots) × (get_or slots worker None ≡ None)
+
+abbrev pub Full : Slots → Type 0
+Full slots = (worker : ℕ) → worker < length slots → (changes : Changes) × (get_or slots worker None ≡ Some changes)
+
+-- Only a message that is taken changes anything, and only the place of its worker.
+abbrev pub Delivered : Rounds → Message → Rounds → Reply → Type 0
+Delivered old it new Taken =
+    (it.step ≡ old.step) × Missing it.worker old.arrived × Agrees old.model.parameters.entries it.changes
+      × (new.model ≡ old.model) × (new.step ≡ old.step) × (new.arrived ≡ set old.arrived it.worker (Some it.changes))
+Delivered old it new Late = (it.step < old.step) × (new ≡ old)
+Delivered old it new Early = (old.step < it.step) × (new ≡ old)
+Delivered old it new Unknown = (length old.arrived < suc it.worker) × (new ≡ old)
+Delivered old it new Repeated =
+    (it.step ≡ old.step) × ((changes : Changes) × (get_or old.arrived it.worker None ≡ Some changes)) × (new ≡ old)
+Delivered old it new Unfit = (Agrees old.model.parameters.entries it.changes → ⊥) × (new ≡ old)
+
+-- An update from these gradients.
+abbrev pub Updated : Slots → AdamModel → AdamModel → Type 0
+Updated slots old new = (means : Changes) × Means slots (length old.parameters.entries) means × Followed means old new
+
+abbrev pub Committed : Rounds → Rounds → Type 0
+Committed old new =
+    Full old.arrived × Updated old.arrived old.model new.model × (new.step ≡ suc old.step)
+      × (new.arrived ≡ replicate (length old.arrived) None)
+
+-- ---- Files
+
+-- The coordinator without the gradients of the unfinished step.
+abbrev pub fresh : Rounds → Rounds
+fresh it = record { model = it.model; step = it.step; arrived = replicate (length it.arrived) None; }
+
+-- "RTG1"
+abbrev pub tag : List ℕ
+tag = 82 ∷ 84 ∷ 71 ∷ 49 ∷ []
+
+abbrev pub parts : Rounds → List ℕ
+parts it = saves.word (length it.arrived) ++ (saves.word it.step ++ model_bytes it.model)
+
+abbrev pub saved : Rounds → List ℕ
+saved it = tag ++ parts it
+
+abbrev pub finished : ℕ → ℕ → saves.Parsed AdamModel → Option Rounds
+finished workers step None = None
+finished workers step (Some read) =
+    cond (saves.nothing_left read.1) (Some (record { model = read.0; step = step; arrived = replicate workers None; })) None
+
+abbrev pub loaded : ℕ → List ℕ → Option Rounds
+loaded workers bytes =
+    saves.and_then (saves.next_exact tag bytes) (λ left. saves.and_then (saves.next_size left) (λ count.
+      cond (eqb count.0 workers) (saves.and_then (saves.next_size count.1) (λ step. finished workers step.0 (next_model step.1))) None))
+
+-- Zero stands for no gradient. One comes before a gradient.
+abbrev pub change_bytes : Option Tensor → List ℕ
+change_bytes None = saves.word 0
+change_bytes (Some it) = saves.word 1 ++ saves.tensor_bytes it
+
+abbrev pub changes_bytes : Changes → List ℕ
+changes_bytes [] = []
+changes_bytes (change ∷ changes) = change_bytes change ++ changes_bytes changes
+
+-- "RTM1"
+abbrev pub message_tag : List ℕ
+message_tag = 82 ∷ 84 ∷ 77 ∷ 49 ∷ []
+
+abbrev pub message_bytes : Message → List ℕ
+message_bytes it =
+    message_tag ++ (saves.word it.step ++ (saves.word it.worker ++ (saves.word (length it.changes) ++ changes_bytes it.changes)))
+
+abbrev pub gradient : saves.Parsed Tensor → saves.Parsed (Option Tensor)
+gradient None = None
+gradient (Some read) = Some (Some read.0, read.1)
+
+abbrev pub change_of : ℕ → List ℕ → saves.Parsed (Option Tensor)
+change_of kind left = cond (eqb kind 0) (Some (None, left)) (cond (eqb kind 1) (gradient (saves.next_tensor left)) None)
+
+abbrev pub next_change : List ℕ → saves.Parsed (Option Tensor)
+next_change left = saves.and_then (saves.next_size left) (λ kind. change_of kind.0 kind.1)
+
+abbrev pub received_all : ℕ → ℕ → saves.Parsed Changes → Option Message
+received_all step worker None = None
+received_all step worker (Some read) =
+    cond (saves.nothing_left read.1) (Some (record { step = step; worker = worker; changes = read.0; })) None
+
+abbrev pub received : List ℕ → Option Message
+received bytes =
+    saves.and_then (saves.next_exact message_tag bytes) (λ left. saves.and_then (saves.next_size left) (λ step.
+      saves.and_then (saves.next_size step.1) (λ worker. saves.and_then (saves.next_size worker.1) (λ count.
+        received_all step.0 worker.0 (saves.next_many next_change count.0 count.1)))))
+
+abbrev pub Sendable : Option Tensor → Type 0
+Sendable None = ⊤
+Sendable (Some it) = Counts it.shape → Whole it
+
+abbrev pub CountableOne : Option Tensor → Type 0
+CountableOne None = ⊤
+CountableOne (Some it) = Counts it.shape
+
+abbrev pub Countable : Changes → Type 0
+Countable changes = (place : ℕ) → place < length changes → CountableOne (get_or changes place None)
