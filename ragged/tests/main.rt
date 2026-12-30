@@ -1,0 +1,53 @@
+use ragged::{RaggedError, RaggedBatch};
+use tensors::{Binary, Tensor};
+
+fn main() {
+    for offsets in [vec![], vec![1, 2], vec![0, 1], vec![0, 3, 2], vec![0, 2, 1, 2]] {
+        assert_eq!(RaggedBatch::new(vec![1.0, 2.0], offsets), Err(RaggedError::Offsets));
+    }
+    for offsets in [vec![0], vec![0, 0, 0]] {
+        let batch = RaggedBatch::new(vec![], offsets).unwrap();
+        assert_eq!(batch.pad(0, 9.0), Ok((vec![], vec![])));
+        assert_eq!(batch.unpad(0, &[], &[]), Ok(vec![]));
+        assert_eq!(batch.segment_sums(), vec![0.0; batch.rows()]);
+        assert_eq!(batch.sum_backward(&vec![1.0; batch.rows()]), Ok(vec![]));
+    }
+    let x = RaggedBatch::new(vec![2.0, 2.0, -0.0, 4.0], vec![0, 0, 2, 2, 3, 4, 4]).unwrap();
+    assert_eq!(x.rows(), 6);
+    assert_eq!(x.offsets(), &[0, 0, 2, 2, 3, 4, 4]);
+    assert_eq!(x.segment_sums(), vec![0.0, 4.0, 0.0, 0.0, 4.0, 0.0]);
+    assert_eq!(x.sum_backward(&[8.0, 1.0, 9.0, 2.0, 3.0, 7.0]), Ok(vec![1.0, 1.0, 2.0, 3.0]));
+    assert_eq!(x.sum_backward(&[1.0]), Err(RaggedError::Shape));
+    assert_eq!(x.pad(1, 0.0), Err(RaggedError::Width));
+    assert_eq!(x.pad(usize::MAX, 0.0), Err(RaggedError::Size));
+    assert_eq!(x.pad(288230376151711744usize, 0.0), Err(RaggedError::Size));
+    assert_eq!(x.pad_backward(1, &[0.0; 6]), Err(RaggedError::Width));
+    assert_eq!(x.pad_backward(2, &[0.0; 11]), Err(RaggedError::Shape));
+    let (data, mask) = x.pad(2, 2.0).unwrap();
+    assert_eq!(mask, vec![false,false,true,true,false,false,true,false,true,false,false,false]);
+    assert_eq!(data, vec![2.0,2.0,2.0,2.0,2.0,2.0,-0.0,2.0,4.0,2.0,2.0,2.0]);
+    let restored = x.unpad(2, &data, &mask).unwrap();
+    assert_eq!(&restored[..], x.values());
+    assert_eq!(restored[2].to_bits(), (-0.0f64).to_bits());
+    let mut hole = mask.clone();
+    hole[2] = false;
+    hole[7] = true;
+    assert_eq!(x.unpad(2, &data, &hole), Err(RaggedError::Mask));
+    assert_eq!(x.unpad(2, &data, &[]), Err(RaggedError::Mask));
+    assert_eq!(x.unpad(2, &[], &mask), Err(RaggedError::Shape));
+
+    // Multiply a dense batch by position weights. The gradient of its sum
+    // with respect to the compact input must skip every padding weight.
+    let dense = Tensor::new(vec![x.rows(), 2], data).unwrap();
+    let weights = Tensor::new(vec![x.rows(), 2], (0..12).map(|i| i as f64).collect()).unwrap();
+    let scaled = dense.combine(Binary::Mul, &weights).unwrap();
+    assert_eq!(x.unpad(2, scaled.data(), &mask), Ok(vec![4.0, 6.0, 0.0, 32.0]));
+    assert_eq!(x.pad_backward(2, weights.data()), Ok(vec![2.0, 3.0, 6.0, 8.0]));
+    let (more, valid) = x.pad(5, f64::NAN).unwrap();
+    assert_eq!(x.unpad(5, &more, &valid).unwrap(), restored);
+    assert_eq!(x.pad_backward(5, &more).unwrap(), restored);
+    assert_eq!(x.unpad(1, &[], &[]), Err(RaggedError::Width));
+    assert_eq!(x.unpad(usize::MAX, &[], &[]), Err(RaggedError::Size));
+    let ordered = RaggedBatch::new(vec![1e20, 1.0, -1e20, 1.0], vec![0, 4]).unwrap();
+    assert_eq!(ordered.segment_sums(), vec![1.0]);
+}

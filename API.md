@@ -46,6 +46,32 @@ says where the exact rules are.
 Dividing by zero gives an infinity or
 a NaN, as for any 64-bit float.
 
+## Ragged batches (main)
+
+A [batch of sales](examples/ragged.rt) has one variable length per
+store. `RaggedBatch::new(values, offsets)` takes flat `Vec<f64>` data
+and one more offset than rows. Offsets start at zero, never decrease
+and end at the value count. Adjacent equal offsets give an empty row.
+For instance, `[0, 2, 2, 3]` describes two sales, no sales and one sale.
+
+| Method | Result |
+| --- | --- |
+| `values()`, `offsets()`, `rows()` | The flat values, row boundaries and row count |
+| `segment_sums()` | One sum per row in input order, starting from zero |
+| `pad(width, fill)` | Row-major values and a Boolean mask. Valid positions come first in each row |
+| `unpad(width, data, mask)` | The valid cells in their original order. The mask must agree with the offsets |
+| `sum_backward(grad)` | Repeat each row's gradient once per value in that row |
+| `pad_backward(width, grad)` | Gather only the gradients at the valid positions |
+
+To call a dense operation, use `Tensor::new(vec![batch.rows(), width], data)`.
+Keep the mask. A value equal to the fill still counts. Padding allocates
+`rows × width` cells and flags. Use `segment_sums` when you only need totals.
+
+`RaggedError` distinguishes invalid offsets, too little width, an
+unrepresentable allocation size, a wrong input length and an inconsistent
+mask. Size is checked before width, then input length, then mask.
+These gradient operations are explicit. They do not add tape entries.
+
 ## Read-only views (main)
 
 Use `tensor::View` to inspect a batch or transpose a matrix without copying

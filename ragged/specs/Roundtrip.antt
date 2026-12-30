@@ -1,0 +1,90 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.ragged.specs use Ready, Valid, Fits, Ordered, rows, edge, span, piece, padded, bits, gathered
+from RattleIeee.Float use Float
+from native.List use
+    length, length-append, length-drop, length-replicate, length-take_of_le, take, take-length,
+    take-append_of_le, drop, drop-append_of_le, drop_left, replicate
+from native.Nat use add-mul, mul-le-mul_right
+from std.Bool use true, false
+from std.List use List, [], ◌∷◌, ◌++◌, append_assoc, append-nil
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, sym
+
+pub room : (i count w n : ℕ) → i < count → n ≤ w → i * w + n ≤ count * w
+room i count w n less fits =
+    let bound : (i + 1) * w ≤ count * w = mul-le-mul_right w (let h : i + 1 ≤ count = omega only less in h) in
+    let next = add-mul i 1 w in omega only (bound, next, fits)
+
+-- Reading complete earlier rows never consults a newly appended suffix.
+prefix : (o : List ℕ) (d more : List Float) (w k : ℕ) → Fits o w k → k * w ≤ length d
+    → gathered o (d ++ more) w k ≡ gathered o d w k
+prefix o d more w zero fits full = refl
+prefix o d more w (suc i) fits full =
+    let bound = room i (suc i) w (span o i) omega (fits i omega) in
+    let rest = length-drop (i * w) d in
+    ap₂ (λ a b. a ++ b)
+      (prefix o d more w i (λ j less. fits j (omega only less)) (omega only (bound, full)))
+      (ap (take (span o i)) (drop-append_of_le (i * w) d more (omega only (bound, full)))
+        ∙ take-append_of_le (span o i) (drop (i * w) d) more (omega only (bound, full, rest)))
+
+join : (v : List Float) (a b : ℕ) → a ≤ length v → take a v ++ piece v a b ≡ take (a + b) v
+unfolding take drop
+join v zero b fits = ap (λ n. take n v) (let h : b ≡ 0 + b = omega in h)
+join [] (suc a) b fits = absurd (let no : ⊥ = omega only fits in no)
+join (x ∷ xs) (suc a) b fits =
+    ap (λ rest. x ∷ rest) (join xs a b (omega only fits))
+      ∙ ap (λ n. take n (x ∷ xs)) (let h : suc (a + b) ≡ suc a + b = omega in h)
+
+stages : (o : List ℕ) (v : List Float) (w : ℕ) (fill : Float) (k : ℕ)
+    → Valid o (length v) → Ready o w → k ≤ rows o
+    → (length (padded o v w fill k) ≡ k * w)
+      × (length (bits o w k) ≡ k * w)
+      × (gathered o (padded o v w fill k) w k ≡ take (edge o k) v)
+stages o v w fill zero valid ready inside =
+    (omega, omega, ap (λ n. take n v) (sym valid.1))
+stages o v w fill (suc i) valid ready inside =
+    let old = stages o v w fill i valid ready (omega only inside) in
+    let a = edge o i in
+    let n = span o i in
+    let p = padded o v w fill i in
+    let b = bits o w i in
+    let xs = piece v a n in
+    let tail = replicate (w - n) fill in
+    let step = valid.3 i (omega only inside) in
+    let ordered = step.0 in
+    let within = step.1 in
+    let limit = ready.1 i (omega only inside) in
+    let rest = length-drop a v in
+    let cells : length xs ≡ n = length-take_of_le n (drop a v) (omega only (rest, ordered, within)) in
+    let next : suc i * w ≡ i * w + w =
+      ap (λ k. k * w) (let h : suc i ≡ i + 1 = omega in h) ∙ add-mul i 1 w ∙ (let h : i * w + 1 * w ≡ i * w + w = omega in h) in
+    let psize = old.0 in
+    let bsize = old.1 in
+    let joined = append_assoc p xs tail in
+    let before : gathered o ((p ++ xs) ++ tail) w i ≡ take a v =
+      ap (λ d. gathered o d w i) joined
+        ∙ prefix o p (xs ++ tail) w i (λ j less. ready.1 j (omega only (inside, less))) (omega only psize) ∙ old.2 in
+    let here : piece ((p ++ xs) ++ tail) (i * w) n ≡ xs =
+      ap (λ d. piece d (i * w) n) joined
+        ∙ ap (λ k. piece (p ++ (xs ++ tail)) k n) (sym psize)
+        ∙ ap (take n) (drop_left p (xs ++ tail))
+        ∙ take-append_of_le n xs tail (omega only cells)
+        ∙ ap (λ k. take k xs) (sym cells) ∙ take-length xs in
+    ( let l = length-append (p ++ xs) tail in let m = length-append p xs in let r = length-replicate (w - n) fill in
+      omega only (l, m, r, psize, cells, limit, next)
+    , let l = length-append (b ++ replicate n true) (replicate (w - n) false) in
+      let m = length-append b (replicate n true) in let r = length-replicate (w - n) false in let s = length-replicate n true in
+      omega only (l, m, r, s, bsize, limit, next)
+    , ap₂ (λ x y. x ++ y) before here ∙ join v a n (omega only (ordered, within))
+        ∙ ap (λ k. take k v) (let h : a + n ≡ edge o (i + 1) = omega only ordered in h)
+        ∙ ap (λ k. take (edge o k) v) (let h : i + 1 ≡ suc i = omega in h) )
+
+-- The public contracts identify pad's buffers with padded and bits, and
+-- unpad and pad_backward with gathered. No equality test on f64 is needed.
+pub roundtrip : (o : List ℕ) (v : List Float) (w : ℕ) (fill : Float)
+    → Valid o (length v) → Ready o w
+    → (length (padded o v w fill (rows o)) ≡ rows o * w)
+      × (length (bits o w (rows o)) ≡ rows o * w)
+      × (gathered o (padded o v w fill (rows o)) w (rows o) ≡ v)
+roundtrip o v w fill valid ready =
+    let all = stages o v w fill (rows o) valid ready omega in
+    (all.0, all.1, all.2 ∙ ap (λ n. take n v) valid.2 ∙ take-length v)

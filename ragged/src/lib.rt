@@ -1,0 +1,285 @@
+//! Compact rows of f64 with a single variable-length axis.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use std::num::MaybeNan;
+
+ghost { use Rattle.ragged.specs as specs };
+ghost { use Rattle.ragged.types as types };
+ghost { use Rattle.kernels.specs as kernel_specs };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from RattleGenerated.Prelude use Ok, Err };
+ghost { from RattleIeee.Arithmetic use add };
+ghost { from RattleIeee.Float use binary64 };
+ghost { from native.List use length, replicate };
+ghost { from std.Bool use true, false };
+ghost { from std.List use ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub enum RaggedError {
+    Offsets,
+    Width,
+    Size,
+    Shape,
+    Mask,
+}
+
+#[derive(Clone, Debug, Drop, PartialEq)]
+pub struct RaggedBatch {
+    values: Vec<f64>,
+    offsets: Vec<usize>,
+    ghost valid: { specs.Valid offsets (length values) },
+}
+
+fn edge(o: &[usize], i: usize) -> usize
+    requires { i < length o.now }
+    ensures { result ≡ specs.edge o.now i }
+{ o[i] }
+
+fn valid(o: &[usize], n: usize) -> bool
+    ensures yes { result ≡ true → specs.Valid o.now n }
+    ensures no { result ≡ false → specs.Valid o.now n → ⊥ }
+{
+    if o.is_empty() { return false; }
+    let rows = o.len() - 1;
+    if edge(o, 0) != 0 { return false; }
+    if edge(o, rows) != n { return false; }
+    let mut i = 0usize;
+    while i < rows {
+        let end = edge(o, i + 1);
+        if edge(o, i) > end { return false; }
+        if end > n { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn piece(v: &[f64], start: usize, n: usize) -> &[f64]
+    requires { start + n ≤ length v.now }
+    ensures cells { result.now ≡ specs.piece v.now start n }
+    ensures size { length result.now ≡ n }
+{ v.split_at(start).1.split_at(n).0 }
+
+fn read_row(grad: &[f64], i: usize, width: usize, n: usize, rows: usize) -> &[f64]
+    requires full { length grad.now ≡ rows * width }
+    requires row { i < rows }
+    requires fits { n ≤ width }
+    ensures { result.now ≡ specs.piece grad.now (i * width) n }
+{
+    let start = i * width;
+    piece(grad, start, n)
+}
+
+fn step(x: f64, y: f64) -> f64
+    ensures { kernel_specs.number result ≡ add binary64 (kernel_specs.number x) (kernel_specs.number y) }
+{ f64::from_bits((MaybeNan::new(x) + MaybeNan::new(y)).to_bits()) }
+
+fn total(v: &[f64]) -> f64
+    ensures { kernel_specs.number result ≡ specs.total v.now (length v.now) }
+{
+    let mut sum = 0.0f64;
+    let mut k = 0usize;
+    while k < v.len() {
+        sum = step(sum, v[k]);
+        k += 1;
+    }
+    sum
+}
+
+fn append(out: &mut Vec<f64>, v: &[f64])
+    ensures { out.new ≡ out.old ++ v.now }
+{ out.extend_from_slice(v); }
+
+fn repeat(out: &mut Vec<f64>, x: f64, count: usize)
+    ensures { out.new ≡ out.old ++ replicate count x }
+{
+    let mut k = 0usize;
+    while k < count {
+        out.push(x);
+        k += 1;
+    }
+}
+
+fn mark(out: &mut Vec<bool>, x: bool, count: usize)
+    ensures { out.new ≡ out.old ++ replicate count x }
+{
+    let mut k = 0usize;
+    while k < count {
+        out.push(x);
+        k += 1;
+    }
+}
+
+fn same(a: &[bool], b: &[bool]) -> bool
+    ensures value { result ≡ true → b.now ≡ a.now }
+    ensures told { result ≡ false → b.now ≡ a.now → ⊥ }
+{
+    if a.len() != b.len() { return false; }
+    let mut k = 0usize;
+    while k < a.len() {
+        if a[k] != b[k] { return false; }
+        k += 1;
+    }
+    true
+}
+
+impl RaggedBatch {
+    /// Offsets start at zero and end at values.len(). Ties encode empty rows.
+    pub fn new(values: Vec<f64>, offsets: Vec<usize>) -> Result<Self, RaggedError>
+        ensures kept { (it : _) → result ≡ Ok it → (it.values ≡ «values») × (it.offsets ≡ «offsets») }
+        ensures refused { (e : _) → result ≡ Err e → (e ≡ types.Offsets) × (specs.Valid «offsets» (length «values») → ⊥) }
+    {
+        if !valid(&offsets, values.len()) { return Err(RaggedError::Offsets); }
+        Ok(Self { values, offsets })
+    }
+
+    pub fn values(&self) -> &[f64]
+        ensures { result.now ≡ self.now.values }
+    { &self.values }
+
+    pub fn offsets(&self) -> &[usize]
+        ensures { result.now ≡ self.now.offsets }
+    { &self.offsets }
+
+    pub fn rows(&self) -> usize
+        ensures { result ≡ specs.rows self.now.offsets }
+    { self.offsets.len() - 1 }
+
+    fn range(&self, i: usize) -> (usize, usize)
+        requires { i < specs.rows self.now.offsets }
+        ensures start { result.0 ≡ specs.edge self.now.offsets i }
+        ensures size { result.1 ≡ specs.span self.now.offsets i }
+        ensures inside { result.0 + result.1 ≤ length self.now.values }
+    {
+        let start = edge(&self.offsets, i);
+        let end = edge(&self.offsets, i + 1);
+        (start, end - start)
+    }
+
+    /// Left-to-right binary64 addition from +0. Empty rows give +0.
+    pub fn segment_sums(&self) -> Vec<f64>
+        ensures { kernel_specs.Each (specs.sum self.now.offsets self.now.values) (specs.rows self.now.offsets) result }
+    {
+        let rows = self.rows();
+        let mut out = Vec::new();
+        let mut i = 0usize;
+        while i < rows {
+            let (start, n) = self.range(i);
+            out.push(total(piece(&self.values, start, n)));
+            i += 1;
+        }
+        out
+    }
+
+    /// Broadcast each row's sensitivity to its own compact cells.
+    pub fn sum_backward(&self, grad: &[f64]) -> Result<Vec<f64>, RaggedError>
+        ensures kept {
+            (it : _) → result ≡ Ok it → (length grad.now ≡ specs.rows self.now.offsets)
+               × (it ≡ specs.broadcast self.now.offsets grad.now (length grad.now))
+        }
+        ensures refused { (e : _) → result ≡ Err e → (e ≡ types.Shape) × (length grad.now ≡ specs.rows self.now.offsets → ⊥) }
+    {
+        let rows = self.rows();
+        if grad.len() != rows { return Err(RaggedError::Shape); }
+        let mut out = Vec::new();
+        let mut i = 0usize;
+        while i < rows {
+            repeat(&mut out, grad[i], self.range(i).1);
+            i += 1;
+        }
+        Ok(out)
+    }
+
+    // A dense f64 buffer must occupy fewer than 2^63 bytes.
+    fn layout(&self, width: usize) -> Result<usize, RaggedError>
+        ensures kept { (it : _) → result ≡ Ok it → (it ≡ specs.rows self.now.offsets * width) × specs.Ready self.now.offsets width }
+        ensures refused { (e : _) → result ≡ Err e → specs.LayoutError self.now.offsets width e }
+    {
+        let rows = self.rows();
+        let Some(cells) = rows.checked_mul(width) else { return Err(RaggedError::Size); };
+        if cells >= 1152921504606846976usize { return Err(RaggedError::Size); }
+        let mut i = 0usize;
+        while i < rows {
+            if self.range(i).1 > width { return Err(RaggedError::Width); }
+            i += 1;
+        }
+        Ok(cells)
+    }
+
+    fn mask(&self, width: usize) -> Vec<bool>
+        requires { specs.Ready self.now.offsets width }
+        ensures { result ≡ specs.bits self.now.offsets width (specs.rows self.now.offsets) }
+    {
+        let rows = self.rows();
+        let mut out = Vec::new();
+        let mut i = 0usize;
+        while i < rows {
+            let n = self.range(i).1;
+            mark(&mut out, true, n);
+            mark(&mut out, false, width - n);
+            i += 1;
+        }
+        out
+    }
+
+    /// Row-major [rows, width] cells and a prefix mask. Never truncates.
+    pub fn pad(&self, width: usize, fill: f64) -> Result<(Vec<f64>, Vec<bool>), RaggedError>
+        ensures kept {
+            (it : _) → result ≡ Ok it → specs.Ready self.now.offsets width
+               × (it.0 ≡ specs.padded self.now.offsets self.now.values width fill (specs.rows self.now.offsets))
+               × (it.1 ≡ specs.bits self.now.offsets width (specs.rows self.now.offsets))
+        }
+        ensures refused { (e : _) → result ≡ Err e → specs.LayoutError self.now.offsets width e }
+    {
+        let cells = match self.layout(width) { Ok(it) => it, Err(e) => return Err(e) };
+        let rows = self.rows();
+        let mut out = Vec::with_capacity(cells);
+        let mut i = 0usize;
+        while i < rows {
+            let (start, n) = self.range(i);
+            append(&mut out, piece(&self.values, start, n));
+            repeat(&mut out, fill, width - n);
+            i += 1;
+        }
+        Ok((out, self.mask(width)))
+    }
+
+    /// Gradient with respect to the compact values. Ignore all filler cells.
+    pub fn pad_backward(&self, width: usize, grad: &[f64]) -> Result<Vec<f64>, RaggedError>
+        ensures kept {
+            (it : _) → result ≡ Ok it → specs.Ready self.now.offsets width
+               × (length grad.now ≡ specs.rows self.now.offsets * width)
+               × (it ≡ specs.gathered self.now.offsets grad.now width (specs.rows self.now.offsets))
+        }
+        ensures refused { (e : _) → result ≡ Err e → specs.InputError self.now.offsets width (length grad.now) e }
+    {
+        let cells = match self.layout(width) { Ok(it) => it, Err(e) => return Err(e) };
+        if grad.len() != cells { return Err(RaggedError::Shape); }
+        let rows = self.rows();
+        let mut out = Vec::new();
+        let mut i = 0usize;
+        while i < rows {
+            let n = self.range(i).1;
+            append(&mut out, read_row(grad, i, width, n, rows));
+            i += 1;
+        }
+        Ok(out)
+    }
+
+    /// Read valid cells under this exact layout. Reject holes and shifted rows.
+    pub fn unpad(&self, width: usize, data: &[f64], mask: &[bool]) -> Result<Vec<f64>, RaggedError>
+        ensures kept {
+            (it : _) → result ≡ Ok it → specs.Ready self.now.offsets width
+               × (length data.now ≡ specs.rows self.now.offsets * width)
+               × (mask.now ≡ specs.bits self.now.offsets width (specs.rows self.now.offsets))
+               × (it ≡ specs.gathered self.now.offsets data.now width (specs.rows self.now.offsets))
+        }
+        ensures refused { (e : _) → result ≡ Err e → specs.ReadError self.now.offsets width (length data.now) mask.now e }
+    {
+        let values = match self.pad_backward(width, data) { Ok(it) => it, Err(e) => return Err(e) };
+        if !same(&self.mask(width), mask) { return Err(RaggedError::Mask); }
+        Ok(values)
+    }
+}

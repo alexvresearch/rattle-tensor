@@ -1,0 +1,71 @@
+pub mod Roundtrip
+
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌^◌, ◌≤◌, ◌<◌
+from Rattle.ragged.types use RaggedError, Size, Width, Shape, Mask, Offsets
+from Rattle.kernels.specs use item, number, none
+from RattleIeee.Float use Float, binary64
+from RattleIeee.Arithmetic use add
+from native.List use length, get_or, take, drop, replicate
+from std.Bool use Bool, true, false
+from std.List use List, [], ◌++◌
+from std.Logic use ◌⊎◌, ◌≢◌
+from std.Path use ◌≡◌
+
+abbrev pub rows : List ℕ → ℕ
+rows o = length o - 1
+
+abbrev pub edge : List ℕ → ℕ → ℕ
+edge o i = get_or o i 0
+
+abbrev pub span : List ℕ → ℕ → ℕ
+span o i = edge o (i + 1) - edge o i
+
+abbrev pub Ordered : List ℕ → ℕ → ℕ → Type 0
+Ordered o n k = (i : ℕ) → i < k → (edge o i ≤ edge o (i + 1)) × (edge o (i + 1) ≤ n)
+
+abbrev pub Valid : List ℕ → ℕ → Type 0
+Valid o n = (0 < length o) × (edge o 0 ≡ 0) × (edge o (rows o) ≡ n) × Ordered o n (rows o)
+
+abbrev pub Fits : List ℕ → ℕ → ℕ → Type 0
+Fits o w k = (i : ℕ) → i < k → span o i ≤ w
+
+abbrev pub Ready : List ℕ → ℕ → Type 0
+Ready o w = (rows o * w < 2 ^ 60) × Fits o w (rows o)
+
+abbrev pub LayoutError : List ℕ → ℕ → RaggedError → Type 0
+LayoutError o w e = ((e ≡ Size) × (2 ^ 60 ≤ rows o * w))
+    ⊎ ((e ≡ Width) × (rows o * w < 2 ^ 60) × (Fits o w (rows o) → ⊥))
+
+abbrev pub InputError : List ℕ → ℕ → ℕ → RaggedError → Type 0
+InputError o w n e = LayoutError o w e ⊎ ((e ≡ Shape) × Ready o w × (n ≢ rows o * w))
+
+abbrev pub piece : List Float → ℕ → ℕ → List Float
+piece v start n = take n (drop start v)
+
+abbrev pub total : List Float → ℕ → Float
+total v zero = none
+total v (suc k) = add binary64 (total v k) (number (item v k))
+
+abbrev pub sum : List ℕ → List Float → ℕ → Float
+sum o v i = total (piece v (edge o i) (span o i)) (span o i)
+
+abbrev pub broadcast : List ℕ → List Float → ℕ → List Float
+broadcast o g zero = []
+broadcast o g (suc i) = broadcast o g i ++ replicate (span o i) (item g i)
+
+abbrev pub bits : List ℕ → ℕ → ℕ → List Bool
+bits o w zero = []
+bits o w (suc i) = (bits o w i ++ replicate (span o i) true) ++ replicate (w - span o i) false
+
+abbrev pub padded : List ℕ → List Float → ℕ → Float → ℕ → List Float
+padded o v w fill zero = []
+padded o v w fill (suc i) =
+    (padded o v w fill i ++ piece v (edge o i) (span o i)) ++ replicate (w - span o i) fill
+
+abbrev pub gathered : List ℕ → List Float → ℕ → ℕ → List Float
+gathered o d w zero = []
+gathered o d w (suc i) = gathered o d w i ++ piece d (i * w) (span o i)
+
+abbrev pub ReadError : List ℕ → ℕ → ℕ → List Bool → RaggedError → Type 0
+ReadError o w n m e = InputError o w n e
+    ⊎ ((e ≡ Mask) × Ready o w × (n ≡ rows o * w) × (m ≢ bits o w (rows o)))

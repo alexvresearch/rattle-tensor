@@ -8,6 +8,7 @@ pub use layers::{
     AdamCheckpoint, AdamModel, Epoch, Parameters, conv2d, cross_entropy, dense, flatten, layer_norm, matmul_broadcast, matmul_broadcast_on_tape, matmul_shared, max_pool2d, mean_pool2d, mean_squares, pad, random, softmax,
 };
 pub use optimizers::{descent, descent_in_place, Adam, Momentum};
+pub use ragged::{RaggedBatch, RaggedError};
 pub use shapes::broadcast;
 pub use solving::{
     determinant, determinant_gradient, eigen, eigenvector_gradient, inverse, left_singular_vector_gradient, least_squares, pseudo_inverse, rank, right_singular_vector_gradient, slogdet, solve, svd,

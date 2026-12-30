@@ -1,0 +1,20 @@
+use tensor::{RaggedBatch, Tensor};
+
+fn main() {
+    // Three stores reported two sales, no sales and one refund.
+    let sales = RaggedBatch::new(vec![8.0, 2.0, -1.0], vec![0, 2, 2, 3]).unwrap();
+    assert_eq!(sales.segment_sums(), vec![10.0, 0.0, -1.0]);
+
+    // Keep a mask because a genuine sale could also be zero.
+    let (cells, mask) = sales.pad(2, 0.0).unwrap();
+    let table = Tensor::new(vec![sales.rows(), 2], cells).unwrap();
+    assert_eq!(table.data(), &[8.0, 2.0, 0.0, 0.0, -1.0, 0.0]);
+    assert_eq!(mask, vec![true, true, false, false, true, false]);
+    assert_eq!(sales.unpad(2, table.data(), &mask).unwrap(), vec![8.0, 2.0, -1.0]);
+
+    // A row gradient reaches every sale in that store. Padded cells get no vote.
+    assert_eq!(sales.sum_backward(&[3.0, 4.0, 5.0]).unwrap(), vec![3.0, 3.0, 5.0]);
+    let dense = [3.0, 3.0, 4.0, 4.0, 5.0, 5.0];
+    assert_eq!(sales.pad_backward(2, &dense).unwrap(), vec![3.0, 3.0, 5.0]);
+    println!("Store totals {:?}", sales.segment_sums());
+}

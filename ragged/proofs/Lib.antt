@@ -1,0 +1,245 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.ragged.crate.needs {𝓁} as goal
+use Rattle.ragged.specs as specs
+use Rattle.kernels.specs as kernels
+from Rattle.ragged.specs.Roundtrip use room
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
+from RattleGenerated.Prelude use Some
+from RattleIeee.Float use Float, binary64
+from RattleIeee.Arithmetic use add
+from native.List use
+    get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right,
+    length, length-append, length-drop, length-take_of_le, drop, take, replicate
+from std.Bool use Bool
+from std.List use List, [], ◌++◌, ◌∷◌, append-nil, append_assoc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+pub ruleset default_tactic = (auto)
+
+pub edge-returns : goal.edge-returns-goal
+edge-returns known =
+    let at = known.element-o.is in
+    let same = get_elem?-eq-get_or known.args.o.now 0 (at_bound known.args.o.now known.args.i at) in
+    grind only (same, at)
+
+pub valid-loop-i-preserved : goal.valid-loop-i-preserved-goal
+valid-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let next = known.i.is in
+    record {
+      inside = grind default_tactic;
+      ordered = λ j less.
+        let cases : (j < i) ⊎ (j ≡ i) = omega only (less, next) in
+        elim cases [
+          | inl old ↦ known.loop-i.invariant.ordered j old
+          | inr here ↦ grind default_tactic
+        ];
+    }
+
+pub impl-RaggedBatch-layout-loop-i-preserved : goal.impl-RaggedBatch-layout-loop-i-preserved-goal
+impl-RaggedBatch-layout-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let next = known.i.is in
+    record {
+      inside = grind default_tactic;
+      fits = λ j less.
+        let cases : (j < i) ⊎ (j ≡ i) = omega only (less, next) in
+        elim cases [
+          | inl old ↦ known.loop-i.invariant.fits j old
+          | inr here ↦ grind default_tactic
+        ];
+    }
+
+pub piece-returns-clause-size : goal.piece-returns-clause-size-goal
+piece-returns-clause-size known =
+    let v = known.args.v.now in
+    let start = known.args.start in
+    let n = known.args.n in
+    let rest = length-drop start v in
+    let full = known.requires in
+    let cells : known.split_at-2.result.0.now ≡ specs.piece v start n =
+      known.split_at-2.ensures.front ∙ ap (take n) known.split_at.ensures.rest in
+    ap length cells ∙ length-take_of_le n (drop start v) (omega only (rest, full))
+
+pub read_row-overflow_mul-start : goal.read_row-overflow_mul-start-goal
+read_row-overflow_mul-start known =
+    let bound = room known.args.i known.args.rows known.args.width known.args.n known.requires.row known.requires.fits in
+    let full = known.requires.full in let few = known.ranges.grad-length in omega only (bound, full, few)
+
+pub read_row-piece-requires : goal.read_row-piece-requires-goal
+read_row-piece-requires known =
+    let bound = room known.args.i known.args.rows known.args.width known.args.n known.requires.row known.requires.fits in
+    let full = known.requires.full in let start = known.start.is in omega only (bound, full, start)
+
+pub append-returns : goal.append-returns-goal
+append-returns known =
+    let grown = known.extend_from_slice.ensures.value in
+    grown.2 ∙ ap (λ it. known.args.out.old ++ it) (all_equal same-number _ _ grown.1)
+
+one-more : {A : Type 0} (n : ℕ) (x : A) → replicate n x ++ x ∷ [] ≡ replicate (suc n) x
+unfolding replicate
+one-more zero x = refl
+one-more (suc n) x = ap (λ it. x ∷ it) (one-more n x)
+
+initial : {A : Type 0} (out : List A) (x : A) → out ≡ out ++ replicate 0 x
+unfolding replicate
+initial out x = sym (append-nil out)
+
+pub repeat-loop-k-init : goal.repeat-loop-k-init-goal
+repeat-loop-k-init known = record { inside = omega; filled = initial known.args.out.old known.args.x; }
+
+pub repeat-loop-k-preserved : goal.repeat-loop-k-preserved-goal
+repeat-loop-k-preserved known =
+    let k = known.loop-k.k in
+    let test = known.loop-k-test.is in
+    let next = known.k.is in
+    record {
+      inside = omega only (test, next);
+      filled = known.push.ensures.value ∙ ap (λ it. it ++ known.args.x ∷ []) known.loop-k.invariant.filled
+        ∙ append_assoc known.args.out.old (replicate k known.args.x) (known.args.x ∷ [])
+        ∙ ap (λ it. known.args.out.old ++ it) (one-more k known.args.x)
+        ∙ ap (λ it. known.args.out.old ++ replicate it known.args.x) (sym (next ∙ (let it : k + 1 ≡ suc k = omega in it)));
+    }
+
+pub mark-loop-k-init : goal.mark-loop-k-init-goal
+mark-loop-k-init known = record { inside = omega; filled = initial known.args.out.old known.args.x; }
+
+pub mark-loop-k-preserved : goal.mark-loop-k-preserved-goal
+mark-loop-k-preserved known =
+    let k = known.loop-k.k in
+    let test = known.loop-k-test.is in
+    let next = known.k.is in
+    record {
+      inside = omega only (test, next);
+      filled = known.push.ensures.value ∙ ap (λ it. it ++ known.args.x ∷ []) known.loop-k.invariant.filled
+        ∙ append_assoc known.args.out.old (replicate k known.args.x) (known.args.x ∷ [])
+        ∙ ap (λ it. known.args.out.old ++ it) (one-more k known.args.x)
+        ∙ ap (λ it. known.args.out.old ++ replicate it known.args.x) (sym (next ∙ (let it : k + 1 ≡ suc k = omega in it)));
+    }
+
+same-lists : (a b : List Bool) → length a ≡ length b
+    → ((i : ℕ) → i < length a → get_elem? b i ≡ get_elem? a i) → b ≡ a
+same-lists [] [] long each = refl
+same-lists [] (y ∷ b) long each = absurd (let no : ⊥ = omega only long in no)
+same-lists (x ∷ a) [] long each = absurd (let no : ⊥ = omega only long in no)
+same-lists (x ∷ a) (y ∷ b) long each =
+    let first : Some y ≡ Some x = each 0 omega in
+    let head : y ≡ x = grind only first in
+    ap₂ (λ it rest. it ∷ rest) head
+      (same-lists a b (omega only long) (λ i less. each (suc i) (omega only less)))
+
+pub same-returns : goal.same-returns-goal
+same-returns known _ =
+    let test = known.loop-k-test.is in
+    let end = known.len-3.ensures.value in
+    let equal = known.if-len-len.is in
+    let long = known.len.ensures.value in
+    let long-2 = known.len-2.ensures.value in
+    same-lists known.args.a.now known.args.b.now (omega only (equal, long, long-2))
+      (λ i less. known.loop-k.invariant.equal i (omega only (less, test, end)))
+
+read : (list : List Float) (i : ℕ) (x : Float) → get_elem? list i ≡ Some x → get_or list i kernels.none ≡ x
+read list i x at =
+    let same = get_elem?-eq-get_or list kernels.none (at_bound list i at) in grind only (same, at)
+
+last-item : (list : List Float) (x : Float) (i : ℕ) → i ≡ length list → kernels.item (list ++ [ x ]) i ≡ x
+last-item list x i is =
+    get_or-append_right list [ x ] kernels.none i (omega only is)
+      ∙ ap (λ it. get_or [ x ] it kernels.none) (let it : i - length list ≡ 0 = omega only is in it)
+
+each-next : (gives : ℕ → Float) (i : ℕ) (out : List Float) (x : Float)
+    → kernels.Each gives i out → kernels.number x ≡ gives i → kernels.Each gives (i + 1) (out ++ [ x ])
+each-next gives i out x before now =
+    let long = before.0 in
+    ( length-append out [ x ] ∙ ap (λ it. it + 1) long
+    , λ k less.
+        let cases : (k < i) ⊎ (k ≡ i) = omega only less in
+        elim cases [
+          | inl old ↦ ap kernels.number (get_or-append out [ x ] kernels.none k (omega only (old, long))) ∙ before.1 k old
+          | inr new ↦ ap kernels.number (last-item out x k (omega only (new, long))) ∙ now ∙ ap gives (sym new)
+          ] )
+
+pub total-loop-k-preserved : goal.total-loop-k-preserved-goal
+total-loop-k-preserved known =
+    let k = known.loop-k.k in
+    let v = known.args.v.now in
+    let here = read v k known.element-v.value known.element-v.is in
+    let next : known.k.result ≡ suc k = known.k.is ∙ (let h : k + 1 ≡ suc k = omega in h) in
+    record {
+      inside = grind default_tactic;
+      sum = known.step-sum.ensures.value
+        ∙ ap₂ (add binary64) known.loop-k.invariant.sum (ap kernels.number (sym here))
+        ∙ ap (specs.total v) (sym next);
+    }
+
+pub impl-RaggedBatch-segment_sums-loop-i-preserved : goal.impl-RaggedBatch-segment_sums-loop-i-preserved-goal
+impl-RaggedBatch-segment_sums-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let gives = specs.sum known.args.self.now.offsets known.args.self.now.values in
+    let cell : kernels.number known.total.result ≡ gives i = grind default_tactic in
+    record {
+      inside = grind default_tactic;
+      each = subst (λ n. kernels.Each gives n known.borrow-push.new) (sym known.i.is)
+        (subst (kernels.Each gives (i + 1)) (sym known.push.ensures.value)
+          (each-next gives i known.loop-i.out known.total.result known.loop-i.invariant.each cell));
+    }
+
+pub impl-RaggedBatch-sum_backward-loop-i-preserved : goal.impl-RaggedBatch-sum_backward-loop-i-preserved-goal
+impl-RaggedBatch-sum_backward-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let o = known.args.self.now.offsets in
+    let g = known.args.grad.now in
+    let here = read g i known.element-grad.value known.element-grad.is in
+    let next : known.i.result ≡ suc i = known.i.is ∙ (let h : i + 1 ≡ suc i = omega in h) in
+    record {
+      inside = grind default_tactic;
+      cells = known.repeat.ensures.value ∙ ap₂ (λ a b. a ++ b) known.loop-i.invariant.cells
+        (ap₂ (λ n x. replicate n x) known.range.ensures.size (sym here)) ∙ ap (specs.broadcast o g) (sym next);
+    }
+
+finish : {A : Type 0} {x y z : A} → y ≡ z → x ≡ y → x ≡ z
+finish end start = start ∙ end
+
+pub impl-RaggedBatch-mask-loop-i-preserved : goal.impl-RaggedBatch-mask-loop-i-preserved-goal
+impl-RaggedBatch-mask-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let o = known.args.self.now.offsets in
+    let w = known.args.width in
+    let next : known.i.result ≡ suc i = known.i.is ∙ (let h : i + 1 ≡ suc i = omega in h) in
+    let step = ap (specs.bits o w) (sym next) in
+    record {
+      inside = grind default_tactic;
+      cells = finish step (grind default_tactic);
+    }
+
+pub impl-RaggedBatch-pad-loop-i-preserved : goal.impl-RaggedBatch-pad-loop-i-preserved-goal
+impl-RaggedBatch-pad-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let o = known.args.self.now.offsets in
+    let v = known.args.self.now.values in
+    let w = known.args.width in
+    let x = known.args.fill in
+    let next : known.i.result ≡ suc i = known.i.is ∙ (let h : i + 1 ≡ suc i = omega in h) in
+    let step = ap (specs.padded o v w x) (sym next) in
+    record {
+      inside = grind default_tactic;
+      cells = finish step (grind default_tactic);
+    }
+
+pub impl-RaggedBatch-pad_backward-loop-i-preserved : goal.impl-RaggedBatch-pad_backward-loop-i-preserved-goal
+impl-RaggedBatch-pad_backward-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let o = known.args.self.now.offsets in
+    let g = known.args.grad.now in
+    let w = known.args.width in
+    let next : known.i.result ≡ suc i = known.i.is ∙ (let h : i + 1 ≡ suc i = omega in h) in
+    let step = ap (specs.gathered o g w) (sym next) in
+    record {
+      inside = grind default_tactic;
+      cells = finish step (grind default_tactic);
+    }

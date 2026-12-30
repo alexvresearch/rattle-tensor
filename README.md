@@ -25,6 +25,7 @@ operation is proved as it is added.
 | Task | Call |
 | --- | --- |
 | Make an array and read a cell | `Tensor::new`, `get`, `shape`, `data` |
+| Sum or pad [rows of unequal length](examples/ragged.rt) | [`RaggedBatch`](API.md#ragged-batches-main) (main) |
 | Keep the cells and change the shape | `reshape` |
 | Multiply two matrices | `matmul`, `matmul_on` |
 | Train with broadcast matrix products | [`matmul_broadcast_on_tape`](examples/batch_training.rt) and `Tape::broadcast_to` (main) |
