@@ -1,0 +1,224 @@
+pub mod Sums
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
+from RattleIeee.Arithmetic use add, div, mul, mul_add, sub
+from RattleIeee.Compare use eq, le, lt
+from RattleIeee.Float use Float, binary32, canonicalize, fin, inf, neg
+from Rattle.core.specs.Numbers.Elementary use Near32
+use Rattle.core.specs.Numbers.Elementary as elementary
+use Rattle.core.specs.Numbers.Elementary.Models.Exp as exp_model
+use Rattle.core.specs.Numbers.Elementary.Models.Log as log_model
+use Rattle.core.specs.Numbers.F64 as f64
+use Rattle.core.specs.Numbers.F64.Plain as plain
+from RattleIntegers.Integer use pos
+from native.Bool use eqb
+from native.List use drop, get_or, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+from Rattle.kernels.types use
+    Abs, Add, AtMost, Binary, Div, Equal, Exp, Less, Ln, Max, Min, Mul, Negate, Relu, Sigmoid, Sqrt, Sub, Tanh, Unary,
+    fold-Fold as Fold, Sum, Largest, Smallest
+from Rattle.single_kernels.types use product-Panel as Panel, product-Triple as Triple
+
+-- The same number. Every NaN becomes one NaN.
+abbrev pub number : Float → Float
+number = canonicalize
+
+abbrev pub none : Float
+none = fin false 0 (pos 0)
+
+abbrev pub item : List Float → ℕ → Float
+item list i = get_or list i none
+
+-- The first `n` products `a k * b k`, added in order to `start`. Each step
+-- multiplies and adds with one rounding.
+abbrev pub chain_from : (start : Float) (a b : ℕ → Float) → ℕ → Float
+chain_from start a b zero = start
+chain_from start a b (suc k) = mul_add binary32 (number (a k)) (number (b k)) (chain_from start a b k)
+
+abbrev pub chain : (a b : ℕ → Float) → ℕ → Float
+chain = chain_from none
+
+-- Row `i` of the left table times column `j` of the right one.
+abbrev pub dot : (inner cols : ℕ) (left right : List Float) (i j : ℕ) → ℕ → Float
+dot inner cols left right i j = chain (λ k. item left (i * inner + k)) (λ k. item right (k * cols + j))
+
+-- The same, added to `start`.
+abbrev pub dot_from : (start : Float) (inner cols : ℕ) (left right : List Float) (i j : ℕ) → ℕ → Float
+dot_from start inner cols left right i j = chain_from start (λ k. item left (i * inner + k)) (λ k. item right (k * cols + j))
+
+abbrev pub Product : (rows inner cols : ℕ) (left right out : List Float) → Type 0
+Product rows inner cols left right out =
+    (length out ≡ rows * cols)
+      × ((i j : ℕ) → i < rows → j < cols → number (item out (i * cols + j)) ≡ dot inner cols left right i j inner)
+
+-- A panel holds columns `from` to `from + wide` of a table, `size` places to a row.
+abbrev pub Packed : (size inner cols from wide : ℕ) (right panel : List Float) → Type 0
+Packed size inner cols from wide right panel =
+    (k c : ℕ) → k < inner → c < wide → item panel (k * size + c) ≡ item right (k * cols + (from + c))
+
+-- `size` sums over the first `n` cells of a row and the columns of a panel, added
+-- to the cells of `start`.
+abbrev pub Sums : (size : ℕ) (start row panel : List Float) → ℕ → List Float → Type 0
+Sums size start row panel n sums =
+    (c : ℕ) → c < size → number (item sums c) ≡ chain_from (number (item start c)) (item row) (λ k. item panel (k * size + c)) n
+
+abbrev pub triple : Triple → List Float
+triple it = it.low ++ (it.mid ++ it.high)
+
+-- The cells that are done hold what they had plus their row times their column,
+-- and the ones that wait still have it.
+abbrev pub Filled : (done waits : ℕ → ℕ → Type 0) (rows inner cols : ℕ) (left right old out : List Float) → Type 0
+Filled done waits rows inner cols left right old out =
+    (length out ≡ rows * cols)
+      × ((r c : ℕ) → r < rows → c < cols → done r c
+          → number (item out (r * cols + c)) ≡ dot_from (number (item old (r * cols + c))) inner cols left right r c inner)
+      × ((r c : ℕ) → r < rows → c < cols → waits r c → item out (r * cols + c) ≡ item old (r * cols + c))
+
+-- `wide` columns from `j` on, in the rows before `i`.
+abbrev pub Until : (j wide i : ℕ) → ℕ → ℕ → Type 0
+Until j wide i r c = (j ≤ c) × (c < j + wide) × (r < i)
+
+abbrev pub Beyond : (j wide i : ℕ) → ℕ → ℕ → Type 0
+Beyond j wide i r c = (c < j) ⊎ ((j + wide ≤ c) ⊎ (i ≤ r))
+
+-- Each cell gets its row times its column added to it.
+abbrev pub Added : (rows inner cols : ℕ) (left right old out : List Float) → Type 0
+Added rows inner cols left right old out =
+    (length out ≡ rows * cols)
+      × ((r c : ℕ) → r < rows → c < cols
+          → number (item out (r * cols + c)) ≡ dot_from (number (item old (r * cols + c))) inner cols left right r c inner)
+
+-- Rows `first` to `first + few` of the product of the left table with its axes
+-- exchanged and the right one.
+abbrev pub TurnedRows : (rows inner cols first few : ℕ) (left right out : List Float) → Type 0
+TurnedRows rows inner cols first few left right out =
+    (length out ≡ few * cols)
+      × ((r c : ℕ) → r < few → c < cols
+          → number (item out (r * cols + c)) ≡ chain (λ k. item left (k * rows + (first + r))) (λ k. item right (k * cols + c)) inner)
+
+-- The spans follow one another from `from` to `cols`. Each is one that a panel
+-- can hold.
+abbrev pub Tiled : (from cols : ℕ) → List (ℕ × ℕ) → Type 0
+Tiled from cols [] = from ≡ cols
+Tiled from cols (it ∷ rest) =
+    (it.0 ≡ from) × (from + it.1 ≤ cols) × ((it.1 ≡ 24) ⊎ (it.1 ≤ 8)) × Tiled (from + it.1) cols rest
+
+-- A panel holds the columns of `right` from `from` on.
+abbrev pub Holds : (inner cols from : ℕ) (right : List Float) → Panel → Type 0
+Holds inner cols from right it =
+    ((it.wide ≡ 24) × (length it.cells ≡ inner * 24) × Packed 24 inner cols from 24 right it.cells)
+      ⊎ ((it.wide ≤ 8) × (length it.cells ≡ inner * 8) × Packed 8 inner cols from it.wide right it.cells)
+
+-- The panels hold all columns from `from` on, one after the other.
+abbrev pub Packs : (inner cols : ℕ) (right : List Float) (from : ℕ) → List Panel → Type 0
+Packs inner cols right from [] = from ≡ cols
+Packs inner cols right from (it ∷ rest) =
+    (from + it.wide ≤ cols) × Holds inner cols from right it × Packs inner cols right (from + it.wide) rest
+
+abbrev pub one : Float
+one = fin false 1 (pos 0)
+
+abbrev pub truth : Bool → Float
+truth it = cond it one none
+
+-- One operation on two cells, rounded once. A test gives one or zero.
+abbrev pub apply : Binary → Float → Float → Float
+apply Add a b = add binary32 (number a) (number b)
+apply Sub a b = sub binary32 (number a) (number b)
+apply Mul a b = mul binary32 (number a) (number b)
+apply Div a b = div binary32 (number a) (number b)
+apply Max a b = number (plain.greatest a b)
+apply Min a b = number (plain.least a b)
+apply Less a b = truth (lt a b)
+apply AtMost a b = truth (le a b)
+apply Equal a b = truth (eq a b)
+
+-- What `exp` may give.
+abbrev pub Power : (x result : Float) → Type 0
+Power x result = Near32 (elementary.exp x) result × (f64.NotNan x → number result ≡ f64.narrowed (exp_model.exp64 x))
+
+-- What a function of one cell may give. `Near32` says that it's a float next
+-- to the real value of the function, with no other rounding. `narrowed` rounds
+-- the 64-bit result once more.
+abbrev pub One : Unary → (x result : Float) → Type 0
+One Negate x result = number result ≡ number (neg x)
+One Abs x result = number result ≡ number (f64.abs x)
+One Sqrt x result = number result ≡ plain.sqrt binary32 x
+One Exp x result = Power x result
+One Ln x result = Near32 (elementary.ln x) result × (f64.NotNan x → number result ≡ f64.narrowed (log_model.ln64 x))
+One Tanh x result = Near32 (elementary.tanh x) result × (f64.NotNan x → number result ≡ f64.narrowed (exp_model.tanh x))
+One Sigmoid x result = (e : Float) × Power (neg x) e × (number result ≡ div binary32 one (add binary32 one (number e)))
+One Relu x result = number result ≡ number (cond (lt x none) none x)
+
+abbrev pub Mapped : Unary → (values out : List Float) → Type 0
+Mapped op values out = (length out ≡ length values) × ((i : ℕ) → i < length values → One op (item values i) (item out i))
+
+-- Each of the first `count` cells is what `gives` says for its place.
+abbrev pub Each : (ℕ → Float) → ℕ → List Float → Type 0
+Each gives count out = (length out ≡ count) × ((i : ℕ) → i < count → number (item out i) ≡ gives i)
+
+-- A list that is written over from the front. The first `count` cells are what
+-- `gives` says, and the others are still those of `start`.
+abbrev pub Over : (ℕ → Float) → (start : List Float) → ℕ → List Float → Type 0
+Over gives start count now =
+    (length now ≡ length start)
+      × ((k : ℕ) → k < count → number (item now k) ≡ gives k)
+      × ((k : ℕ) → count ≤ k → item now k ≡ item start k)
+
+abbrev pub zipped : Binary → (a b : List Float) → ℕ → Float
+zipped op a b i = apply op (item a i) (item b i)
+
+abbrev pub scaled : Binary → List Float → Float → ℕ → Float
+scaled op a b i = apply op (item a i) b
+
+-- What a fold of no cells gives.
+abbrev pub first : Fold → Float
+first Sum = none
+first Largest = inf true
+first Smallest = inf false
+
+-- One more cell. `Max` and `Min` ignore a NaN.
+abbrev pub next : Fold → (so_far cell : Float) → Float
+next Sum so_far cell = add binary32 so_far (number cell)
+next Largest so_far cell = number (plain.greatest cell so_far)
+next Smallest so_far cell = number (plain.least cell so_far)
+
+-- Fold each cell into a number, from the first to the last.
+abbrev pub in_order : Fold → Float → List Float → Float
+in_order op so_far [] = so_far
+in_order op so_far (cell ∷ cells) = in_order op (next op so_far cell) cells
+
+-- Every eighth cell from place `c` on, `n` of them, folded in order.
+abbrev pub lane : Fold → List Float → (c n : ℕ) → Float
+lane op values c zero = first op
+lane op values c (suc k) = next op (lane op values c k) (item values (k * 8 + c))
+
+abbrev pub lanes : Fold → List Float → ℕ → List Float
+lanes op values n =
+    lane op values 0 n ∷ lane op values 1 n ∷ lane op values 2 n ∷ lane op values 3 n
+      ∷ lane op values 4 n ∷ lane op values 5 n ∷ lane op values 6 n ∷ lane op values 7 n ∷ []
+
+-- Eight folds that each take every eighth cell, folded in order, and then the
+-- cells after the last full eight.
+abbrev pub total : Fold → List Float → Float
+total op values =
+    in_order op (in_order op (first op) (lanes op values (length values / 8))) (drop (length values / 8 * 8) values)
+
+-- The list of the first `n` values of a function.
+abbrev pub listed : (ℕ → Float) → ℕ → List Float
+listed f zero = []
+listed f (suc n) = listed f n ++ f n ∷ []
+
+-- The fold of an axis with `inner` cells after each of its places. The last
+-- axis is folded in eight lanes, and any other in order.
+abbrev pub along : Fold → (inner : ℕ) → List Float → Float
+along op inner cells = cond (eqb inner 1) (total op cells) (in_order op (first op) cells)
+
+abbrev pub Folded : Fold → (values : List Float) (outer count inner : ℕ) → List Float → Type 0
+Folded op values outer count inner out =
+    (length out ≡ outer * inner)
+      × ((o i : ℕ) → o < outer → i < inner
+          → number (item out (o * inner + i)) ≡ along op inner (listed (λ k. item values ((o * count + k) * inner + i)) count))

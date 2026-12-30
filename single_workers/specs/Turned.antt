@@ -1,0 +1,45 @@
+-- The cells of a table with its axes exchanged.
+use Rattle.single_kernels.specs as specs
+use Rattle.single_workers.specs as stack_specs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from RattleIeee.Float use Float
+from native.List use get_or, get_or-append, get_or-append_right, length, length-append
+from native.Nat use div-add-mod, div-eq_of_lt-le
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, sym
+
+listed-long : (f : ℕ → Float) (n : ℕ) → length (specs.listed f n) ≡ n
+listed-long f zero = refl
+listed-long f (suc n) =
+    let both = length-append (specs.listed f n) (f n ∷ []) in
+    let before = listed-long f n in
+    omega only (both, before)
+
+listed-at : (f : ℕ → Float) (n k : ℕ) → k < n → specs.item (specs.listed f n) k ≡ f k
+listed-at f zero k less = absurd (let no : ⊥ = omega only less in no)
+listed-at f (suc n) k less =
+    let long = listed-long f n in
+    let cases : (k < n) ⊎ (k ≡ n) = omega only less in
+    elim cases [
+    | inl early ↦ get_or-append (specs.listed f n) (f n ∷ []) specs.none k (omega only (early, long)) ∙ listed-at f n k early
+    | inr last ↦
+        get_or-append_right (specs.listed f n) (f n ∷ []) specs.none k (omega only (last, long))
+          ∙ ap (specs.item (f n ∷ [])) (let it : k - length (specs.listed f n) ≡ 0 = omega only (last, long) in it)
+          ∙ ap f (sym last)
+    ]
+
+pub turned-long : (rows inner : ℕ) (left : List Float) → length (stack_specs.turned rows inner left) ≡ rows * inner
+turned-long rows inner left = listed-long (λ at. specs.item left (at % inner * rows + at / inner)) (rows * inner)
+
+pub turned-at : (rows inner : ℕ) (left : List Float) (i k : ℕ) → i * inner + k < rows * inner → k < inner
+    → specs.item (stack_specs.turned rows inner left) (i * inner + k) ≡ specs.item left (k * rows + i)
+turned-at rows inner left i k inside less =
+    let at = i * inner + k in
+    let row : at / inner ≡ i =
+      div-eq_of_lt-le {k = i} inner {m = at} (let it : i * inner ≤ at = omega in it) (let it : at < (i + 1) * inner = omega only less in it) in
+    let whole = div-add-mod at inner in
+    let flat : inner * (at / inner) ≡ i * inner = ap (λ it. inner * it) row ∙ (let it : inner * i ≡ i * inner = grind in it) in
+    let column : at % inner ≡ k = omega only (whole, flat) in
+    listed-at (λ at. specs.item left (at % inner * rows + at / inner)) (rows * inner) at inside
+      ∙ ap (specs.item left) (ap₂ (λ x y. x * rows + y) column row)

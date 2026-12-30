@@ -1,0 +1,68 @@
+from Prim.Native.Nat use ℕ
+from Rattle.arrays.types use Array, Combine, Double, Dtype, F32, F64, Matmul, Operation, Record, Single
+from Rattle.kernels.types use Binary, Unary, fold-Fold as Fold
+from Rattle.singles.types use Single as Narrow
+from Rattle.tensors.types use Tensor
+use Rattle.kernels.specs as kernel_specs
+use Rattle.single_kernels.specs as single_kernel_specs
+use Rattle.singles.specs as single_specs
+use Rattle.tensors.specs as tensor_specs
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub dtype : Array → Dtype
+dtype (Single _) = F32
+dtype (Double _) = F64
+
+abbrev pub shape : Array → List ℕ
+shape (Single it) = it.shape
+shape (Double it) = it.shape
+
+abbrev pub single : Narrow → Array
+single it = Single it
+
+abbrev pub double : Tensor → Array
+double it = Double it
+
+-- Both types are the same, and a tape only has 64-bit floats.
+abbrev pub supported : Operation → (left right : Dtype) → Bool
+supported Record F32 _ = false
+supported _ F32 F32 = true
+supported _ F64 F64 = true
+supported _ _ _ = false
+
+abbrev pub InSingle : Array → Narrow → Type 0
+InSingle (Single it) out = out ≡ it
+InSingle (Double it) out = (out.shape ≡ it.shape) × single_specs.Narrowed it.values out.values
+
+abbrev pub InDouble : Array → Tensor → Type 0
+InDouble (Single it) out = (out.shape ≡ it.shape) × single_specs.Widened it.values out.values
+InDouble (Double it) out = out ≡ it
+
+-- The result has the type of both arrays, and is what that type's `matmul` gives.
+abbrev pub Multiplied : (a b out : Array) → Type 0
+Multiplied (Single a) (Single b) (Single out) =
+    (rows : ℕ) × (inner : ℕ) × (cols : ℕ)
+      × (a.shape ≡ rows ∷ inner ∷ []) × (b.shape ≡ inner ∷ cols ∷ []) × (out.shape ≡ rows ∷ cols ∷ [])
+      × single_kernel_specs.Product rows inner cols a.values b.values out.values
+Multiplied (Double a) (Double b) (Double out) =
+    (rows : ℕ) × (inner : ℕ) × (cols : ℕ)
+      × (a.shape ≡ rows ∷ inner ∷ []) × (b.shape ≡ inner ∷ cols ∷ []) × (out.shape ≡ rows ∷ cols ∷ [])
+      × kernel_specs.Product rows inner cols a.values b.values out.values
+Multiplied _ _ _ = ⊥
+
+abbrev pub Combined : Binary → (a b out : Array) → Type 0
+Combined op (Single a) (Single b) (Single out) = single_specs.Combined op a.shape a.values b.shape b.values out.shape out.values
+Combined op (Double a) (Double b) (Double out) = tensor_specs.Combined op a.shape a.values b.shape b.values out.shape out.values
+Combined _ _ _ _ = ⊥
+
+abbrev pub Mapped : Unary → (a out : Array) → Type 0
+Mapped op (Single a) (Single out) = (out.shape ≡ a.shape) × single_kernel_specs.Mapped op a.values out.values
+Mapped op (Double a) (Double out) = (out.shape ≡ a.shape) × kernel_specs.Mapped op a.values out.values
+Mapped _ _ _ = ⊥
+
+abbrev pub Folded : Fold → (axis : ℕ) → (a out : Array) → Type 0
+Folded op axis (Single a) (Single out) = single_specs.Folded op axis a.shape a.values out.shape out.values
+Folded op axis (Double a) (Double out) = tensor_specs.Folded op axis a.shape a.values out.shape out.values
+Folded _ _ _ _ = ⊥

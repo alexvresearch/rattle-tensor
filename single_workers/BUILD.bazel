@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "single_workers",
+    const_eval = True,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//single_kernels:single_kernels",
+        "//kernels:kernels",
+        "//pieces",
+        "@rattle//library/std",
+    ],
+)

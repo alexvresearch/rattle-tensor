@@ -1,0 +1,267 @@
+//! Loops over row-major tables of 32-bit floats.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod fold;
+mod product;
+
+pub use fold::{fold, line};
+pub use product::{Panel, cuts, fill, matmul, panel, turned_rows};
+use kernels::{Binary, Unary};
+use std::num::MaybeNan;
+
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌ };
+ghost { from native.List use length };
+ghost { from Rattle.kernels.types use Max, Min };
+ghost { use Rattle.core.specs.Numbers.F64 as f64 };
+ghost { from std.Bool use false };
+ghost { from std.Logic use ◌⊎◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// A plain float with the same value. Which NaN it gives isn't promised.
+#[inline(always)]
+fn plain(value: MaybeNan<f32>) -> f32
+    ensures { specs.number result ≡ value }
+{
+    f32::from_bits(value.to_bits())
+}
+
+#[inline(always)]
+pub fn apply(op: Binary, a: f32, b: f32) -> f32
+    ensures { specs.number result ≡ specs.apply op a b }
+{
+    match op {
+        Binary::Add => plain(MaybeNan::<f32>::new(a) + MaybeNan::<f32>::new(b)),
+        Binary::Sub => plain(MaybeNan::<f32>::new(a) - MaybeNan::<f32>::new(b)),
+        Binary::Mul => plain(MaybeNan::<f32>::new(a) * MaybeNan::<f32>::new(b)),
+        Binary::Div => plain(MaybeNan::<f32>::new(a) / MaybeNan::<f32>::new(b)),
+        Binary::Max => a.max(b),
+        Binary::Min => a.min(b),
+        Binary::Less => truth(a < b),
+        Binary::AtMost => truth(a <= b),
+        Binary::Equal => truth(a == b),
+    }
+}
+
+/// One for true and zero for false.
+#[inline(always)]
+fn truth(it: bool) -> f32
+    ensures { specs.number result ≡ specs.truth it }
+{
+    if it { 1.0 } else { 0.0 }
+}
+
+#[inline(always)]
+fn apply_one(op: Unary, x: f32) -> f32
+    ensures { specs.One op x result }
+{
+    match op {
+        Unary::Negate => -x,
+        Unary::Abs => x.abs(),
+        Unary::Sqrt => plain(MaybeNan::<f32>::new(x).sqrt()),
+        Unary::Exp => x.exp(),
+        Unary::Ln => x.ln(),
+        Unary::Tanh => x.tanh(),
+        Unary::Sigmoid => plain(MaybeNan::<f32>::new(1.0) / (MaybeNan::<f32>::new(1.0) + MaybeNan::<f32>::new((-x).exp()))),
+        Unary::Relu => if x < 0.0 { 0.0 } else { x },
+    }
+}
+
+/// Combine the cells at each place of two equally long lists.
+pub fn zip(op: Binary, a: &[f32], b: &[f32]) -> Vec<f32>
+    requires paired { length a.now ≡ length b.now }
+    ensures { specs.Each (specs.zipped op a.now b.now) (length a.now) result }
+{
+    // With the operation known, each loop only does that one.
+    match op {
+        Binary::Add => zip_loop(Binary::Add, a, b),
+        Binary::Sub => zip_loop(Binary::Sub, a, b),
+        Binary::Mul => zip_loop(Binary::Mul, a, b),
+        Binary::Div => zip_loop(Binary::Div, a, b),
+        Binary::Max => zip_loop(Binary::Max, a, b),
+        Binary::Min => zip_loop(Binary::Min, a, b),
+        Binary::Less => zip_loop(Binary::Less, a, b),
+        Binary::AtMost => zip_loop(Binary::AtMost, a, b),
+        Binary::Equal => zip_loop(Binary::Equal, a, b),
+    }
+}
+
+#[inline(always)]
+fn zip_loop(op: Binary, a: &[f32], b: &[f32]) -> Vec<f32>
+    requires paired { length a.now ≡ length b.now }
+    ensures { specs.Each (specs.zipped op a.now b.now) (length a.now) result }
+{
+    let mut out = Vec::with_capacity(a.len());
+    let mut i = 0usize;
+    while i < a.len() {
+        out.push(apply(op, a[i], b[i]));
+        i += 1;
+    }
+    out
+}
+
+/// Combine every cell with one number on the right.
+pub fn scale(op: Binary, a: &[f32], b: f32) -> Vec<f32>
+    ensures { specs.Each (specs.scaled op a.now b) (length a.now) result }
+{
+    // With the operation known, each loop only does that one.
+    match op {
+        Binary::Add => scale_loop(Binary::Add, a, b),
+        Binary::Sub => scale_loop(Binary::Sub, a, b),
+        Binary::Mul => scale_loop(Binary::Mul, a, b),
+        Binary::Div => scale_loop(Binary::Div, a, b),
+        Binary::Max => bound(Binary::Max, a, b),
+        Binary::Min => bound(Binary::Min, a, b),
+        Binary::Less => scale_loop(Binary::Less, a, b),
+        Binary::AtMost => scale_loop(Binary::AtMost, a, b),
+        Binary::Equal => scale_loop(Binary::Equal, a, b),
+    }
+}
+
+#[inline(always)]
+fn scale_loop(op: Binary, a: &[f32], b: f32) -> Vec<f32>
+    ensures { specs.Each (specs.scaled op a.now b) (length a.now) result }
+{
+    let mut out = Vec::with_capacity(a.len());
+    let mut i = 0usize;
+    while i < a.len() {
+        out.push(apply(op, a[i], b));
+        i += 1;
+    }
+    out
+}
+
+/// `scale_loop` for `Max` and `Min`. It looks once whether the number is a NaN,
+/// and not at each cell.
+#[inline(always)]
+fn bound(op: Binary, a: &[f32], b: f32) -> Vec<f32>
+    requires op { (op ≡ Max) ⊎ (op ≡ Min) }
+    ensures { specs.Each (specs.scaled op a.now b) (length a.now) result }
+{
+    if b.is_nan() { return a.to_vec(); }
+    let mut out = Vec::with_capacity(a.len());
+    let mut i = 0usize;
+    while i < a.len() {
+        out.push(nearer(op, a[i], b));
+        i += 1;
+    }
+    out
+}
+
+/// `Max` or `Min` of a cell and a number that isn't a NaN. The test fails for a
+/// cell that is one.
+#[inline(always)]
+fn nearer(op: Binary, a: f32, b: f32) -> f32
+    requires op { (op ≡ Max) ⊎ (op ≡ Min) }
+    requires number { f64.is_nan b ≡ false }
+    ensures { specs.number result ≡ specs.apply op a b }
+{
+    match op {
+        Binary::Max => if a > b { a } else { b },
+        _ => if a < b { a } else { b },
+    }
+}
+
+/// `zip`, written over the left cells.
+pub fn zip_in(op: Binary, a: &mut [f32], b: &[f32])
+    requires paired { length a.old ≡ length b.now }
+    ensures { specs.Each (specs.zipped op a.old b.now) (length a.old) a.new }
+{
+    // With the operation known, each loop only does that one.
+    match op {
+        Binary::Add => zip_in_loop(Binary::Add, a, b),
+        Binary::Sub => zip_in_loop(Binary::Sub, a, b),
+        Binary::Mul => zip_in_loop(Binary::Mul, a, b),
+        Binary::Div => zip_in_loop(Binary::Div, a, b),
+        Binary::Max => zip_in_loop(Binary::Max, a, b),
+        Binary::Min => zip_in_loop(Binary::Min, a, b),
+        Binary::Less => zip_in_loop(Binary::Less, a, b),
+        Binary::AtMost => zip_in_loop(Binary::AtMost, a, b),
+        Binary::Equal => zip_in_loop(Binary::Equal, a, b),
+    }
+}
+
+#[inline(always)]
+fn zip_in_loop(op: Binary, a: &mut [f32], b: &[f32])
+    requires paired { length a.old ≡ length b.now }
+    ensures { specs.Each (specs.zipped op a.old b.now) (length a.old) a.new }
+{
+    let mut i = 0usize;
+    while i < a.len() {
+        a[i] = apply(op, a[i], b[i]);
+        i += 1;
+    }
+}
+
+/// `scale`, written over the cells.
+pub fn scale_in(op: Binary, a: &mut [f32], b: f32)
+    ensures { specs.Each (specs.scaled op a.old b) (length a.old) a.new }
+{
+    // With the operation known, each loop only does that one.
+    match op {
+        Binary::Add => scale_in_loop(Binary::Add, a, b),
+        Binary::Sub => scale_in_loop(Binary::Sub, a, b),
+        Binary::Mul => scale_in_loop(Binary::Mul, a, b),
+        Binary::Div => scale_in_loop(Binary::Div, a, b),
+        Binary::Max => bound_in(Binary::Max, a, b),
+        Binary::Min => bound_in(Binary::Min, a, b),
+        Binary::Less => scale_in_loop(Binary::Less, a, b),
+        Binary::AtMost => scale_in_loop(Binary::AtMost, a, b),
+        Binary::Equal => scale_in_loop(Binary::Equal, a, b),
+    }
+}
+
+#[inline(always)]
+fn scale_in_loop(op: Binary, a: &mut [f32], b: f32)
+    ensures { specs.Each (specs.scaled op a.old b) (length a.old) a.new }
+{
+    let mut i = 0usize;
+    while i < a.len() {
+        a[i] = apply(op, a[i], b);
+        i += 1;
+    }
+}
+
+/// `bound`, written over the cells.
+#[inline(always)]
+fn bound_in(op: Binary, a: &mut [f32], b: f32)
+    requires op { (op ≡ Max) ⊎ (op ≡ Min) }
+    ensures { specs.Each (specs.scaled op a.old b) (length a.old) a.new }
+{
+    if b.is_nan() { return; }
+    let mut i = 0usize;
+    while i < a.len() {
+        a[i] = nearer(op, a[i], b);
+        i += 1;
+    }
+}
+
+/// A function of each cell.
+pub fn map(op: Unary, a: &[f32]) -> Vec<f32>
+    ensures { specs.Mapped op a.now result }
+{
+    match op {
+        Unary::Negate => map_loop(Unary::Negate, a),
+        Unary::Abs => map_loop(Unary::Abs, a),
+        Unary::Sqrt => map_loop(Unary::Sqrt, a),
+        Unary::Exp => map_loop(Unary::Exp, a),
+        Unary::Ln => map_loop(Unary::Ln, a),
+        Unary::Tanh => map_loop(Unary::Tanh, a),
+        Unary::Sigmoid => map_loop(Unary::Sigmoid, a),
+        Unary::Relu => map_loop(Unary::Relu, a),
+    }
+}
+
+#[inline(always)]
+fn map_loop(op: Unary, a: &[f32]) -> Vec<f32>
+    ensures { specs.Mapped op a.now result }
+{
+    let mut out = Vec::with_capacity(a.len());
+    let mut i = 0usize;
+    while i < a.len() {
+        out.push(apply_one(op, a[i]));
+        i += 1;
+    }
+    out
+}

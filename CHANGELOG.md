@@ -7,6 +7,9 @@
 - Training with images takes [less time on one thread](README.md#speed). For 16 images of 16 x 32 x 32,
   convolution with its gradients takes 16% less, max pooling 48% and mean pooling 72%. The results
   are the same.
+- [`Single`](API.md#32-bit-floats-main) holds 32-bit floats, with products, broadcasting, folds, slices, windows
+  and joins. Products and additions take [about half the time](API.md#32-bit-floats-main) of 64 bits. `Array` is for
+  data whose type is known only at run time, and never mixes two types. Gradients still need 64 bits.
 - [`Backend`](API.md#backends-main) picks the kernels for a product or a fold: `Avx2`, or `Scalar` with
   one number at a time. Both are proved to give the same numbers, and other names are refused.
 - `turned_matmul_on` multiplies a matrix with its axes exchanged by another, without a copy.

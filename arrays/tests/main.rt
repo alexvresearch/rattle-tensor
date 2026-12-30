@@ -1,0 +1,51 @@
+//! Every pair of types with every operation, against the table in the API reference.
+
+use arrays::{Array, Dtype, Operation, supports};
+use kernels::{Binary, Fold, Unary};
+use singles::Single;
+use tapes::Tape;
+use tensors::{Error, Tensor};
+
+fn made(dtype: Dtype) -> Array {
+    let wide = Tensor::new(vec![2, 2], vec![0.1, -2.0, 3.5, 1e-3]).unwrap();
+    match dtype {
+        Dtype::F32 => Array::Single(Single::from_tensor(&wide)),
+        Dtype::F64 => Array::Double(wide),
+    }
+}
+
+fn main() {
+    for left in [Dtype::F32, Dtype::F64] {
+        for right in [Dtype::F32, Dtype::F64] {
+            let (a, b) = (made(left), made(right));
+            assert_eq!((a.dtype(), b.dtype()), (left, right));
+            for (operation, result) in [(Operation::Matmul, a.matmul(&b)), (Operation::Combine, a.combine(Binary::Sub, &b))] {
+                match result {
+                    Ok(out) => {
+                        assert!(supports(operation, left, right));
+                        assert_eq!(out.dtype(), left);
+                    }
+                    Err(error) => {
+                        assert!(!supports(operation, left, right));
+                        assert_eq!(error, Error::Mismatch);
+                    }
+                }
+            }
+        }
+        let a = made(left);
+        assert_eq!(a.map(Unary::Exp).dtype(), left);
+        assert_eq!(a.fold(Fold::Sum, 1).unwrap().shape(), &[2, 1][..]);
+        assert_eq!(a.fold(Fold::Sum, 2).unwrap_err(), Error::Mismatch);
+        let mut tape = Tape::new();
+        let first = tape.input(Tensor::new(vec![1], vec![7.0]).unwrap());
+        let recorded = a.record(&mut tape);
+        assert_eq!(recorded.is_ok(), supports(Operation::Record, Dtype::F64, left));
+        // A refused array leaves no entry behind.
+        let next = tape.input(Tensor::new(vec![1], vec![8.0]).unwrap());
+        assert_eq!(next, first + if recorded.is_ok() { 2 } else { 1 });
+    }
+    let narrow = made(Dtype::F64).to_single();
+    assert_eq!(narrow.data()[0].to_bits(), 0.1f32.to_bits());
+    assert_eq!(Array::Single(narrow).to_double().unwrap().data()[0], f64::from(0.1f32));
+    println!("ok arrays");
+}

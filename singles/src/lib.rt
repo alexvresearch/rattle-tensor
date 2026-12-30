@@ -1,0 +1,718 @@
+//! Arrays of 32-bit floats with any number of axes, stored in row-major order.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use std::num::MaybeNan;
+use std::num::casts::FloatCast;
+
+pub use kernels::{Binary, Fold, Unary};
+pub use tensors::Error;
+use tensors::Tensor;
+
+ghost { use Rattle.shapes.specs as shape_specs };
+ghost { use Rattle.single_kernels.specs as kernel_specs };
+ghost { use Rattle.kernels.types as kernel_types };
+ghost { use Rattle.singles.specs as specs };
+ghost { use Rattle.singles.types as types };
+ghost { use Rattle.tensors.types as tensor_types };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌ };
+ghost { from RattleIeee.Convert use of_int };
+ghost { from RattleIeee.Float use Float, binary32 };
+ghost { from RattleIntegers.Integer use pos };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from native.List use get_elem?, length, set };
+ghost { from std.Bool use false, true };
+ghost { from std.List use List, [], ◌∷◌ };
+ghost { from std.Path use ◌≡◌ };
+
+#[derive(Clone, Debug, Drop, PartialEq)]
+pub struct Single {
+    shape: Vec<usize>,
+    values: Vec<f32>,
+    ghost full: { shape_specs.cells shape ≡ length values },
+}
+
+/// A read-only window on borrowed cells. Only the shape and strides are owned.
+#[derive(Drop)]
+pub struct View<'a> {
+    values: &'a [f32],
+    shape: Vec<usize>,
+    steps: Vec<usize>,
+    start: usize,
+    ghost paired: { length steps ≡ length shape },
+    ghost inside: {
+        (index : _) → shape_specs.Inside shape index
+          → start + shape_specs.offset index steps < length values.now
+    },
+}
+
+impl<'a> View<'a> {
+    pub fn shape(&self) -> &[usize]
+        ensures { result.now ≡ self.now.shape }
+    { &self.shape }
+
+    /// Read the original cell without packing the view.
+    pub fn get(&self, index: &[usize]) -> Option<f32>
+        ensures value {
+            (it : _) → result ≡ Some it
+              → get_elem? self.now.values.now (self.now.start + shape_specs.offset index.now self.now.steps) ≡ Some it
+        }
+        ensures told { elim result [ None ↦ (shape_specs.Inside self.now.shape index.now → ⊥) | Some _ ↦ shape_specs.Inside self.now.shape index.now ] }
+    {
+        if !contains(&self.shape, index) { return None; }
+        let at = position(index, &self.steps, self.start, self.values.len());
+        Some(self.values[at])
+    }
+
+    /// Copy the selected cells into a row-major tensor.
+    pub fn materialize(&self) -> Single
+        ensures shape { result.shape ≡ self.now.shape }
+        ensures cells {
+            (index : _) → shape_specs.Inside self.now.shape index
+              → kernel_specs.item result.values (shape_specs.place self.now.shape index)
+                ≡ kernel_specs.item self.now.values.now (self.now.start + shape_specs.offset index self.now.steps)
+        }
+    {
+        let values = single_stretching::gather(self.values, &self.shape, &self.steps, self.start);
+        Single { shape: self.shape.to_vec(), values }
+    }
+
+    /// Refuse the copy before allocating cells if it would exceed `limit`.
+    pub fn materialize_up_to(&self, limit: usize) -> Result<Single, Error>
+        ensures shape { (it : _) → result ≡ Ok it → it.shape ≡ self.now.shape }
+        ensures cells {
+            (it : _) → result ≡ Ok it → (index : _) → shape_specs.Inside self.now.shape index
+              → kernel_specs.item it.values (shape_specs.place self.now.shape index)
+                ≡ kernel_specs.item self.now.values.now (self.now.start + shape_specs.offset index self.now.steps)
+        }
+        ensures told { specs.Told (specs.Unpacked self.now.shape limit) result }
+    {
+        let Some(count) = shapes::count(&self.shape) else { return Err(Error::Shape); };
+        if count > limit { return Err(Error::Shape); }
+        Ok(self.materialize())
+    }
+}
+
+fn layout<'a>(values: &'a [f32], shape: &[usize], steps: &[usize], start: usize) -> View<'a>
+    requires paired { length steps.now ≡ length shape.now }
+    requires inside {
+        (index : _) → shape_specs.Inside shape.now index → start + shape_specs.offset index steps.now < length values.now
+    }
+    ensures source { result.values.now ≡ values.now }
+    ensures shape { result.shape ≡ shape.now }
+    ensures steps { result.steps ≡ steps.now }
+    ensures start { result.start ≡ start }
+{
+    View { values, shape: shape.to_vec(), steps: steps.to_vec(), start }
+}
+
+fn contains(shape: &[usize], index: &[usize]) -> bool
+    ensures value { result ≡ true → shape_specs.Inside shape.now index.now }
+    ensures told { result ≡ false → shape_specs.Inside shape.now index.now → ⊥ }
+{
+    if index.len() != shape.len() { return false; }
+    let mut k = 0usize;
+    while k < shape.len() {
+        if index[k] >= shape[k] { return false; }
+        k += 1;
+    }
+    true
+}
+
+fn position(index: &[usize], steps: &[usize], start: usize, end: usize) -> usize
+    requires paired { length index.now ≡ length steps.now }
+    requires bound { start + shape_specs.offset index.now steps.now < end }
+    ensures { result ≡ start + shape_specs.offset index.now steps.now }
+{
+    let mut at = start;
+    let mut k = 0usize;
+    while k < index.len() {
+        at += index[k] * steps[k];
+        k += 1;
+    }
+    at
+}
+
+// Workers index a single block in usize even for a zero batch. Only the
+// entire output must also fit the signed byte range of one f32 buffer.
+fn product_fits(count: usize, rows: usize, cols: usize) -> bool
+    ensures yes { result ≡ true → specs.ProductFits count (rows * cols) }
+    ensures no { result ≡ false → specs.ProductFits count (rows * cols) → ⊥ }
+{
+    let Some(block) = rows.checked_mul(cols) else { return false; };
+    let Some(total) = count.checked_mul(block) else { return false; };
+    total < 1152921504606846976usize
+}
+
+impl Single {
+    pub fn new(shape: Vec<usize>, values: Vec<f32>) -> Result<Self, Error>
+        ensures kept { (it : _) → result ≡ Ok it → (it.shape ≡ «shape») × (it.values ≡ «values») }
+        ensures told { specs.Told (specs.Unmade «shape» (length «values»)) result }
+    {
+        let Some(cells) = shapes::count(&shape) else { return Err(Error::Shape); };
+        if cells != values.len() { return Err(Error::Shape); }
+        Ok(Self { shape, values })
+    }
+
+    /// Round each cell to the nearest 32-bit float, or the even one of two that are
+    /// equally near. A cell that is too large becomes infinite.
+    pub fn from_tensor(from: &Tensor) -> Self
+        ensures shape { result.shape ≡ from.now.shape }
+        ensures cells { specs.Narrowed from.now.values result.values }
+    {
+        let from_cells = from.data();
+        let mut values = Vec::with_capacity(from_cells.len());
+        let mut i = 0usize;
+        while i < from_cells.len() {
+            values.push(FloatCast::cast(from_cells[i]));
+            i += 1;
+        }
+        Self { shape: from.shape().to_vec(), values }
+    }
+
+    /// The same, but `Error::NonFinite` if a cell of the result would be infinite
+    /// or NaN.
+    pub fn from_finite(from: &Tensor) -> Result<Self, Error>
+        ensures made {
+            (it : _) → result ≡ Ok it
+              → (it.shape ≡ from.now.shape) × specs.Narrowed from.now.values it.values × specs.AllFinite it.values
+        }
+        ensures told {
+            (error : _) → result ≡ Err error → (error ≡ tensor_types.NonFinite)
+              × ((out : _) → specs.Narrowed from.now.values out → specs.AllFinite out → ⊥)
+        }
+    {
+        let made = Single::from_tensor(from);
+        let mut i = 0usize;
+        while i < made.values.len() {
+            if !made.values[i].is_finite() { return Err(Error::NonFinite); }
+            i += 1;
+        }
+        Ok(made)
+    }
+
+    /// The same numbers in 64 bits. Every 32-bit float has an equal 64-bit one, so
+    /// nothing is lost. `Error::Shape` if the lengths of the axes before a zero
+    /// multiply to more than `usize` holds.
+    pub fn to_tensor(&self) -> Result<Tensor, Error>
+        ensures made {
+            (it : _) → result ≡ Ok it → (it.shape ≡ self.now.shape) × specs.Widened self.now.values it.values
+        }
+        ensures told { specs.Told (specs.Unmade self.now.shape (length self.now.values)) result }
+    {
+        let mut values = Vec::with_capacity(self.values.len());
+        let mut i = 0usize;
+        while i < self.values.len() {
+            values.push(FloatCast::cast(self.values[i]));
+            i += 1;
+        }
+        Tensor::new(self.shape.to_vec(), values)
+    }
+
+    pub fn shape(&self) -> &[usize]
+        ensures { result.now ≡ self.now.shape }
+    { &self.shape }
+
+    /// Whether both arrays have the same shape.
+    pub fn same_shape(&self, other: &Self) -> bool
+        ensures value { result ≡ true → other.now.shape ≡ self.now.shape }
+        ensures told { result ≡ false → other.now.shape ≡ self.now.shape → ⊥ }
+    { same(&self.shape, &other.shape) }
+
+    /// The cells in row-major order.
+    pub fn data(&self) -> &[f32]
+        ensures { result.now ≡ self.now.values }
+    { &self.values }
+
+    /// The cells in row-major order, to change.
+    pub fn data_mut(&mut self) -> &mut [f32]
+        ensures before { result.old ≡ self.old.values }
+        ensures after { self.new.values ≡ result.new }
+        ensures shape { self.new.shape ≡ self.old.shape }
+    { &mut self.values }
+
+    /// The cell at an index, or none outside the shape.
+    pub fn get(&self, index: &[usize]) -> Option<f32>
+        ensures value { (it : _) → result ≡ Some it → get_elem? self.now.values (shape_specs.place self.now.shape index.now) ≡ Some it }
+        ensures told { elim result [ None ↦ (shape_specs.Inside self.now.shape index.now → ⊥) | Some _ ↦ shape_specs.Inside self.now.shape index.now ] }
+    {
+        let Some(at) = shapes::place(&self.shape, index) else { return None; };
+        Some(self.values[at])
+    }
+
+    /// The same cells in another shape.
+    pub fn reshape(self, shape: Vec<usize>) -> Result<Self, Error>
+        ensures kept { (it : _) → result ≡ Ok it → (it.shape ≡ «shape») × (it.values ≡ self.values) }
+        ensures told { specs.Told (specs.Unmade «shape» (length self.values)) result }
+    {
+        Single::new(shape, self.values)
+    }
+
+    /// The product of two matrices.
+    pub fn matmul(&self, other: &Single) -> Result<Self, Error>
+        ensures product {
+            (it : _) → result ≡ Ok it
+              → (rows : ℕ) × (inner : ℕ) × (cols : ℕ)
+                × (self.now.shape ≡ rows ∷ inner ∷ []) × (other.now.shape ≡ inner ∷ cols ∷ []) × (it.shape ≡ rows ∷ cols ∷ [])
+                × kernel_specs.Product rows inner cols self.now.values other.now.values it.values
+        }
+        ensures told { specs.Told (specs.Unmultiplied self.now.shape other.now.shape) result }
+    { self.matmul_on(other, 1) }
+
+    /// The same product on up to `threads` threads.
+    pub fn matmul_on(&self, other: &Single, threads: usize) -> Result<Self, Error>
+        ensures product {
+            (it : _) → result ≡ Ok it
+              → (rows : ℕ) × (inner : ℕ) × (cols : ℕ)
+                × (self.now.shape ≡ rows ∷ inner ∷ []) × (other.now.shape ≡ inner ∷ cols ∷ []) × (it.shape ≡ rows ∷ cols ∷ [])
+                × kernel_specs.Product rows inner cols self.now.values other.now.values it.values
+        }
+        ensures told { specs.Told (specs.Unmultiplied self.now.shape other.now.shape) result }
+    {
+        if self.shape.len() != 2 || other.shape.len() != 2 { return Err(Error::Mismatch); }
+        let rows = self.shape[0];
+        let inner = self.shape[1];
+        let cols = other.shape[1];
+        if other.shape[0] != inner { return Err(Error::Mismatch); }
+        if !product_fits(1, rows, cols) { return Err(Error::Shape); }
+        let values = single_workers::matmul(&self.values, &other.values, rows, inner, cols, threads);
+        let mut shape = Vec::new();
+        shape.push(rows);
+        shape.push(cols);
+        Ok(Self { shape, values })
+    }
+
+    /// The matrix product of this matrix, with its axes exchanged, and `other`. It
+    /// gives the same as `swap_axes(0, 1)` and then `matmul_on`, without a copy of
+    /// the matrix.
+    pub fn turned_matmul_on(&self, other: &Single, threads: usize) -> Result<Self, Error>
+        ensures product {
+            (it : _) → result ≡ Ok it
+              → (turned : List ℕ) × (cells : List Float) × specs.Swapped 0 1 self.now.shape self.now.values turned cells
+                × (rows : ℕ) × (inner : ℕ) × (cols : ℕ)
+                × (turned ≡ rows ∷ inner ∷ []) × (other.now.shape ≡ inner ∷ cols ∷ []) × (it.shape ≡ rows ∷ cols ∷ [])
+                × kernel_specs.Product rows inner cols cells other.now.values it.values
+        }
+        ensures told {
+            specs.Told (specs.After (specs.Unswapped 0 1 self.now.shape) (specs.Unmultiplied (shape_specs.swap self.now.shape 0 1) other.now.shape)) result
+        }
+    {
+        if self.shape.len() < 2 { return Err(Error::Mismatch); }
+        if shapes::strides(&self.shape).is_none() { return Err(Error::Shape); }
+        if self.shape.len() != 2 || other.shape.len() != 2 { return Err(Error::Mismatch); }
+        let inner = self.shape[0];
+        let rows = self.shape[1];
+        let cols = other.shape[1];
+        if other.shape[0] != inner { return Err(Error::Mismatch); }
+        if !product_fits(1, rows, cols) { return Err(Error::Shape); }
+        let values = single_workers::turned_matmul(&self.values, &other.values, rows, inner, cols, threads);
+        let mut shape = Vec::new();
+        shape.push(rows);
+        shape.push(cols);
+        Ok(Self { shape, values })
+    }
+
+    /// The product of each two matrices at the same place. The last two axes are
+    /// the matrices, and the axes before them must be the same in both arrays.
+    pub fn matmul_each(&self, other: &Single, threads: usize) -> Result<Self, Error>
+        ensures products {
+            (it : _) → result ≡ Ok it
+              → specs.Products self.now.shape self.now.values other.now.shape other.now.values it.shape it.values
+        }
+        ensures told { specs.Told (specs.UnmultipliedEach self.now.shape other.now.shape) result }
+    {
+        let rank = self.shape.len();
+        if rank < 2 || other.shape.len() != rank { return Err(Error::Mismatch); }
+        let (front, last) = self.shape.split_at(rank - 2);
+        let (others, end) = other.shape.split_at(rank - 2);
+        if !same(front, others) { return Err(Error::Mismatch); }
+        let rows = last[0];
+        let inner = last[1];
+        let cols = end[1];
+        if end[0] != inner { return Err(Error::Mismatch); }
+        let Some(count) = shapes::count(front) else { return Err(Error::Shape); };
+        if !product_fits(count, rows, cols) { return Err(Error::Shape); }
+        let values = single_workers::stack(&self.values, &other.values, count, rows, inner, cols, threads);
+        let mut shape = front.to_vec();
+        shape.push(rows);
+        shape.push(cols);
+        Ok(Self { shape, values })
+    }
+
+    /// One operation on each pair of cells. The shapes broadcast as in NumPy:
+    /// axes are matched from the last one, and an axis of length one is repeated.
+    pub fn combine(&self, op: Binary, other: &Single) -> Result<Self, Error>
+        ensures combined {
+            (it : _) → result ≡ Ok it
+              → specs.Combined op self.now.shape self.now.values other.now.shape other.now.values it.shape it.values
+        }
+        ensures told { specs.Told (specs.Uncombined self.now.shape other.now.shape) result }
+    {
+        let Some(shape) = shapes::broadcast(&self.shape, &other.shape) else { return Err(Error::Mismatch); };
+        if shapes::count(&shape).is_none() { return Err(Error::Shape); }
+        let values = zip_wide(op, self, other, &shape);
+        Ok(Self { shape, values })
+    }
+
+    /// The array repeated to fill a larger shape, as `combine` does.
+    pub fn broadcast_to(&self, shape: Vec<usize>) -> Result<Self, Error>
+        ensures spread {
+            (it : _) → result ≡ Ok it
+              → (it.shape ≡ «shape») × specs.Spread self.now.shape self.now.values it.shape it.values
+        }
+        ensures told { specs.Told (specs.Unspread self.now.shape «shape») result }
+    {
+        if !single_stretching::covers(&self.shape, &shape) { return Err(Error::Mismatch); }
+        if shapes::count(&shape).is_none() { return Err(Error::Shape); }
+        let values = single_stretching::widen(&self.values, &self.shape, &shape);
+        Ok(Self { shape, values })
+    }
+
+    /// The array with two axes exchanged. For a matrix, `swap_axes(0, 1)` is its
+    /// transpose.
+    pub fn swap_axes(&self, a: usize, b: usize) -> Result<Self, Error>
+        ensures swapped {
+            (it : _) → result ≡ Ok it → specs.Swapped a b self.now.shape self.now.values it.shape it.values
+        }
+        ensures told { specs.Told (specs.Unswapped a b self.now.shape) result }
+    {
+        let view = match self.swap_view(a, b) { Ok(it) => it, Err(error) => return Err(error) };
+        Ok(view.materialize())
+    }
+
+    /// Borrow a view with two axes exchanged.
+    pub fn swap_view<'a>(&'a self, a: usize, b: usize) -> Result<View<'a>, Error>
+        ensures source { (it : _) → result ≡ Ok it → it.values.now ≡ self.now.values }
+        ensures swapped {
+            (it : _) → result ≡ Ok it
+              → specs.SwappedView a b self.now.shape it.shape it.steps it.start
+        }
+        ensures told { specs.Told (specs.Unswapped a b self.now.shape) result }
+    {
+        if a >= self.shape.len() || b >= self.shape.len() { return Err(Error::Mismatch); }
+        let Some(steps) = shapes::strides(&self.shape) else { return Err(Error::Shape); };
+        let shape = swapped(&self.shape, a, b);
+        let view = layout(&self.values, &shape, &swapped(&steps, a, b), 0);
+        Ok(view)
+    }
+
+    /// The cells at `start`, `start + step` and so on before `end` on one axis.
+    pub fn slice(&self, axis: usize, start: usize, end: usize, step: usize) -> Result<Self, Error>
+        ensures sliced {
+            (it : _) → result ≡ Ok it
+              → specs.Sliced axis start end step self.now.shape self.now.values it.shape it.values
+        }
+        ensures told { specs.Told (specs.Unsliced axis start end step self.now.shape) result }
+    {
+        let view = match self.slice_view(axis, start, end, step) { Ok(it) => it, Err(error) => return Err(error) };
+        Ok(view.materialize())
+    }
+
+    /// Borrow every `step`th cell along one axis, from `start` up to `end` (exclusive).
+    pub fn slice_view<'a>(&'a self, axis: usize, start: usize, end: usize, step: usize) -> Result<View<'a>, Error>
+        ensures source { (it : _) → result ≡ Ok it → it.values.now ≡ self.now.values }
+        ensures sliced {
+            (it : _) → result ≡ Ok it
+              → specs.SlicedView axis start end step self.now.shape it.shape it.steps it.start
+        }
+        ensures told { specs.Told (specs.Unsliced axis start end step self.now.shape) result }
+    {
+        if axis >= self.shape.len() || step == 0 { return Err(Error::Mismatch); }
+        if start > end || end > self.shape[axis] { return Err(Error::Mismatch); }
+        let Some(steps) = shapes::strides(&self.shape) else { return Err(Error::Shape); };
+        let count = count_steps(start, end, step);
+        let Some(first) = start.checked_mul(steps[axis]) else { return Err(Error::Shape); };
+        // With one cell or none, the step isn't used and its product may overflow.
+        let wide = if count > 1 { step } else { 1 };
+        let Some(stride) = wide.checked_mul(steps[axis]) else { return Err(Error::Shape); };
+        let shape = replaced(&self.shape, axis, count);
+        let view = layout(&self.values, &shape, &replaced(&steps, axis, stride), first);
+        Ok(view)
+    }
+
+    /// The reverse of `slice`: an array of shape `shape` with these cells where
+    /// `slice` would take them from, and zeros everywhere else.
+    pub fn unslice(&self, axis: usize, start: usize, end: usize, step: usize, shape: Vec<usize>) -> Result<Self, Error>
+        ensures restored {
+            (it : _) → result ≡ Ok it
+              → (it.shape ≡ «shape») × specs.Restored axis start end step self.now.shape self.now.values it.shape it.values
+        }
+        ensures told { specs.Told (specs.Unrestored axis start end step self.now.shape «shape») result }
+    {
+        if axis >= shape.len() || step == 0 { return Err(Error::Mismatch); }
+        let len = shape[axis];
+        if start > end || end > len { return Err(Error::Mismatch); }
+        let count = count_steps(start, end, step);
+        if !same(&self.shape, &replaced(&shape, axis, count)) { return Err(Error::Mismatch); }
+        let (front, rest) = shape.split_at(axis);
+        let Some(outer) = shapes::count(front) else { return Err(Error::Shape); };
+        let Some(inner) = shapes::count(rest.split_at(1).1) else { return Err(Error::Shape); };
+        let Some(width) = len.checked_mul(inner) else { return Err(Error::Shape); };
+        if outer.checked_mul(width).is_none() { return Err(Error::Shape); }
+        let values = single_stretching::scatter(&self.values, outer, count, inner, len, start, step);
+        Ok(Self { shape, values })
+    }
+
+    /// Each `size` neighbors along an axis, moving on by `step`. The axis counts
+    /// the windows, and a new last axis holds the cells of each.
+    pub fn windows(&self, axis: usize, size: usize, step: usize) -> Result<Self, Error>
+        ensures windowed {
+            (it : _) → result ≡ Ok it
+              → specs.Windowed axis size step self.now.shape self.now.values it.shape it.values
+        }
+        ensures told { specs.Told (specs.Unwindowed axis size step self.now.shape) result }
+    {
+        if axis >= self.shape.len() || size == 0 || step == 0 { return Err(Error::Mismatch); }
+        let len = self.shape[axis];
+        if size > len { return Err(Error::Mismatch); }
+        let count = count_steps(0, len - size + 1, step);
+        let Some(steps) = shapes::strides(&self.shape) else { return Err(Error::Shape); };
+        let next = steps[axis];
+        // With one window, the step isn't used and its product may overflow.
+        let wide = if count > 1 { step } else { 1 };
+        let Some(stride) = wide.checked_mul(next) else { return Err(Error::Shape); };
+        let shape = extended(&replaced(&self.shape, axis, count), size);
+        if shapes::count(&shape).is_none() { return Err(Error::Shape); }
+        let values = single_stretching::gather(&self.values, &shape, &extended(&replaced(&steps, axis, stride), next), 0);
+        Ok(Self { shape, values })
+    }
+
+    /// The reverse of `windows`: an array of shape `shape` where each place holds the
+    /// sum of the cells that `windows` would have taken from it, from the first window
+    /// to the last. A place that no window reaches holds zero.
+    pub fn unwindow(&self, axis: usize, step: usize, shape: Vec<usize>) -> Result<Self, Error>
+        ensures overlaid {
+            (it : _) → result ≡ Ok it
+              → (it.shape ≡ «shape») × specs.Overlaid axis step self.now.shape self.now.values it.shape it.values
+        }
+        ensures told { specs.Told (specs.Unoverlaid axis step self.now.shape «shape») result }
+    {
+        if axis >= shape.len() || shape.len() >= self.shape.len() || step == 0 { return Err(Error::Mismatch); }
+        let len = shape[axis];
+        let size = self.shape[shape.len()];
+        if size == 0 || size > len { return Err(Error::Mismatch); }
+        let count = count_steps(0, len - size + 1, step);
+        if !same(&self.shape, &extended(&replaced(&shape, axis, count), size)) { return Err(Error::Mismatch); }
+        let (front, rest) = shape.split_at(axis);
+        let Some(outer) = shapes::count(front) else { return Err(Error::Shape); };
+        let Some(inner) = shapes::count(rest.split_at(1).1) else { return Err(Error::Shape); };
+        let Some(wide) = inner.checked_mul(size) else { return Err(Error::Shape); };
+        if count.checked_mul(wide).is_none() { return Err(Error::Shape); }
+        let Some(block) = len.checked_mul(inner) else { return Err(Error::Shape); };
+        if outer.checked_mul(block).is_none() { return Err(Error::Shape); }
+        let values = single_stretching::overlap(&self.values, outer, count, inner, size, len, step);
+        Ok(Self { shape, values })
+    }
+
+    /// Another array put after this one along an axis. Their other axes must agree.
+    pub fn join(&self, other: &Single, axis: usize) -> Result<Self, Error>
+        ensures joined {
+            (it : _) → result ≡ Ok it
+              → specs.Joined axis self.now.shape self.now.values other.now.shape other.now.values it.shape it.values
+        }
+        ensures told { specs.Told (specs.Unjoined axis self.now.shape other.now.shape) result }
+    {
+        if axis >= self.shape.len() || axis >= other.shape.len() { return Err(Error::Mismatch); }
+        let one = self.shape[axis];
+        let two = other.shape[axis];
+        if !same(&self.shape, &replaced(&other.shape, axis, one)) { return Err(Error::Mismatch); }
+        let (front, rest) = self.shape.split_at(axis);
+        let Some(outer) = shapes::count(front) else { return Err(Error::Shape); };
+        let Some(inner) = shapes::count(rest.split_at(1).1) else { return Err(Error::Shape); };
+        let Some(both) = one.checked_add(two) else { return Err(Error::Shape); };
+        let Some(left) = one.checked_mul(inner) else { return Err(Error::Shape); };
+        let Some(right) = two.checked_mul(inner) else { return Err(Error::Shape); };
+        let values = single_stretching::join(&self.values, &other.values, outer, left, right);
+        Ok(Self { shape: replaced(&self.shape, axis, both), values })
+    }
+
+    /// One operation on each cell and a number to its right.
+    pub fn scale(&self, op: Binary, by: f32) -> Self
+        ensures shape { result.shape ≡ self.now.shape }
+        ensures cells { kernel_specs.Each (kernel_specs.scaled op self.now.values by) (length self.now.values) result.values }
+    {
+        Self { shape: self.shape.clone(), values: single_kernels::scale(op, &self.values, by) }
+    }
+
+    /// `combine`, written over this array, on up to `threads` threads. It needs no
+    /// new memory. Both arrays must have the same shape, or this one stays as it was.
+    pub fn combine_in_place(&mut self, op: Binary, other: &Single, threads: usize) -> Result<(), Error>
+        ensures shape { self.new.shape ≡ self.old.shape }
+        ensures cells {
+            (it : _) → result ≡ Ok it
+              → (other.now.shape ≡ self.old.shape)
+                × kernel_specs.Each (kernel_specs.zipped op self.old.values other.now.values) (length self.old.values) self.new.values
+        }
+        ensures kept { (error : _) → result ≡ Err error → self.new.values ≡ self.old.values }
+        ensures told { specs.Told (specs.Unless (other.now.shape ≡ self.old.shape) tensor_types.Mismatch specs.Passes) result }
+    {
+        if !self.same_shape(other) { return Err(Error::Mismatch); }
+        // The same shape has as many cells.
+        if self.values.len() != other.values.len() { return Err(Error::Mismatch); }
+        single_workers::zip_in(op, &mut self.values, &other.values, threads);
+        Ok(())
+    }
+
+    /// `scale`, written over this array, on up to `threads` threads.
+    pub fn scale_in_place(&mut self, op: Binary, by: f32, threads: usize)
+        ensures shape { self.new.shape ≡ self.old.shape }
+        ensures cells { kernel_specs.Each (kernel_specs.scaled op self.old.values by) (length self.old.values) self.new.values }
+    {
+        single_workers::scale_in(op, &mut self.values, by, threads);
+    }
+
+    /// A function of each cell.
+    pub fn map(&self, op: Unary) -> Self
+        ensures shape { result.shape ≡ self.now.shape }
+        ensures cells { kernel_specs.Mapped op self.now.values result.values }
+    {
+        Self { shape: self.shape.clone(), values: single_kernels::map(op, &self.values) }
+    }
+
+    /// Fold an axis into one cell each. The axis stays, with length one, so the
+    /// result broadcasts against the array.
+    pub fn fold(&self, op: Fold, axis: usize) -> Result<Self, Error>
+        ensures folded {
+            (it : _) → result ≡ Ok it → specs.Folded op axis self.now.shape self.now.values it.shape it.values
+        }
+        ensures told { specs.Told (specs.Unfolded axis self.now.shape) result }
+    {
+        if axis >= self.shape.len() { return Err(Error::Mismatch); }
+        let (front, rest) = self.shape.split_at(axis);
+        let Some(outer) = shapes::count(front) else { return Err(Error::Shape); };
+        let Some(inner) = shapes::count(rest.split_at(1).1) else { return Err(Error::Shape); };
+        if outer.checked_mul(inner).is_none() { return Err(Error::Shape); }
+        let mut shape = self.shape.clone();
+        shape[axis] = 1;
+        Ok(Self { shape, values: single_kernels::fold(op, &self.values, outer, rest[0], inner) })
+    }
+
+    /// The mean along an axis: its sum over its length, rounded once more. The
+    /// axis stays, with length one.
+    pub fn mean(&self, axis: usize) -> Result<Self, Error>
+        ensures averaged {
+            (it : _) → result ≡ Ok it → specs.Averaged axis self.now.shape self.now.values it.shape it.values
+        }
+        ensures told { specs.Told (specs.Unfolded axis self.now.shape) result }
+    {
+        let sums = match self.fold(Fold::Sum, axis) {
+            Ok(sums) => sums,
+            Err(error) => return Err(error),
+        };
+        Ok(sums.scale(Binary::Div, count_of(self.shape[axis])))
+    }
+
+    /// Add the cells up into a smaller shape, the reverse of `broadcast_to`. All
+    /// cells that would repeat one cell of `shape` are added into it, one axis
+    /// after the other.
+    pub fn sum_to(&self, shape: Vec<usize>) -> Result<Self, Error>
+        ensures summed {
+            (it : _) → result ≡ Ok it
+              → (it.shape ≡ «shape») × specs.Summed self.now.shape self.now.values it.shape it.values
+        }
+        ensures told { specs.Told (specs.Unsummed self.now.shape «shape») result }
+    {
+        if !single_stretching::covers(&shape, &self.shape) { return Err(Error::Mismatch); }
+        let rank = self.shape.len();
+        let own = single_stretching::pad(&shape, rank);
+        let mut so_far = self.clone();
+        let mut axis = 0usize;
+        while axis < rank {
+            if own[axis] == 1 {
+                if axis >= so_far.shape.len() { return Err(Error::Shape); }
+                if so_far.shape[axis] != 1 {
+                    so_far = match so_far.fold(Fold::Sum, axis) {
+                        Ok(next) => next,
+                        Err(error) => return Err(error),
+                    };
+                }
+            }
+            axis += 1;
+        }
+        Single::new(shape, so_far.values)
+    }
+
+    /// Fold all cells into one. Eight folds each take every eighth cell, and then
+    /// they and the cells that are left are folded in order.
+    pub fn fold_all(&self, op: Fold) -> f32
+        ensures { kernel_specs.number result ≡ kernel_specs.total op self.now.values }
+    { single_kernels::line(op, &self.values) }
+
+    /// The sum of all cells, as `fold_all` gives it.
+    pub fn sum(&self) -> f32
+        ensures { kernel_specs.number result ≡ kernel_specs.total kernel_types.Sum self.now.values }
+    { self.fold_all(Fold::Sum) }
+}
+
+/// How many of `start`, `start + step`, ... come before `end`.
+fn count_steps(start: usize, end: usize, step: usize) -> usize
+    requires step { 0 < step }
+    ensures { specs.Steps start end step result }
+{
+    if start >= end { return 0; }
+    (end - start - 1) / step + 1
+}
+
+/// A copy of a list with one more number.
+fn extended(list: &[usize], last: usize) -> Vec<usize>
+    ensures { result ≡ list.now ++ last ∷ [] }
+{
+    let mut out = list.to_vec();
+    out.push(last);
+    out
+}
+
+/// A copy of a list with one number replaced.
+fn replaced(list: &[usize], at: usize, with: usize) -> Vec<usize>
+    requires inside { at < length list.now }
+    ensures { result ≡ set list.now at with }
+{
+    let mut out = list.to_vec();
+    out[at] = with;
+    out
+}
+
+/// A copy of a list with two numbers exchanged.
+fn swapped(list: &[usize], a: usize, b: usize) -> Vec<usize>
+    requires left { a < length list.now }
+    requires right { b < length list.now }
+    ensures { result ≡ shape_specs.swap list.now a b }
+{ replaced(&replaced(list, a, list[b]), b, list[a]) }
+
+/// The float nearest to a count.
+fn count_of(count: usize) -> f32
+    ensures { kernel_specs.number result ≡ kernel_specs.number (of_int binary32 (pos count)) }
+{
+    let near: MaybeNan<f32> = FloatCast::cast(count);
+    f32::from_bits(near.to_bits())
+}
+
+/// The cells of `combine`. An array that already has the shape isn't copied.
+fn zip_wide(op: Binary, a: &Single, b: &Single, shape: &[usize]) -> Vec<f32>
+    requires { shape_specs.Broadcast a.now.shape b.now.shape shape.now }
+    ensures full { length result ≡ shape_specs.cells shape.now }
+    ensures combined { specs.Combined op a.now.shape a.now.values b.now.shape b.now.values shape.now result }
+{
+    if same(&a.shape, shape) {
+        if same(&b.shape, shape) { return single_kernels::zip(op, &a.values, &b.values); }
+        return single_kernels::zip(op, &a.values, &single_stretching::widen(&b.values, &b.shape, shape));
+    }
+    let left = single_stretching::widen(&a.values, &a.shape, shape);
+    if same(&b.shape, shape) { return single_kernels::zip(op, &left, &b.values); }
+    single_kernels::zip(op, &left, &single_stretching::widen(&b.values, &b.shape, shape))
+}
+
+/// Whether two shapes are equal.
+fn same(a: &[usize], b: &[usize]) -> bool
+    ensures value { result ≡ true → b.now ≡ a.now }
+    ensures told { result ≡ false → b.now ≡ a.now → ⊥ }
+{
+    if a.len() != b.len() { return false; }
+    let mut k = 0usize;
+    while k < a.len() {
+        if a[k] != b[k] { return false; }
+        k += 1;
+    }
+    true
+}

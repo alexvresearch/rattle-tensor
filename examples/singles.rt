@@ -1,0 +1,22 @@
+//! Score customers with 32-bit numbers, and refuse a mix of types from a file.
+use tensor::{Array, Error, Fold, Single, Tape, Tensor};
+
+fn main() -> Result<(), Error> {
+    let visits = Tensor::new(vec![2, 3], vec![3.0, 0.5, 12.0, 1.0, 0.25, 4.0])?;
+    let weights = Tensor::new(vec![3, 1], vec![0.2, 1.1, 0.05])?;
+    // Half the memory. Each number is rounded once.
+    let (small_visits, small_weights) = (Single::from_finite(&visits)?, Single::from_finite(&weights)?);
+    let scores = small_visits.matmul(&small_weights)?;
+    println!("scores {:?}, together {}", scores.data(), scores.fold_all(Fold::Sum));
+
+    // The type of a file is known only now. Nothing is converted behind your back.
+    let from_file = Array::Single(small_visits);
+    assert_eq!(from_file.matmul(&Array::Double(weights.clone())).unwrap_err(), Error::Mismatch);
+    // Gradients need 64 bits, so convert before you record.
+    let mut tape = Tape::new();
+    let x = tape.input(from_file.to_double()?);
+    let w = tape.input(weights);
+    let out = tape.matmul(x, w, 1)?;
+    println!("in 64 bits {:?}", tape.value(out).unwrap().data());
+    Ok(())
+}

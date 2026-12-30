@@ -1,0 +1,184 @@
+//! Arrays whose number type is known only when the program runs, such as from a
+//! file. Two types are never mixed without a conversion that you ask for.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use kernels::{Binary, Fold, Unary};
+use singles::Single;
+use tapes::Tape;
+use tensors::{Error, Tensor};
+
+ghost { use Rattle.arrays.specs as specs };
+ghost { use Rattle.tensors.specs as tensor_specs };
+ghost { use Rattle.tensors.types as tensor_types };
+ghost { use Rattle.tapes.types as tape_types };
+ghost { from RattleGenerated.Prelude use Err, Ok };
+ghost { from native.List use length };
+ghost { from std.List use [], ◌∷◌, ◌++◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// The type of the numbers in an array.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub enum Dtype {
+    F32,
+    F64,
+}
+
+/// What an array can be used for.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub enum Operation {
+    /// `matmul` of two arrays.
+    Matmul,
+    /// `combine` of two arrays.
+    Combine,
+    /// `record` of the second array on a tape that holds arrays of the first type.
+    Record,
+}
+
+/// Whether an operation takes these two types. It takes no pair that would need a
+/// conversion, and a tape only holds 64-bit floats.
+pub fn supports(operation: Operation, left: Dtype, right: Dtype) -> bool
+    ensures { result ≡ specs.supported operation left right }
+{
+    match (operation, left, right) {
+        (Operation::Record, Dtype::F32, _) => false,
+        (_, Dtype::F32, Dtype::F32) => true,
+        (_, Dtype::F64, Dtype::F64) => true,
+        _ => false,
+    }
+}
+
+#[derive(Clone, Debug, Drop)]
+pub enum Array {
+    Single(Single),
+    Double(Tensor),
+}
+
+impl Array {
+    pub fn dtype(&self) -> Dtype
+        ensures { result ≡ specs.dtype self.now }
+    {
+        match self {
+            Array::Single(_) => Dtype::F32,
+            Array::Double(_) => Dtype::F64,
+        }
+    }
+
+    pub fn shape(&self) -> &[usize]
+        ensures { result.now ≡ specs.shape self.now }
+    {
+        match self {
+            Array::Single(it) => it.shape(),
+            Array::Double(it) => it.shape(),
+        }
+    }
+
+    /// The array in 32 bits. Each 64-bit cell is rounded once, to the nearest.
+    pub fn to_single(self) -> Single
+        ensures { specs.InSingle self result }
+    {
+        match self {
+            Array::Single(it) => it,
+            Array::Double(it) => Single::from_tensor(&it),
+        }
+    }
+
+    /// The array in 64 bits, with the same numbers.
+    pub fn to_double(self) -> Result<Tensor, Error>
+        ensures made { (it : _) → result ≡ Ok it → specs.InDouble self it }
+    {
+        match self {
+            Array::Single(it) => it.to_tensor(),
+            Array::Double(it) => Ok(it),
+        }
+    }
+
+    /// The product of two matrices of the same type.
+    pub fn matmul(&self, other: &Array) -> Result<Array, Error>
+        ensures product { (it : _) → result ≡ Ok it → specs.Multiplied self.now other.now it }
+        ensures told {
+            tensor_specs.Told
+              (tensor_specs.Unless (specs.dtype self.now ≡ specs.dtype other.now) tensor_types.Mismatch
+                (tensor_specs.Unmultiplied (specs.shape self.now) (specs.shape other.now))) result
+        }
+    {
+        match (self, other) {
+            (Array::Single(a), Array::Single(b)) => match a.matmul(b) {
+                Ok(made) => Ok(Array::Single(made)),
+                Err(error) => Err(error),
+            },
+            (Array::Double(a), Array::Double(b)) => match a.matmul(b) {
+                Ok(made) => Ok(Array::Double(made)),
+                Err(error) => Err(error),
+            },
+            _ => Err(Error::Mismatch),
+        }
+    }
+
+    /// One operation on each pair of cells of two arrays of the same type, after
+    /// they are repeated to a common shape.
+    pub fn combine(&self, op: Binary, other: &Array) -> Result<Array, Error>
+        ensures combined { (it : _) → result ≡ Ok it → specs.Combined op self.now other.now it }
+        ensures told {
+            tensor_specs.Told
+              (tensor_specs.Unless (specs.dtype self.now ≡ specs.dtype other.now) tensor_types.Mismatch
+                (tensor_specs.Uncombined (specs.shape self.now) (specs.shape other.now))) result
+        }
+    {
+        match (self, other) {
+            (Array::Single(a), Array::Single(b)) => match a.combine(op, b) {
+                Ok(made) => Ok(Array::Single(made)),
+                Err(error) => Err(error),
+            },
+            (Array::Double(a), Array::Double(b)) => match a.combine(op, b) {
+                Ok(made) => Ok(Array::Double(made)),
+                Err(error) => Err(error),
+            },
+            _ => Err(Error::Mismatch),
+        }
+    }
+
+    /// A function of each cell, in the type of the array.
+    pub fn map(&self, op: Unary) -> Array
+        ensures { specs.Mapped op self.now result }
+    {
+        match self {
+            Array::Single(it) => Array::Single(it.map(op)),
+            Array::Double(it) => Array::Double(it.map(op)),
+        }
+    }
+
+    /// Fold an axis into one cell each, in the type of the array.
+    pub fn fold(&self, op: Fold, axis: usize) -> Result<Array, Error>
+        ensures folded { (it : _) → result ≡ Ok it → specs.Folded op axis self.now it }
+        ensures told { tensor_specs.Told (tensor_specs.Unfolded axis (specs.shape self.now)) result }
+    {
+        match self {
+            Array::Single(it) => match it.fold(op, axis) {
+                Ok(made) => Ok(Array::Single(made)),
+                Err(error) => Err(error),
+            },
+            Array::Double(it) => match it.fold(op, axis) {
+                Ok(made) => Ok(Array::Double(made)),
+                Err(error) => Err(error),
+            },
+        }
+    }
+
+    /// Put the array on a tape and return its place. A tape holds 64-bit floats, so
+    /// it's `Error::Mismatch` for a 32-bit array, and the tape stays as it was.
+    pub fn record(self, tape: &mut Tape) -> Result<usize, Error>
+        ensures recorded {
+            (it : _) → self ≡ specs.double it
+              → (result ≡ Ok (length tape.old.values)) × (tape.new.steps ≡ tape.old.steps ++ tape_types.Input ∷ [])
+                × (tape.new.values ≡ tape.old.values ++ it ∷ [])
+        }
+        ensures refused { (it : _) → self ≡ specs.single it → (result ≡ Err tensor_types.Mismatch) × (tape.new ≡ tape.old) }
+    {
+        match self {
+            Array::Single(_) => Err(Error::Mismatch),
+            Array::Double(it) => Ok(tape.input(it)),
+        }
+    }
+}

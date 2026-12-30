@@ -3,6 +3,7 @@
 #![targets("x86_64-linux")]
 #![never_panics]
 
+pub use arrays::{supports, Array, Dtype, Operation};
 pub use exports::{unsupported, Part, Program};
 pub use layers::{
     AdamCheckpoint, AdamModel, Epoch, Parameters, conv2d, cross_entropy, dense, flatten, layer_norm, matmul_broadcast, matmul_broadcast_on_tape, matmul_shared, max_pool2d, mean_pool2d, mean_squares, pad, random, softmax,
@@ -13,6 +14,7 @@ pub use shapes::broadcast;
 pub use solving::{
     determinant, determinant_gradient, eigen, eigenvector_gradient, inverse, left_singular_vector_gradient, least_squares, pseudo_inverse, rank, right_singular_vector_gradient, slogdet, solve, svd,
 };
+pub use singles::{Single, View as SingleView};
 pub use tapes::Tape;
 pub use tensors::{Backend, Binary, Error, Fold, Tensor, Unary, View};
 pub use training::{evaluate, export, learn, learn_by_descent, predict, shuffled, take_rows, Fit, Outcome, Places, Snapshot};

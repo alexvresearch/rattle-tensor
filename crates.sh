@@ -1,18 +1,23 @@
 # The library's crates in build order, each with the ones that it uses.
 crates='shapes
 kernels
+single_kernels kernels
 crew
 pieces crew
 workers kernels,pieces
 slopes kernels
 stretching kernels,shapes
+single_stretching kernels,shapes,single_kernels
+single_workers kernels,pieces,single_kernels
 tensors kernels,shapes,stretching,workers
+singles kernels,shapes,single_kernels,single_stretching,single_workers,tensors
 ragged kernels,tensors
 solving tensors,matrices,pivots,singular,spectra
 gradients kernels,shapes,slopes,solving,stretching,tensors,workers
 tapes gradients,kernels,shapes,slopes,solving,stretching,tensors,workers
 saves shapes,tensors
 optimizers kernels,saves,shapes,stretching,tensors,workers
+arrays kernels,single_kernels,singles,tapes,tensors
 layers gradients,kernels,optimizers,saves,shapes,slopes,stretching,tapes,tensors,workers
 exports kernels,saves,shapes,tapes,tensors
 training exports,kernels,layers,saves,shapes,tapes,tensors

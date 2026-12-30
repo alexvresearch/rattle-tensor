@@ -1,0 +1,428 @@
+//! Repeating the cells of an array to fill a larger shape.
+
+#![targets("x86_64-linux")]
+#![total]
+
+use std::mem;
+use std::num::MaybeNan;
+
+ghost { use Rattle.single_kernels.specs as kernel_specs };
+ghost { use Rattle.shapes.specs as shape_specs };
+ghost { from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌ };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from native.List use get_or, length, replicate };
+ghost { from std.Bool use false, true };
+ghost { from std.List use List, [], ◌∷◌, ◌++◌ };
+ghost { from RattleIeee.Float use Float };
+ghost { from std.Path use ◌≡◌ };
+
+/// The shape with ones put before it, up to `rank` axes.
+pub fn pad(shape: &[usize], rank: usize) -> Vec<usize>
+    requires { length shape.now ≤ rank }
+    ensures { result ≡ specs.padded shape.now rank }
+{
+    let mut out = vec![1; rank - shape.len()];
+    let mut k = 0usize;
+    while k < shape.len() {
+        out.push(shape[k]);
+        k += 1;
+    }
+    out
+}
+
+/// Whether an array of shape `from` can be repeated to fill the shape `to`.
+pub fn covers(from: &[usize], to: &[usize]) -> bool
+    ensures value { result ≡ true → specs.Covers from.now to.now }
+    ensures told { result ≡ false → specs.Covers from.now to.now → ⊥ }
+{
+    if from.len() > to.len() { return false; }
+    let own = pad(from, to.len());
+    let mut k = 0usize;
+    while k < to.len() {
+        if own[k] != to[k] && own[k] != 1 { return false; }
+        k += 1;
+    }
+    true
+}
+
+/// The cells of an array of shape `from`, repeated to fill the shape `to`.
+/// Axes are matched from the last one, as in NumPy.
+pub fn widen(values: &[f32], from: &[usize], to: &[usize]) -> Vec<f32>
+    requires covers { specs.Covers from.now to.now }
+    requires full { length values.now ≡ shape_specs.cells from.now }
+    ensures full { length result ≡ shape_specs.cells to.now }
+    ensures cells {
+        (index : _) → length index ≡ length to.now → ((k : ℕ) → k < length to.now → get_or index k 0 < get_or to.now k 0)
+          → kernel_specs.item result (shape_specs.place to.now index)
+            ≡ kernel_specs.item values.now (shape_specs.place from.now (specs.source from.now index))
+    }
+{
+    stretch(values, &pad(from, to.len()), to)
+}
+
+/// The same for two shapes with as many axes.
+fn stretch(values: &[f32], from: &[usize], to: &[usize]) -> Vec<f32>
+    requires fits { specs.Fits from.now to.now }
+    requires full { length values.now ≡ shape_specs.cells from.now }
+    ensures full { length result ≡ shape_specs.cells to.now }
+    ensures cells {
+        (index : _) → length index ≡ length to.now → ((k : ℕ) → k < length to.now → get_or index k 0 < get_or to.now k 0)
+          → kernel_specs.item result (shape_specs.place to.now index)
+            ≡ kernel_specs.item values.now (shape_specs.place from.now (specs.held from.now index))
+    }
+{
+    let count = shapes::count(to);
+    if let Some(0) = count { return Vec::new(); }
+    let mut out = Vec::with_capacity(count.unwrap_or(0));
+    let (from, to) = merged(from, to);
+    fill(values, &from, &to, 0, values.len(), &mut out);
+    out
+}
+
+/// Two shapes with fewer axes that stretch the same way. Neighbors that are both
+/// kept, or both stretched, become one axis, and axes of length one are left out.
+fn merged(from: &[usize], to: &[usize]) -> (Vec<usize>, Vec<usize>)
+    requires fits { specs.Fits from.now to.now }
+    ensures fits { specs.Fits result.0 result.1 }
+    ensures cells { shape_specs.cells result.0 ≡ shape_specs.cells from.now }
+    ensures same { (values : List Float) (base : ℕ) → specs.stretched values result.0 result.1 base ≡ specs.stretched values from.now to.now base }
+{
+    if to.is_empty() { return (Vec::new(), Vec::new()); }
+    let a = from[0];
+    let b = to[0];
+    let (mut own, mut wide) = merged(from.split_at(1).1, to.split_at(1).1);
+    if b == 1 { return (own, wide); }
+    if own.len() > 0 && wide.len() > 0 {
+        let x = own[0];
+        let y = wide[0];
+        if (a == b && x == y) || (a == 1 && x == 1) {
+            if let Some(p) = a.checked_mul(x) {
+                if let Some(q) = b.checked_mul(y) {
+                    own[0] = p;
+                    wide[0] = q;
+                    return (own, wide);
+                }
+            }
+        }
+    }
+    (before(a, &own), before(b, &wide))
+}
+
+/// A list with one more number at the front.
+fn before(first: usize, rest: &[usize]) -> Vec<usize>
+    ensures { result ≡ first ∷ rest.now }
+{
+    let mut out = Vec::with_capacity(rest.len().saturating_add(1));
+    out.push(first);
+    out.extend_from_slice(rest);
+    out
+}
+
+/// Append each cell `times` times.
+fn repeat_each(cells: &[f32], times: usize, out: &mut Vec<f32>)
+    ensures { out.new ≡ out.old ++ specs.repeated (λ i. replicate times (kernel_specs.item cells.now i)) (length cells.now) }
+{
+    let mut i = 0usize;
+    while i < cells.len() {
+        let cell = cells[i];
+        let mut k = 0usize;
+        while k < times {
+            out.push(cell);
+            k += 1;
+        }
+        i += 1;
+    }
+}
+
+/// Append the stretched cells of the block of `size` cells at `base`.
+fn fill(values: &[f32], from: &[usize], to: &[usize], base: usize, size: usize, out: &mut Vec<f32>)
+    requires fits { specs.Fits from.now to.now }
+    requires size { size ≡ shape_specs.cells from.now }
+    requires inside { base + size ≤ length values.now }
+    ensures { out.new ≡ out.old ++ specs.stretched values.now from.now to.now base }
+{
+    if to.is_empty() {
+        out.push(values[base]);
+        return;
+    }
+    let count = to[0];
+    let own = from[0];
+    if count == 0 { return; }
+    let inner = size / own;
+    let step = if own == 1 { 0 } else { inner };
+    let from_rest = from.split_at(1).1;
+    let to_rest = to.split_at(1).1;
+    if to_rest.is_empty() && own == count {
+        out.extend_from_slice(values.split_at(base).1.split_at(count).0);
+        return;
+    }
+    if to_rest.is_empty() {
+        let cell = values[base];
+        let mut k = 0usize;
+        while k < count {
+            out.push(cell);
+            k += 1;
+        }
+        return;
+    }
+    if to_rest.len() == 1 && own == count && inner == 1 {
+        repeat_each(values.split_at(base).1.split_at(count).0, to_rest[0], out);
+        return;
+    }
+    let mut k = 0usize;
+    while k < count {
+        fill(values, from_rest, to_rest, base + k * step, inner, out);
+        k += 1;
+    }
+}
+
+/// The cells at a start and a step for each axis, as an array of shape `shape`.
+pub fn gather(values: &[f32], shape: &[usize], steps: &[usize], start: usize) -> Vec<f32>
+    requires paired { length steps.now ≡ length shape.now }
+    requires inside {
+        (index : _) → shape_specs.Inside shape.now index → start + shape_specs.offset index steps.now < length values.now
+    }
+    ensures full { length result ≡ shape_specs.cells shape.now }
+    ensures cells {
+        (index : _) → shape_specs.Inside shape.now index
+          → kernel_specs.item result (shape_specs.place shape.now index)
+            ≡ kernel_specs.item values.now (start + shape_specs.offset index steps.now)
+    }
+{
+    let mut k = 0usize;
+    while k < shape.len() {
+        if shape[k] == 0 { return Vec::new(); }
+        k += 1;
+    }
+    let mut out = Vec::with_capacity(shapes::count(shape).unwrap_or(0));
+    take_block(values, shape, steps, start, &mut out);
+    out
+}
+
+/// Append the cells of the block that starts at `at`.
+fn take_block(values: &[f32], shape: &[usize], steps: &[usize], at: usize, out: &mut Vec<f32>)
+    requires within { specs.Within shape.now steps.now at (length values.now) }
+    ensures { out.new ≡ out.old ++ specs.gathered values.now shape.now steps.now at }
+{
+    if shape.is_empty() {
+        out.push(values[at]);
+        return;
+    }
+    let size = shape[0];
+    let step = steps[0];
+    let rest = shape.split_at(1).1;
+    let more = steps.split_at(1).1;
+    let mut k = 0usize;
+    if rest.is_empty() {
+        if step == 1 {
+            out.extend_from_slice(values.split_at(at).1.split_at(size).0);
+            return;
+        }
+        // The loop is much faster on a list of its own than on a borrowed one.
+        let mut list = mem::take(out);
+        list.reserve(size);
+        while k < size {
+            list.push(values[at + k * step]);
+            k += 1;
+        }
+        *out = list;
+        return;
+    }
+    if rest.len() == 1 && (more[0] != 1 || rest[0] < 16) {
+        take_rows(values, size, step, rest[0], more[0], at, out);
+        return;
+    }
+    while k < size {
+        take_block(values, rest, more, at + k * step, out);
+        k += 1;
+    }
+}
+
+/// Append `size` rows of `inner` cells: `step` apart from row to row, and
+/// `stride` apart inside a row.
+fn take_rows(values: &[f32], size: usize, step: usize, inner: usize, stride: usize, at: usize, out: &mut Vec<f32>)
+    requires within { (k j : ℕ) → k < size → j < inner → at + k * step + j * stride < length values.now }
+    ensures {
+        out.new ≡ out.old ++ specs.repeated (λ k. specs.repeated (λ j. kernel_specs.item values.now (at + k * step + j * stride) ∷ []) inner) size
+    }
+{
+    if inner == 0 { return; }
+    let mut list = mem::take(out);
+    let mut k = 0usize;
+    while k < size {
+        let base = at + k * step;
+        let mut j = 0usize;
+        while j < inner {
+            list.push(values[base + j * stride]);
+            j += 1;
+        }
+        k += 1;
+    }
+    *out = list;
+}
+
+/// Rows of `left` cells from `a`, each followed by `right` cells from `b`.
+pub fn join(a: &[f32], b: &[f32], outer: usize, left: usize, right: usize) -> Vec<f32>
+    requires front { length a.now ≡ outer * left }
+    requires back { length b.now ≡ outer * right }
+    ensures { specs.Joined a.now b.now outer left right result }
+{
+    let mut out = Vec::with_capacity(a.len() + b.len());
+    let mut o = 0usize;
+    while o < outer {
+        out.extend_from_slice(a.split_at(o * left).1.split_at(left).0);
+        out.extend_from_slice(b.split_at(o * right).1.split_at(right).0);
+        o += 1;
+    }
+    out
+}
+
+/// `len` rows of `inner` cells for each of `outer` blocks. Row `start + k * step`
+/// of a block is row `k` of the same block of `values`, where a block has `count`
+/// rows, and every other row holds zeros.
+pub fn scatter(values: &[f32], outer: usize, count: usize, inner: usize, len: usize, start: usize, step: usize) -> Vec<f32>
+    requires step { 0 < step }
+    requires full { length values.now ≡ outer * (count * inner) }
+    requires fits { count * inner < 2 ^ 64 }
+    ensures { specs.Scattered values.now outer count inner len start step result }
+{
+    let width = count * inner;
+    let mut out = Vec::new();
+    let mut o = 0usize;
+    while o < outer {
+        scatter_block(values, o * width, count, inner, len, start, step, &mut out);
+        o += 1;
+    }
+    out
+}
+
+/// Append one block of `scatter`. Its rows start at `base` in `values`.
+fn scatter_block(values: &[f32], base: usize, count: usize, inner: usize, len: usize, start: usize, step: usize, out: &mut Vec<f32>)
+    requires step { 0 < step }
+    requires inside { base + count * inner ≤ length values.now }
+    ensures { out.new ≡ out.old ++ specs.repeated (specs.slot values.now base count inner start step) len }
+{
+    let mut j = 0usize;
+    while j < len {
+        match source(j, count, start, step) {
+            Some(k) => out.extend_from_slice(values.split_at(base + k * inner).1.split_at(inner).0),
+            None => zeros(inner, out),
+        }
+        j += 1;
+    }
+}
+
+fn zeros(count: usize, out: &mut Vec<f32>)
+    ensures { out.new ≡ out.old ++ replicate count specs.nothing }
+{
+    let mut k = 0usize;
+    while k < count {
+        out.push(0.0);
+        k += 1;
+    }
+}
+
+/// Which of `start`, `start + step`, ... is `j`, if it is one of the first `count`.
+fn source(j: usize, count: usize, start: usize, step: usize) -> Option<usize>
+    requires { 0 < step }
+    ensures found { (k : _) → result ≡ Some k → (k < count) × (j ≡ start + k * step) }
+    ensures other { result ≡ None → (k : ℕ) → k < count → j ≡ start + k * step → ⊥ }
+{
+    if j < start || (j - start) % step != 0 { return None; }
+    let k = (j - start) / step;
+    if k < count { Some(k) } else { None }
+}
+
+/// Add up windows that overlap. Each of `outer` blocks of `values` has `count`
+/// windows of `inner` rows with `size` cells. Window `k` starts at `k * step`, and
+/// each place of the result is the sum of the cells there, one for each window that
+/// reaches it, from the first window to the last.
+#[allow(clippy::too_many_arguments)]
+pub fn overlap(values: &[f32], outer: usize, count: usize, inner: usize, size: usize, len: usize, step: usize) -> Vec<f32>
+    requires some { 0 < size }
+    requires step { 0 < step }
+    requires full { length values.now ≡ outer * (count * (inner * size)) }
+    requires block { inner * size < 2 ^ 64 }
+    requires fits { count * (inner * size) < 2 ^ 64 }
+    ensures { specs.Overlapped values.now outer count inner size len step result }
+{
+    let wide = inner * size;
+    let width = count * wide;
+    let mut out = Vec::new();
+    let mut o = 0usize;
+    while o < outer {
+        overlap_block(values, o * width, count, inner, wide, size, len, step, &mut out);
+        o += 1;
+    }
+    out
+}
+
+/// Append one block of `overlap`. Its windows start at `base` in `values`.
+#[allow(clippy::too_many_arguments)]
+fn overlap_block(values: &[f32], base: usize, count: usize, inner: usize, wide: usize, size: usize, len: usize, step: usize, out: &mut Vec<f32>)
+    requires some { 0 < size }
+    requires step { 0 < step }
+    requires wide { wide ≡ inner * size }
+    requires block { base + wide < 2 ^ 64 }
+    requires inside { base + count * wide ≤ length values.now }
+    ensures {
+        (more : _) × (out.new ≡ out.old ++ more)
+          × specs.Grid (λ l r it. kernel_specs.number it ≡ specs.overlapped (specs.window_cell values.now base wide size r) size step l count) len inner more
+    }
+{
+    let mut l = 0usize;
+    while l < len {
+        overlap_row(values, base, count, inner, wide, size, l, step, out);
+        l += 1;
+    }
+}
+
+/// Append the sums at place `at` of each of the `inner` rows.
+#[allow(clippy::too_many_arguments)]
+fn overlap_row(values: &[f32], base: usize, count: usize, inner: usize, wide: usize, size: usize, at: usize, step: usize, out: &mut Vec<f32>)
+    requires some { 0 < size }
+    requires step { 0 < step }
+    requires wide { wide ≡ inner * size }
+    requires block { base + wide < 2 ^ 64 }
+    requires inside { base + count * wide ≤ length values.now }
+    ensures {
+        (more : _) × (out.new ≡ out.old ++ more)
+          × kernel_specs.Each (λ r. specs.overlapped (specs.window_cell values.now base wide size r) size step at count) inner more
+    }
+{
+    let (first, last) = reaching(count, size, at, step);
+    let mut r = 0usize;
+    while r < inner {
+        out.push(overlap_cell(values, base + r * size, count, wide, size, at, step, first, last));
+        r += 1;
+    }
+}
+
+/// The sum at place `at` of the windows from `first` to before `last`, whose cells
+/// are `wide` apart from `base` on.
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn overlap_cell(values: &[f32], base: usize, count: usize, wide: usize, size: usize, at: usize, step: usize, first: usize, last: usize) -> f32
+    requires reached { specs.Reached count size at step first last }
+    requires inside { (k j : ℕ) → k < count → j < size → base + k * wide + j < length values.now }
+    ensures { kernel_specs.number result ≡ specs.overlapped (λ k j. kernel_specs.item values.now (base + k * wide + j)) size step at count }
+{
+    let mut total = MaybeNan::<f32>::new(0.0);
+    let mut k = first;
+    while k < last {
+        total = total + MaybeNan::<f32>::new(values[base + k * wide + (at - k * step)]);
+        k += 1;
+    }
+    f32::from_bits(total.to_bits())
+}
+
+/// The first window that reaches `at`, and the first one after it that starts later.
+fn reaching(count: usize, size: usize, at: usize, step: usize) -> (usize, usize)
+    requires some { 0 < size }
+    requires step { 0 < step }
+    ensures { specs.Reached count size at step result.0 result.1 }
+{
+    let first = if at < size { 0 } else { (at - size) / step + 1 };
+    let last = at / step;
+    (first, if last < count { last + 1 } else { count })
+}

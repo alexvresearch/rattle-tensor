@@ -1,0 +1,40 @@
+//! 32 against 64 bits on the same numbers, one after the other in each round.
+
+use singles::Single;
+use std::hint::black_box;
+use std::time::Instant;
+use tensor::{Binary, Error, Fold, Tensor, Unary};
+
+/// The middle of the times in microseconds.
+fn middle(mut times: Vec<f64>) -> f64 {
+    times.sort_by(|a, b| a.total_cmp(b));
+    times[times.len() / 2]
+}
+
+fn race(name: &str, repeats: usize, double: impl Fn() + Drop, single: impl Fn() + Drop) {
+    let mut wide = Vec::new();
+    let mut narrow = Vec::new();
+    for _ in 0..15 {
+        let start = Instant::now();
+        for _ in 0..repeats { double(); }
+        wide.push(start.elapsed().as_secs_f64() * 1e6 / repeats as f64);
+        let start = Instant::now();
+        for _ in 0..repeats { single(); }
+        narrow.push(start.elapsed().as_secs_f64() * 1e6 / repeats as f64);
+    }
+    println!("{name}: 64 bits {:.1} us, 32 bits {:.1} us", middle(wide), middle(narrow));
+}
+
+fn main() -> Result<(), Error> {
+    for (n, repeats) in [(32usize, 2000usize), (128, 60), (512, 1)] {
+        let cells: Vec<f64> = (0..n * n).map(|i| ((i * 7919) % 1000) as f64 / 500.0 - 1.0).collect();
+        let a = Tensor::new(vec![n, n], cells)?;
+        let b = Single::from_tensor(&a);
+        race(&format!("matmul {n}"), repeats, || { black_box(black_box(&a).matmul(&a).unwrap()); }, || { black_box(black_box(&b).matmul(&b).unwrap()); });
+        race(&format!("add {n}"), repeats * 10, || { black_box(black_box(&a).combine(Binary::Add, &a).unwrap()); }, || { black_box(black_box(&b).combine(Binary::Add, &b).unwrap()); });
+        race(&format!("sum {n}"), repeats * 10, || { black_box(black_box(&a).fold_all(Fold::Sum)); }, || { black_box(black_box(&b).fold_all(Fold::Sum)); });
+        race(&format!("exp {n}"), repeats, || { black_box(black_box(&a).map(Unary::Exp)); }, || { black_box(black_box(&b).map(Unary::Exp)); });
+        race(&format!("convert {n}"), repeats * 10, || { black_box(Single::from_tensor(black_box(&a))); }, || { black_box(black_box(&b).to_tensor().unwrap()); });
+    }
+    Ok(())
+}

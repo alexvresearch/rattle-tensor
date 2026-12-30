@@ -1,0 +1,190 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.single_stretching.crate.given {𝓁} as goal
+use Rattle.single_kernels.specs as kernel_specs
+use Rattle.single_stretching.specs as specs
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from native.List use drop, get_or, length, replicate, take
+from std.List use [], ◌∷◌, ◌++◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub fill-size : goal.fill-size-type
+fill-size _ _ to _ _ _ = length to.now
+
+abbrev pub fill : goal.fill-given {0}
+fill = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ now.count;
+    filled : now.out.old ≡ now.args.out.old ++ specs.repeated (λ k. now.cell ∷ []) now.k;
+  };
+  loop-k-measure = λ now. now.count - now.k;
+  loop-k-2 = λ now. record {
+    inside : now.k ≤ now.count;
+    filled : now.out.old ≡ now.args.out.old
+      ++ specs.repeated (λ k. specs.stretched now.values.now now.from_rest.now now.to_rest.now (now.base + k * now.step)) now.k;
+  };
+  loop-k-2-measure = λ now. now.count - now.k;
+}
+
+abbrev pub merged-size : goal.merged-size-type
+merged-size _ to = length to.now
+
+abbrev pub repeat_each : goal.repeat_each-given {0}
+repeat_each = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.cells.now;
+    filled : now.out.old ≡ now.args.out.old ++ specs.repeated (λ i. replicate now.times (kernel_specs.item now.cells.now i)) now.i;
+  };
+  loop-i-measure = λ now. length now.cells - now.i;
+  loop-k = λ now. record {
+    inside : now.k ≤ now.times;
+    filled : now.out.old ≡ now.args.out.old ++ specs.repeated (λ i. replicate now.times (kernel_specs.item now.cells.now i)) now.i
+      ++ replicate now.k now.cell;
+  };
+  loop-k-measure = λ now. now.times - now.k;
+}
+
+abbrev pub pad : goal.pad-given {0}
+pad = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ length now.shape.now;
+    out : now.out ≡ replicate (now.rank - length now.shape.now) 1 ++ take now.k now.shape.now;
+  };
+  loop-k-measure = λ now. length now.shape - now.k;
+}
+
+abbrev pub covers : goal.covers-given {0}
+covers = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ length now.to.now;
+    fits : (k : ℕ) → k < now.k → (get_or now.own k 0 ≡ get_or now.to.now k 0) ⊎ (get_or now.own k 0 ≡ 1);
+  };
+  loop-k-measure = λ now. length now.to - now.k;
+}
+
+abbrev pub gather : goal.gather-given {0}
+gather = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ length now.shape.now;
+    some : (k : ℕ) → k < now.k → 0 < get_or now.shape.now k 0;
+  };
+  loop-k-measure = λ now. length now.shape - now.k;
+}
+
+abbrev pub take_block-size : goal.take_block-size-type
+take_block-size _ shape _ _ _ = length shape.now
+
+abbrev pub take_block : goal.take_block-given {0}
+take_block = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ now.size;
+    filled : now.list ≡ now.args.out.old
+      ++ specs.repeated (λ k. kernel_specs.item now.values.now (now.at + k * now.step) ∷ []) now.k;
+  };
+  loop-k-measure = λ now. now.size - now.k;
+  loop-k-2 = λ now. record {
+    inside : now.k ≤ now.size;
+    filled : now.out.old ≡ now.args.out.old
+      ++ specs.repeated (λ k. specs.gathered now.values.now now.rest.now now.more.now (now.at + k * now.step)) now.k;
+  };
+  loop-k-2-measure = λ now. now.size - now.k;
+}
+
+abbrev pub take_rows : goal.take_rows-given {0}
+take_rows = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ now.size;
+    filled : now.list ≡ now.args.out.old
+      ++ specs.repeated (λ k. specs.repeated (λ j. kernel_specs.item now.values.now (now.at + k * now.step + j * now.stride) ∷ []) now.inner) now.k;
+  };
+  loop-k-measure = λ now. now.size - now.k;
+  loop-j = λ now. record {
+    inside : now.j ≤ now.inner;
+    filled : now.list ≡ now.args.out.old
+      ++ specs.repeated (λ k. specs.repeated (λ j. kernel_specs.item now.values.now (now.at + k * now.step + j * now.stride) ∷ []) now.inner) now.k
+      ++ specs.repeated (λ j. kernel_specs.item now.values.now (now.at + now.k * now.step + j * now.stride) ∷ []) now.j;
+  };
+  loop-j-measure = λ now. now.inner - now.j;
+}
+
+abbrev pub join : goal.join-given {0}
+join = record {
+  loop-o = λ now. record {
+    inside : now.o ≤ now.outer;
+    filled : now.out ≡ specs.repeated (λ o.
+      take now.left (drop (o * now.left) now.a.now) ++ take now.right (drop (o * now.right) now.b.now)) now.o;
+  };
+  loop-o-measure = λ now. now.outer - now.o;
+}
+
+abbrev pub scatter : goal.scatter-given {0}
+scatter = record {
+  loop-o = λ now. record {
+    inside : now.o ≤ now.outer;
+    filled : now.out ≡ specs.repeated (λ o. specs.repeated
+      (specs.slot now.values.now (o * now.width) now.count now.inner now.start now.step) now.len) now.o;
+  };
+  loop-o-measure = λ now. now.outer - now.o;
+}
+
+abbrev pub scatter_block : goal.scatter_block-given {0}
+scatter_block = record {
+  loop-j = λ now. record {
+    inside : now.j ≤ now.len;
+    filled : now.out.old ≡ now.args.out.old
+      ++ specs.repeated (specs.slot now.values.now now.base now.count now.inner now.start now.step) now.j;
+  };
+  loop-j-measure = λ now. now.len - now.j;
+}
+
+abbrev pub zeros : goal.zeros-given {0}
+zeros = record {
+  loop-k = λ now. record {
+    inside : now.k ≤ now.count;
+    filled : now.out.old ≡ now.args.out.old ++ replicate now.k specs.nothing;
+  };
+  loop-k-measure = λ now. now.count - now.k;
+}
+
+abbrev pub overlap : goal.overlap-given {0}
+overlap = record {
+  loop-o = λ now. record {
+    inside : now.o ≤ now.outer;
+    done : specs.Grid (λ o b it. (l r : ℕ) → l < now.len → r < now.inner → b ≡ l * now.inner + r
+      → kernel_specs.number it ≡ specs.overlapped (specs.window_cell now.values.now (o * now.width) now.wide now.size r) now.size now.step l now.count)
+      now.o (now.len * now.inner) now.out;
+  };
+  loop-o-measure = λ now. now.outer - now.o;
+}
+
+abbrev pub overlap_block : goal.overlap_block-given {0}
+overlap_block = record {
+  loop-l = λ now. record {
+    inside : now.l ≤ now.len;
+    done : (more : _) × (now.out.old ≡ now.args.out.old ++ more)
+      × specs.Grid (λ l r it. kernel_specs.number it
+          ≡ specs.overlapped (specs.window_cell now.values.now now.base now.wide now.size r) now.size now.step l now.count) now.l now.inner more;
+  };
+  loop-l-measure = λ now. now.len - now.l;
+}
+
+abbrev pub overlap_row : goal.overlap_row-given {0}
+overlap_row = record {
+  loop-r = λ now. record {
+    inside : now.r ≤ now.inner;
+    done : (more : _) × (now.out.old ≡ now.args.out.old ++ more)
+      × kernel_specs.Each (λ r. specs.overlapped (specs.window_cell now.values.now now.base now.wide now.size r) now.size now.step now.at now.count) now.r more;
+  };
+  loop-r-measure = λ now. now.inner - now.r;
+}
+
+abbrev pub overlap_cell : goal.overlap_cell-given {0}
+overlap_cell = record {
+  loop-k = λ now. record {
+    from : now.first ≤ now.k;
+    end : (now.k ≤ now.last) ⊎ (now.k ≡ now.first);
+    done : now.total ≡ specs.overlapped (λ k j. kernel_specs.item now.values.now (now.base + k * now.wide + j)) now.size now.step now.at now.k;
+  };
+  loop-k-measure = λ now. now.last - now.k;
+}

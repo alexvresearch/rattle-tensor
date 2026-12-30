@@ -1,0 +1,61 @@
+use std::thread;
+use workers::{matmul, turned_matmul};
+
+fn numbers(count: usize, seed: usize) -> Vec<f64> {
+    (0..count).map(|i| ((i * 7919 + seed) % 1009) as f64 / 97.0 - 5.0).collect()
+}
+
+/// The product of a table with its axes exchanged is that of its exchanged copy, bit for bit.
+fn turned() {
+    let hard = [f64::NAN, -0.0, 0.0, f64::INFINITY, f64::NEG_INFINITY, 1e300, -1e-310];
+    for (rows, inner, cols) in [(0usize, 4usize, 3usize), (3, 0, 4), (4, 3, 0), (1, 1, 1), (5, 255, 13), (6, 256, 16), (7, 257, 28), (9, 600, 7), (130, 300, 33), (3, 5000, 41)] {
+        for odd in [false, true] {
+            let mut left = numbers(inner * rows, 5);
+            let right = numbers(inner * cols, 17);
+            if odd { for i in 0..left.len() { if i % 97 == 3 { left[i] = hard[i % 7]; } } }
+            let mut copy = Vec::new();
+            for i in 0..rows { for k in 0..inner { copy.push(left[k * rows + i]); } }
+            let bits = |it: Vec<f64>| -> Vec<u64> { it.iter().map(|x| if x.is_nan() { 0 } else { x.to_bits() }).collect() };
+            let one = bits(kernels::matmul(&copy, &right, rows, inner, cols));
+            for threads in [0usize, 1, 2, 3, 8, 100] {
+                assert_eq!(bits(turned_matmul(&left, &right, rows, inner, cols, threads)), one);
+            }
+        }
+    }
+}
+
+fn main() {
+    turned();
+    for rows in [0usize, 1, 7, 8, 9, 15, 16, 33, 64] {
+        for (inner, cols) in [(0usize, 3usize), (5, 0), (1, 1), (6, 11), (20, 16)] {
+            let (a, b) = (numbers(rows * inner, 3), numbers(inner * cols, 11));
+            let one = kernels::matmul(&a, &b, rows, inner, cols);
+            for threads in [0usize, 1, 2, 3, 5, 8, 100] {
+                assert_eq!(matmul(&a, &b, rows, inner, cols, threads), one);
+            }
+        }
+    }
+    // These are large enough to use several threads. The last one also packs on
+    // several, and no number of rows is a multiple of four.
+    for (rows, inner, cols) in [(190usize, 170usize, 173usize), (45, 390, 385), (9, 1000, 700)] {
+        let (a, b) = (numbers(rows * inner, 3), numbers(inner * cols, 11));
+        let one = kernels::matmul(&a, &b, rows, inner, cols);
+        for threads in [2usize, 3, 8, 100, 2] {
+            assert_eq!(matmul(&a, &b, rows, inner, cols, threads), one);
+        }
+    }
+    // Several callers start threads of their own at once.
+    thread::scope(|scope| {
+        for caller in 0..6usize {
+            scope.spawn(move || {
+                let (rows, inner, cols) = (129 + caller, 131, 133 - caller);
+                let (a, b) = (numbers(rows * inner, caller), numbers(inner * cols, 11));
+                let one = kernels::matmul(&a, &b, rows, inner, cols);
+                for turn in 0..200usize {
+                    assert_eq!(matmul(&a, &b, rows, inner, cols, 2 + turn % 9), one);
+                }
+            });
+        }
+    });
+    println!("workers ok");
+}

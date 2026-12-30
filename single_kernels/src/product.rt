@@ -1,0 +1,503 @@
+//! The matrix product, twenty-four columns by four rows at a time, and then eight.
+
+use std::simd::{f32x8, StdFloat};
+
+ghost { use Rattle.single_kernels.specs as specs };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from RattleIeee.Arithmetic use mul_add };
+ghost { from RattleIeee.Float use binary32 };
+ghost { from native.List use drop, length, take };
+ghost { from std.List use ◌++◌ };
+ghost { from std.Logic use ◌⊎◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// Some columns of a table, packed so that each row's cells lie together. A
+/// row takes 24 places if all of them are used, and eight if not.
+#[derive(Drop)]
+pub struct Panel {
+    wide: usize,
+    cells: Vec<f32>,
+}
+
+/// Where each panel of a table with `cols` columns starts, and its width.
+pub fn cuts(cols: usize) -> Vec<(usize, usize)>
+    ensures { specs.Tiled 0 cols result }
+{
+    let mut out = Vec::new();
+    let mut j = 0usize;
+    while cols - j >= 24 {
+        out.push((j, 24));
+        j += 24;
+    }
+    while j < cols {
+        let wide = if cols - j < 8 { cols - j } else { 8 };
+        out.push((j, wide));
+        j += wide;
+    }
+    out
+}
+
+/// Pack `wide` columns from `from` on.
+pub fn panel(right: &[f32], inner: usize, cols: usize, from: usize, wide: usize) -> Panel
+    requires long { length right.now ≡ inner * cols }
+    requires inside { from + wide ≤ cols }
+    requires small { (wide ≡ 24) ⊎ (wide ≤ 8) }
+    ensures wide { result.wide ≡ wide }
+    ensures cells { specs.Holds inner cols from right.now result }
+{
+    let size = if wide == 24 { 24 } else { 8 };
+    let mut cells = Vec::with_capacity(inner.saturating_mul(size));
+    pack(right, inner, cols, from, wide, size, &mut cells);
+    Panel { wide, cells }
+}
+
+/// Write the product of some rows and a packed table. Only the contract uses
+/// `right`, the table before it was packed.
+pub fn fill(left: &[f32], right: &[f32], panels: &[Panel], rows: usize, inner: usize, cols: usize, out: &mut [f32])
+    requires left { length left.now ≡ rows * inner }
+    requires panels { specs.Packs inner cols right.now 0 panels.now }
+    requires out { length out.old ≡ rows * cols }
+    ensures { specs.Product rows inner cols left.now right.now out.new }
+{
+    clear(out);
+    let mut j = 0usize;
+    let mut rest = panels;
+    while let Some((it, more)) = rest.split_first() {
+        if it.wide == 24 {
+            by_triple(left, right, &it.cells, rows, inner, cols, j, out);
+        } else {
+            by_eight(left, right, &it.cells, rows, inner, cols, j, it.wide, out);
+        }
+        j += it.wide;
+        rest = more;
+    }
+}
+
+fn clear(out: &mut [f32])
+    ensures long { length out.new ≡ length out.old }
+    ensures cells { (i : ℕ) → i < length out.old → specs.item out.new i ≡ specs.none }
+{
+    let mut i = 0usize;
+    while i < out.len() {
+        out[i] = 0.0;
+        i += 1;
+    }
+}
+
+/// The matrix product of `rows` x `inner` and `inner` x `cols` cells.
+pub fn matmul(left: &[f32], right: &[f32], rows: usize, inner: usize, cols: usize) -> Vec<f32>
+    requires left { length left.now ≡ rows * inner }
+    requires right { length right.now ≡ inner * cols }
+    requires fits { rows * cols < 2 ^ 64 }
+    ensures { specs.Product rows inner cols left.now right.now result }
+{
+    let mut out = vec![0.0; rows * cols];
+    let mut panel = Vec::with_capacity(right.len().min(inner.saturating_mul(24)));
+    add_product(left, right, rows, inner, cols, &mut panel, &mut out);
+    out
+}
+
+/// The most rows of the two tables that `turned_rows` works on at once.
+const TILE: usize = 256;
+
+/// Some rows of the product of `left`, with its axes exchanged, and `right`: the
+/// `few` rows from `first` on. Both tables have `inner` rows. It takes a few of
+/// those at a time, so there is never a whole copy of `left`.
+pub fn turned_rows(left: &[f32], right: &[f32], rows: usize, inner: usize, cols: usize, first: usize, few: usize, out: &mut [f32])
+    requires left { length left.now ≡ inner * rows }
+    requires right { length right.now ≡ inner * cols }
+    requires inside { first + few ≤ rows }
+    requires out { length out.old ≡ few * cols }
+    ensures { specs.TurnedRows rows inner cols first few left.now right.now out.new }
+{
+    clear(out);
+    let mut some = Vec::new();
+    let mut panel = Vec::new();
+    let mut from = 0usize;
+    while from < inner {
+        let size = TILE.min(inner - from);
+        turn(left.split_at(from * rows).1.split_at(size * rows).0, size, rows, first, few, &mut some);
+        let part = right.split_at(from * cols).1.split_at(size * cols).0;
+        add_product(&some, part, few, size, cols, &mut panel, out);
+        from += size;
+    }
+}
+
+/// Some columns of a table as rows: the `few` from `first` on.
+fn turn(table: &[f32], rows: usize, cols: usize, first: usize, few: usize, out: &mut Vec<f32>)
+    requires table { length table.now ≡ rows * cols }
+    requires inside { first + few ≤ cols }
+    ensures long { length out.new ≡ few * rows }
+    ensures cells { (i k : ℕ) → i < few → k < rows → specs.item out.new (i * rows + k) ≡ specs.item table.now (k * cols + (first + i)) }
+{
+    out.clear();
+    let mut i = 0usize;
+    while i < few {
+        let mut k = 0usize;
+        while k < rows {
+            out.push(row(table, rows, cols, k)[first + i]);
+            k += 1;
+        }
+        i += 1;
+    }
+}
+
+/// Add a matrix product to what `out` holds. `panel` is only room to work in.
+fn add_product(left: &[f32], right: &[f32], rows: usize, inner: usize, cols: usize, panel: &mut Vec<f32>, out: &mut [f32])
+    requires left { length left.now ≡ rows * inner }
+    requires right { length right.now ≡ inner * cols }
+    requires out { length out.old ≡ rows * cols }
+    ensures { specs.Added rows inner cols left.now right.now out.old out.new }
+{
+    let mut j = 0usize;
+    while cols - j >= 24 {
+        pack(right, inner, cols, j, 24, 24, panel);
+        by_triple(left, right, panel, rows, inner, cols, j, out);
+        j += 24;
+    }
+    while j < cols {
+        let wide = if cols - j < 8 { cols - j } else { 8 };
+        pack(right, inner, cols, j, wide, 8, panel);
+        by_eight(left, right, panel, rows, inner, cols, j, wide, out);
+        j += wide;
+    }
+}
+
+/// Add every row times the 24 columns of a panel.
+fn by_triple(left: &[f32], right: &[f32], panel: &[f32], rows: usize, inner: usize, cols: usize, j: usize, out: &mut [f32])
+    requires left { length left.now ≡ rows * inner }
+    requires panel { length panel.now ≡ inner * 24 }
+    requires inside { j + 24 ≤ cols }
+    requires cells { specs.Packed 24 inner cols j 24 right.now panel.now }
+    requires out { length out.old ≡ rows * cols }
+    ensures { specs.Filled (specs.Until j 24 rows) (specs.Beyond j 24 rows) rows inner cols left.now right.now out.old out.new }
+{
+    let mut i = 0usize;
+    while rows - i >= 4 {
+        let start = (
+            triple_at(out, rows, cols, i, j),
+            triple_at(out, rows, cols, i + 1, j),
+            triple_at(out, rows, cols, i + 2, j),
+            triple_at(out, rows, cols, i + 3, j),
+        );
+        let (a, b, c, d) = four_by_triple(
+            start,
+            row(left, rows, inner, i),
+            row(left, rows, inner, i + 1),
+            row(left, rows, inner, i + 2),
+            row(left, rows, inner, i + 3),
+            panel,
+        );
+        put_triple(out, rows, cols, i, j, a);
+        put_triple(out, rows, cols, i + 1, j, b);
+        put_triple(out, rows, cols, i + 2, j, c);
+        put_triple(out, rows, cols, i + 3, j, d);
+        i += 4;
+    }
+    while i < rows {
+        let start = triple_at(out, rows, cols, i, j);
+        let a = one_by_triple(start, row(left, rows, inner, i), panel);
+        put_triple(out, rows, cols, i, j, a);
+        i += 1;
+    }
+}
+
+/// Add every row times the `wide` columns of a panel, which are at most eight.
+fn by_eight(left: &[f32], right: &[f32], panel: &[f32], rows: usize, inner: usize, cols: usize, j: usize, wide: usize, out: &mut [f32])
+    requires left { length left.now ≡ rows * inner }
+    requires panel { length panel.now ≡ inner * 8 }
+    requires inside { (j + wide ≤ cols) × (wide ≤ 8) }
+    requires cells { specs.Packed 8 inner cols j wide right.now panel.now }
+    requires out { length out.old ≡ rows * cols }
+    ensures { specs.Filled (specs.Until j wide rows) (specs.Beyond j wide rows) rows inner cols left.now right.now out.old out.new }
+{
+    let mut i = 0usize;
+    while rows - i >= 4 {
+        let start = (
+            eight_at(out, rows, cols, i, j, wide),
+            eight_at(out, rows, cols, i + 1, j, wide),
+            eight_at(out, rows, cols, i + 2, j, wide),
+            eight_at(out, rows, cols, i + 3, j, wide),
+        );
+        let (a, b, c, d) = four(
+            start,
+            row(left, rows, inner, i),
+            row(left, rows, inner, i + 1),
+            row(left, rows, inner, i + 2),
+            row(left, rows, inner, i + 3),
+            panel,
+        );
+        put(out, rows, cols, i, j, wide, a);
+        put(out, rows, cols, i + 1, j, wide, b);
+        put(out, rows, cols, i + 2, j, wide, c);
+        put(out, rows, cols, i + 3, j, wide, d);
+        i += 4;
+    }
+    while i < rows {
+        let start = eight_at(out, rows, cols, i, j, wide);
+        let a = one(start, row(left, rows, inner, i), panel);
+        put(out, rows, cols, i, j, wide, a);
+        i += 1;
+    }
+}
+
+/// The 24 cells of row `i` from column `j` on.
+#[inline(always)]
+fn triple_at(out: &[f32], rows: usize, cols: usize, i: usize, j: usize) -> Triple
+    requires long { length out.now ≡ rows * cols }
+    requires inside { (i < rows) × (j + 24 ≤ cols) }
+    ensures { (c : ℕ) → c < 24 → specs.item (specs.triple result) c ≡ specs.item out.now (i * cols + j + c) }
+{ triple(out.split_at(i * cols + j).1, 0) }
+
+/// The `wide` cells of row `i` from column `j` on, and zeros after them.
+#[inline(always)]
+fn eight_at(out: &[f32], rows: usize, cols: usize, i: usize, j: usize, wide: usize) -> f32x8
+    requires long { length out.now ≡ rows * cols }
+    requires inside { (i < rows) × (j + wide ≤ cols) × (wide ≤ 8) }
+    ensures { (c : ℕ) → c < wide → specs.item result c ≡ specs.item out.now (i * cols + j + c) }
+{
+    let rest = out.split_at(i * cols + j).1;
+    if wide == 8 { return f32x8::from_slice(rest); }
+    let mut cells = [0.0; 8];
+    let mut c = 0usize;
+    while c < wide {
+        cells[c] = rest[c];
+        c += 1;
+    }
+    f32x8::from_array(cells)
+}
+
+/// One row of a table.
+#[inline(always)]
+fn row<'a>(table: &'a [f32], rows: usize, cols: usize, i: usize) -> &'a [f32]
+    requires long { length table.now ≡ rows * cols }
+    requires inside { i < rows }
+    ensures long { length result.now ≡ cols }
+    ensures cells { (k : ℕ) → k < cols → specs.item result.now k ≡ specs.item table.now (i * cols + k) }
+{
+    table.split_at(i * cols).1.split_at(cols).0
+}
+
+/// Copy `wide` columns so that each row's cells lie together. Every row takes
+/// `size` places.
+fn pack(right: &[f32], inner: usize, cols: usize, from: usize, wide: usize, size: usize, panel: &mut Vec<f32>)
+    requires long { length right.now ≡ inner * cols }
+    requires inside { (wide ≤ size) × (from + wide ≤ cols) }
+    ensures long { length panel.new ≡ inner * size }
+    ensures cells { specs.Packed size inner cols from wide right.now panel.new }
+{
+    panel.clear();
+    let mut k = 0usize;
+    while k < inner {
+        let cells = row(right, inner, cols, k);
+        if wide == size {
+            panel.extend_from_slice(cells.split_at(from).1.split_at(size).0);
+        } else {
+            let mut c = 0usize;
+            while c < size {
+                panel.push(if c < wide { cells[from + c] } else { 0.0 });
+                c += 1;
+            }
+        }
+        k += 1;
+    }
+}
+
+/// Add one term to each of eight sums. Each sum rounds once.
+#[inline(always)]
+fn step(sums: f32x8, a: f32, b: f32x8) -> f32x8
+    ensures {
+        (c : ℕ) → c < 8
+          → specs.number (specs.item result c)
+            ≡ mul_add binary32 (specs.number a) (specs.number (specs.item b c)) (specs.number (specs.item sums c))
+    }
+{
+    f32x8::splat(a).mul_add(b, sums)
+}
+
+/// Row `k` of a panel.
+#[inline(always)]
+fn eight(panel: &[f32], k: usize) -> f32x8
+    requires { k * 8 + 8 ≤ length panel.now }
+    ensures { (c : ℕ) → c < 8 → specs.item result c ≡ specs.item panel.now (k * 8 + c) }
+{
+    f32x8::from_slice(panel.split_at(k * 8).1)
+}
+
+/// Four rows times the eight columns of a panel, added to `start`.
+fn four(start: (f32x8, f32x8, f32x8, f32x8), a: &[f32], b: &[f32], c: &[f32], d: &[f32], panel: &[f32]) -> (f32x8, f32x8, f32x8, f32x8)
+    requires rows { (length b.now ≡ length a.now) × (length c.now ≡ length a.now) × (length d.now ≡ length a.now) }
+    requires panel { length panel.now ≡ length a.now * 8 }
+    ensures a { specs.Sums 8 start.0 a.now panel.now (length a.now) result.0 }
+    ensures b { specs.Sums 8 start.1 b.now panel.now (length a.now) result.1 }
+    ensures c { specs.Sums 8 start.2 c.now panel.now (length a.now) result.2 }
+    ensures d { specs.Sums 8 start.3 d.now panel.now (length a.now) result.3 }
+{
+    let mut in_a = start.0;
+    let mut in_b = start.1;
+    let mut in_c = start.2;
+    let mut in_d = start.3;
+    let mut k = 0usize;
+    while k < a.len() {
+        let cells = eight(panel, k);
+        in_a = step(in_a, a[k], cells);
+        in_b = step(in_b, b[k], cells);
+        in_c = step(in_c, c[k], cells);
+        in_d = step(in_d, d[k], cells);
+        k += 1;
+    }
+    (in_a, in_b, in_c, in_d)
+}
+
+/// One row times the eight columns of a panel, added to `start`.
+fn one(start: f32x8, a: &[f32], panel: &[f32]) -> f32x8
+    requires { length panel.now ≡ length a.now * 8 }
+    ensures { specs.Sums 8 start a.now panel.now (length a.now) result }
+{
+    let mut sums = start;
+    let mut k = 0usize;
+    while k < a.len() {
+        sums = step(sums, a[k], eight(panel, k));
+        k += 1;
+    }
+    sums
+}
+
+/// Write the first `wide` sums into row `i`, from column `j` on.
+#[inline(always)]
+fn put(out: &mut [f32], rows: usize, cols: usize, i: usize, j: usize, wide: usize, sums: f32x8)
+    requires long { length out.old ≡ rows * cols }
+    requires inside { (i < rows) × (j + wide ≤ cols) × (wide ≤ 8) }
+    ensures long { length out.new ≡ length out.old }
+    ensures wrote { (c : ℕ) → c < wide → specs.item out.new (i * cols + j + c) ≡ specs.item sums c }
+    ensures kept {
+        (at : ℕ) → (at < i * cols + j) ⊎ (i * cols + j + wide ≤ at) → specs.item out.new at ≡ specs.item out.old at
+    }
+{
+    let at = i * cols + j;
+    if wide == 8 {
+        sums.copy_to_slice(out.split_at_mut(at).1);
+    } else {
+        let cells = sums.to_array();
+        let mut c = 0usize;
+        while c < wide {
+            out[at + c] = cells[c];
+            c += 1;
+        }
+    }
+}
+
+/// Twenty-four sums, or 24 cells of a panel.
+#[derive(Clone, Copy)]
+pub(crate) struct Triple {
+    low: f32x8,
+    mid: f32x8,
+    high: f32x8,
+}
+
+/// Row `k` of a panel.
+#[inline(always)]
+fn triple(panel: &[f32], k: usize) -> Triple
+    requires { k * 24 + 24 ≤ length panel.now }
+    ensures { (c : ℕ) → c < 24 → specs.item (specs.triple result) c ≡ specs.item panel.now (k * 24 + c) }
+{
+    let cells = panel.split_at(k * 24).1.split_at(24).0;
+    Triple {
+        low: f32x8::from_slice(cells),
+        mid: f32x8::from_slice(cells.split_at(8).1),
+        high: f32x8::from_slice(cells.split_at(16).1),
+    }
+}
+
+/// Add one term to each of eight sums. Each sum rounds once.
+#[inline(always)]
+fn third(sums: f32x8, a: f32x8, b: f32x8) -> f32x8
+    ensures {
+        (c : ℕ) → c < 8
+          → specs.number (specs.item result c)
+            ≡ mul_add binary32 (specs.number (specs.item a c)) (specs.number (specs.item b c)) (specs.number (specs.item sums c))
+    }
+{
+    a.mul_add(b, sums)
+}
+
+/// Add one term to each of 24 sums.
+#[inline(always)]
+fn more(sums: Triple, a: f32, b: Triple) -> Triple
+    ensures {
+        (c : ℕ) → c < 24
+          → specs.number (specs.item (specs.triple result) c)
+            ≡ mul_add binary32 (specs.number a) (specs.number (specs.item (specs.triple b) c))
+                (specs.number (specs.item (specs.triple sums) c))
+    }
+{
+    let a = f32x8::splat(a);
+    Triple { low: third(sums.low, a, b.low), mid: third(sums.mid, a, b.mid), high: third(sums.high, a, b.high) }
+}
+
+/// Four rows times the 24 columns of a panel, added to `start`.
+fn four_by_triple(start: (Triple, Triple, Triple, Triple), a: &[f32], b: &[f32], c: &[f32], d: &[f32], panel: &[f32]) -> (Triple, Triple, Triple, Triple)
+    requires rows { (length b.now ≡ length a.now) × (length c.now ≡ length a.now) × (length d.now ≡ length a.now) }
+    requires panel { length panel.now ≡ length a.now * 24 }
+    ensures a { specs.Sums 24 (specs.triple start.0) a.now panel.now (length a.now) (specs.triple result.0) }
+    ensures b { specs.Sums 24 (specs.triple start.1) b.now panel.now (length a.now) (specs.triple result.1) }
+    ensures c { specs.Sums 24 (specs.triple start.2) c.now panel.now (length a.now) (specs.triple result.2) }
+    ensures d { specs.Sums 24 (specs.triple start.3) d.now panel.now (length a.now) (specs.triple result.3) }
+{
+    let mut in_a = start.0;
+    let mut in_b = start.1;
+    let mut in_c = start.2;
+    let mut in_d = start.3;
+    let mut k = 0usize;
+    while k < a.len() {
+        let cells = triple(panel, k);
+        in_a = more(in_a, a[k], cells);
+        in_b = more(in_b, b[k], cells);
+        in_c = more(in_c, c[k], cells);
+        in_d = more(in_d, d[k], cells);
+        k += 1;
+    }
+    (in_a, in_b, in_c, in_d)
+}
+
+/// One row times the 24 columns of a panel, added to `start`.
+fn one_by_triple(start: Triple, a: &[f32], panel: &[f32]) -> Triple
+    requires { length panel.now ≡ length a.now * 24 }
+    ensures { specs.Sums 24 (specs.triple start) a.now panel.now (length a.now) (specs.triple result) }
+{
+    let mut sums = start;
+    let mut k = 0usize;
+    while k < a.len() {
+        sums = more(sums, a[k], triple(panel, k));
+        k += 1;
+    }
+    sums
+}
+
+/// Write eight numbers from `at` on.
+#[inline(always)]
+fn put_eight(out: &mut [f32], at: usize, cells: f32x8)
+    requires { at + 8 ≤ length out.old }
+    ensures long { length out.new ≡ length out.old }
+    ensures wrote { (c : ℕ) → c < 8 → specs.item out.new (at + c) ≡ specs.item cells c }
+    ensures kept { (spot : ℕ) → (spot < at) ⊎ (at + 8 ≤ spot) → specs.item out.new spot ≡ specs.item out.old spot }
+{
+    cells.copy_to_slice(out.split_at_mut(at).1);
+}
+
+/// Write 24 sums into row `i`, from column `j` on.
+#[inline(always)]
+fn put_triple(out: &mut [f32], rows: usize, cols: usize, i: usize, j: usize, sums: Triple)
+    requires long { length out.old ≡ rows * cols }
+    requires inside { (i < rows) × (j + 24 ≤ cols) }
+    ensures long { length out.new ≡ length out.old }
+    ensures wrote { (c : ℕ) → c < 24 → specs.item out.new (i * cols + j + c) ≡ specs.item (specs.triple sums) c }
+    ensures kept {
+        (at : ℕ) → (at < i * cols + j) ⊎ (i * cols + j + 24 ≤ at) → specs.item out.new at ≡ specs.item out.old at
+    }
+{
+    let at = i * cols + j;
+    put_eight(out, at, sums.low);
+    put_eight(out, at + 8, sums.mid);
+    put_eight(out, at + 16, sums.high);
+}

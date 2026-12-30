@@ -1,0 +1,295 @@
+pub mod Faults
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.tensors.types use Error, Mismatch, Shape
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from Rattle.kernels.types use Binary, fold-Fold as Fold, Sum
+from Rattle.single_kernels.specs use along, apply, item, listed, number
+from Rattle.shapes.specs use Broadcast, Inside, cells, counted, counted_back, offset, place, swap
+from Rattle.single_workers.specs use Stacked
+from Rattle.single_stretching.specs use Covers, nothing, overlapped, padded, source
+from RattleIeee.Arithmetic use div
+from RattleIeee.Convert use of_int, rounded
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from RattleIeee.Float use Float, binary32
+from RattleIntegers.Integer use pos
+from native.Bool use eqb
+from native.List use drop, get_or, length, set, take
+from std.Bool use cond, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Path use ◌≡◌
+
+-- Each cell of `out` is the 32-bit float nearest to a cell of `values`.
+abbrev pub Narrowed : (values out : List Float) → Type 0
+Narrowed values out = (length out ≡ length values) × ((i : ℕ) → i < length values → number (item out i) ≡ rounded binary32 (item values i))
+
+-- The same numbers.
+abbrev pub Widened : (values out : List Float) → Type 0
+Widened values out = (length out ≡ length values) × ((i : ℕ) → i < length values → number (item out i) ≡ number (item values i))
+
+abbrev pub AllFinite : List Float → Type 0
+AllFinite values = (i : ℕ) → i < length values → is_finite (item values i) ≡ true
+
+-- The cell of an array at an index of a shape that it's repeated to fill.
+abbrev pub cell : (shape : List ℕ) (values : List Float) (index : List ℕ) → Float
+cell shape values index = item values (place shape (source shape index))
+
+-- `out` has shape `to`, and each cell repeats one of `values`.
+abbrev pub Spread : (from : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
+Spread from values to out =
+    (length out ≡ cells to) × ((index : List ℕ) → Inside to index → item out (place to index) ≡ cell from values index)
+
+-- Each cell of `out` is one operation on a cell of `a` and a cell of `b`.
+abbrev pub Combined : (op : Binary) (a : List ℕ) (left : List Float) (b : List ℕ) (right : List Float)
+    (shape : List ℕ) (out : List Float) → Type 0
+Combined op a left b right shape out =
+    Broadcast a b shape
+      × ((index : List ℕ) → Inside shape index
+          → number (item out (place shape index)) ≡ apply op (cell a left index) (cell b right index))
+
+-- The cells along one axis, at an index of the others.
+abbrev pub across : (shape : List ℕ) (values : List Float) (axis : ℕ) (index : List ℕ) → List Float
+across shape values axis index = listed (λ k. item values (place shape (set index axis k))) (get_or shape axis 0)
+
+-- The axis has length one in `to`, and each cell of `out` folds the cells along it.
+abbrev pub Folded : (op : Fold) (axis : ℕ) (shape : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
+Folded op axis shape values to out =
+    (axis < length shape) × (to ≡ set shape axis 1)
+      × ((index : List ℕ) → Inside to index
+          → number (item out (place to index)) ≡ along op (cells (drop (suc axis) shape)) (across shape values axis index))
+
+-- The sum along the axis over its length, each rounded.
+abbrev pub Averaged : (axis : ℕ) (shape : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
+Averaged axis shape values to out =
+    (axis < length shape) × (to ≡ set shape axis 1)
+      × ((index : List ℕ) → Inside to index
+          → number (item out (place to index))
+              ≡ div binary32 (along Sum (cells (drop (suc axis) shape)) (across shape values axis index))
+                  (number (of_int binary32 (pos (get_or shape axis 0)))))
+
+-- `out` holds the cells of `values` with two axes exchanged.
+abbrev pub Swapped : (a b : ℕ) (shape : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
+Swapped a b shape values to out =
+    (a < length shape) × (b < length shape) × (to ≡ swap shape a b)
+      × ((index : List ℕ) → Inside to index → item out (place to index) ≡ item values (place shape (swap index a b)))
+
+-- `count` is how many of `start`, `start + step`, ... come before `end`.
+abbrev pub Steps : (start end step count : ℕ) → Type 0
+Steps start end step count = (k : ℕ) → (k < count → start + k * step < end) × (start + k * step < end → k < count)
+
+-- `out` holds the cells at `start`, `start + step`, ... before `end` on one axis.
+abbrev pub Sliced : (axis start end step : ℕ) (shape : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
+Sliced axis start end step shape values to out =
+    (axis < length shape) × (end ≤ get_or shape axis 0) × (count : ℕ) × Steps start end step count × (to ≡ set shape axis count)
+      × ((index : List ℕ) → Inside to index
+          → item out (place to index) ≡ item values (place shape (set index axis (start + get_or index axis 0 * step))))
+
+-- `out` holds the cells of `values` where `Sliced` would take them from, and
+-- zeros everywhere else.
+abbrev pub Restored : (axis start end step : ℕ) (from : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
+Restored axis start end step from values to out =
+    (axis < length to) × (end ≤ get_or to axis 0) × (count : ℕ) × Steps start end step count × (from ≡ set to axis count)
+      × ((index : List ℕ) → Inside from index
+          → item out (place to (set index axis (start + get_or index axis 0 * step))) ≡ item values (place from index))
+      × ((index : List ℕ) → Inside to index → ((k : ℕ) → k < count → get_or index axis 0 ≡ start + k * step → ⊥)
+          → item out (place to index) ≡ nothing)
+
+-- Window `i` along the axis holds the cells at `i * step`, `i * step + 1`, ... on
+-- a new last axis of length `size`. Every window that fits is there.
+abbrev pub Windowed : (axis size step : ℕ) (shape : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
+Windowed axis size step shape values to out =
+    (axis < length shape) × (0 < size) × (size ≤ get_or shape axis 0)
+      × (count : ℕ) × Steps 0 (get_or shape axis 0 - size + 1) step count × (to ≡ set shape axis count ++ size ∷ [])
+      × ((index : List ℕ) → Inside to index
+          → item out (place to index)
+              ≡ item values (place shape (set (take (length shape) index) axis
+                  (get_or index (length shape) 0 + get_or index axis 0 * step))))
+
+-- `values` holds windows of an array of shape `to`, as `Windowed` gives them. Each
+-- place of `out` has the sum of the window cells that lie on it.
+abbrev pub Overlaid : (axis step : ℕ) (from : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
+Overlaid axis step from values to out =
+    (axis < length to) × (size : ℕ) × (count : ℕ) × (0 < size) × (size ≤ get_or to axis 0)
+      × Steps 0 (get_or to axis 0 - size + 1) step count × (from ≡ set to axis count ++ size ∷ [])
+      × ((index : List ℕ) → Inside to index
+          → number (item out (place to index))
+              ≡ overlapped (λ k j. item values (place from (set index axis k ++ j ∷ []))) size step (get_or index axis 0) count)
+
+-- The shapes agree on the other axes. Along this one, `out` holds the cells of
+-- `a` and then the cells of `b`.
+abbrev pub Joined : (axis : ℕ) (a : List ℕ) (left : List Float) (b : List ℕ) (right : List Float) (to : List ℕ) (out : List Float) → Type 0
+Joined axis a left b right to out =
+    (axis < length a) × (set b axis (get_or a axis 0) ≡ a) × (to ≡ set a axis (get_or a axis 0 + get_or b axis 0))
+      × ((index : List ℕ) → Inside to index → get_or index axis 0 < get_or a axis 0
+          → item out (place to index) ≡ item left (place a index))
+      × ((index : List ℕ) (k : ℕ) → Inside to index → get_or index axis 0 ≡ get_or a axis 0 + k
+          → item out (place to index) ≡ item right (place b (set index axis k)))
+
+-- Both arrays stack matrices along the same first axes, and `out` stacks their products.
+abbrev pub Products : (a : List ℕ) (left : List Float) (b : List ℕ) (right : List Float) (to : List ℕ) (out : List Float) → Type 0
+Products a left b right to out =
+    (front : List ℕ) × (rows : ℕ) × (inner : ℕ) × (cols : ℕ)
+      × (a ≡ front ++ rows ∷ inner ∷ []) × (b ≡ front ++ inner ∷ cols ∷ []) × (to ≡ front ++ rows ∷ cols ∷ [])
+      × Stacked (cells front) rows inner cols left right out
+
+-- One axis of a sum into a smaller shape. It's added up if it has length one
+-- there, and else kept. An axis that already has length one is kept too.
+abbrev pub Reduces : (own : List ℕ) (axis : ℕ) (shape : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
+Reduces own axis shape values to out =
+    ((get_or own axis 0 ≡ 1) × Folded Sum axis shape values to out)
+      ⊎ (((get_or own axis 0 ≢ 1) ⊎ (get_or shape axis 0 ≡ 1)) × (to ≡ shape) × (out ≡ values))
+
+-- The first `count` axes, one after the other.
+abbrev pub Reduced : (own : List ℕ) (count : ℕ) (shape : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
+Reduced own zero shape values to out = (to ≡ shape) × (out ≡ values)
+Reduced own (suc count) shape values to out =
+    (mid : List ℕ) × (cells : List Float) × Reduced own count shape values mid cells × Reduces own count mid cells to out
+
+-- `out` adds up the cells of `values` that repeat the same cell of the shape `to`.
+abbrev pub Summed : (shape : List ℕ) (values : List Float) (to : List ℕ) (out : List Float) → Type 0
+Summed shape values to out =
+    Covers to shape × (last : List ℕ) × Reduced (padded to (length shape)) (length shape) shape values last out
+
+-- ---- When an operation fails
+
+-- The fault of a result: its error, or none when it succeeds.
+abbrev pub Told : {A : Type 0} (fault : Option Error → Type 0) → Result A Error → Type 0
+Told fault (Err error) = fault (Some error)
+Told fault (Ok _) = fault None
+
+-- Each of these says which faults a call has. This one has none.
+abbrev pub Passes : Option Error → Type 0
+Passes fault = fault ≡ None
+
+-- An error if something doesn't hold, and else what comes next.
+abbrev pub Unless : (fine : Type 0) → Error → (Option Error → Type 0) → Option Error → Type 0
+Unless fine error next fault = ((fine → ⊥) × (fault ≡ Some error)) ⊎ (fine × next fault)
+
+-- The first call's error, and else what comes next.
+abbrev pub After : (first next : Option Error → Type 0) → Option Error → Type 0
+After first next fault = ((error : Error) × first (Some error) × (fault ≡ Some error)) ⊎ (first None × next fault)
+
+-- No product of the axes on the way from the first to the last reaches 2^64.
+abbrev pub Counts : List ℕ → Type 0
+Counts shape = counted 1 shape ≢ None
+
+-- The same from the last axis to the first.
+abbrev pub CountsBack : List ℕ → Type 0
+CountsBack shape = counted_back shape ≢ None
+
+-- `count` cells don't fill the shape, or it has too many.
+abbrev pub Unmade : (shape : List ℕ) (count : ℕ) → Option Error → Type 0
+Unmade shape count = Unless (Counts shape × (cells shape ≡ count)) Shape Passes
+
+-- The block is indexable even with zero batches. The contiguous output
+-- must fit in fewer than 2^63 bytes, with eight bytes per cell.
+abbrev pub ProductFits : ℕ → ℕ → Type 0
+ProductFits count block = (block < 2 ^ 64) × (count * block < 2 ^ 60)
+
+abbrev pub Unmultiplied : (a b : List ℕ) → Option Error → Type 0
+Unmultiplied a b =
+    Unless ((length a ≡ 2) × (length b ≡ 2) × (get_or b 0 0 ≡ get_or a 1 0)) Mismatch
+      (Unless (ProductFits 1 (get_or a 0 0 * get_or b 1 0)) Shape Passes)
+
+-- The last two axes are the matrices.
+abbrev pub UnmultipliedEach : (a b : List ℕ) → Option Error → Type 0
+UnmultipliedEach a b =
+    Unless ((2 ≤ length a) × (length b ≡ length a) × (take (length a - 2) b ≡ take (length a - 2) a)
+        × (get_or b (length a - 2) 0 ≡ get_or a (length a - 1) 0)) Mismatch
+      (Unless (Counts (take (length a - 2) a)
+        × ProductFits (cells (take (length a - 2) a)) (get_or a (length a - 2) 0 * get_or b (length a - 1) 0)) Shape Passes)
+
+abbrev pub Uncombined : (a b : List ℕ) → Option Error → Type 0
+Uncombined a b =
+    Unless ((shape : List ℕ) × Broadcast a b shape) Mismatch
+      (λ fault. (shape : List ℕ) × Broadcast a b shape × Unless (Counts shape) Shape Passes fault)
+
+abbrev pub Unspread : (from to : List ℕ) → Option Error → Type 0
+Unspread from to = Unless (Covers from to) Mismatch (Unless (Counts to) Shape Passes)
+
+abbrev pub Unswapped : (a b : ℕ) (shape : List ℕ) → Option Error → Type 0
+Unswapped a b shape = Unless ((a < length shape) × (b < length shape)) Mismatch (Unless (CountsBack shape) Shape Passes)
+
+abbrev pub Unsliced : (axis start end step : ℕ) (shape : List ℕ) → Option Error → Type 0
+Unsliced axis start end step shape =
+    Unless ((axis < length shape) × (0 < step) × (start ≤ end) × (end ≤ get_or shape axis 0)) Mismatch
+      (Unless (CountsBack shape) Shape Passes)
+
+-- A window fits, and the windows can be counted.
+abbrev pub Unwindowed : (axis size step : ℕ) (shape : List ℕ) → Option Error → Type 0
+Unwindowed axis size step shape =
+    Unless ((axis < length shape) × (0 < size) × (0 < step) × (size ≤ get_or shape axis 0)) Mismatch
+      (Unless (CountsBack shape) Shape (λ fault.
+        (count : ℕ) × Steps 0 (get_or shape axis 0 - size + 1) step count
+          × Unless (Counts (set shape axis count ++ size ∷ [])) Shape Passes fault))
+
+-- `from` is the shape that the windows of `to` have, where `size` and `count` are
+-- the lengths of its last axis and of `axis`. Then the cells can be counted.
+abbrev pub Overlays : (axis step size count : ℕ) (from to : List ℕ) → Type 0
+Overlays axis step size count from to =
+    (axis < length to) × (0 < step) × (0 < size) × (size ≤ get_or to axis 0)
+      × Steps 0 (get_or to axis 0 - size + 1) step count × (from ≡ set to axis count ++ size ∷ [])
+
+abbrev pub Overlay_fits : (outer inner size count len : ℕ) → Type 0
+Overlay_fits outer inner size count len =
+    (inner * size < 2 ^ 64) × (count * (inner * size) < 2 ^ 64) × (len * inner < 2 ^ 64) × (outer * (len * inner) < 2 ^ 64)
+
+abbrev pub Unoverlaid : (axis step : ℕ) (from to : List ℕ) → Option Error → Type 0
+Unoverlaid axis step from to =
+    Unless (Overlays axis step (get_or from (length to) 0) (get_or from axis 0) from to) Mismatch
+      (Unless (Counts (take axis to) × Counts (drop (suc axis) to)
+          × Overlay_fits (cells (take axis to)) (cells (drop (suc axis) to)) (get_or from (length to) 0) (get_or from axis 0) (get_or to axis 0)) Shape Passes)
+
+-- The array has the shape that such a slice of `to` would have, and `to` can be counted.
+abbrev pub Unrestored : (axis start end step : ℕ) (from to : List ℕ) → Option Error → Type 0
+Unrestored axis start end step from to =
+    Unless ((axis < length to) × (0 < step) × (start ≤ end) × (end ≤ get_or to axis 0)
+        × ((count : ℕ) → Steps start end step count → from ≡ set to axis count)) Mismatch
+      (Unless (Counts (take axis to) × Counts (drop (suc axis) to) × (get_or to axis 0 * cells (drop (suc axis) to) < 2 ^ 64)
+          × (cells (take axis to) * (get_or to axis 0 * cells (drop (suc axis) to)) < 2 ^ 64)) Shape Passes)
+
+abbrev pub Unjoined : (axis : ℕ) (a b : List ℕ) → Option Error → Type 0
+Unjoined axis a b =
+    Unless ((axis < length a) × (set b axis (get_or a axis 0) ≡ a)) Mismatch
+      (Unless (Counts (take axis a) × Counts (drop (suc axis) a) × (get_or a axis 0 + get_or b axis 0 < 2 ^ 64)
+          × (get_or a axis 0 * cells (drop (suc axis) a) < 2 ^ 64) × (get_or b axis 0 * cells (drop (suc axis) a) < 2 ^ 64)) Shape Passes)
+
+-- The cells before and after the axis can be counted.
+abbrev pub Folds : (axis : ℕ) (shape : List ℕ) → Type 0
+Folds axis shape =
+    Counts (take axis shape) × Counts (drop (suc axis) shape) × (cells (take axis shape) * cells (drop (suc axis) shape) < 2 ^ 64)
+
+abbrev pub Unfolded : (axis : ℕ) (shape : List ℕ) → Option Error → Type 0
+Unfolded axis shape = Unless (axis < length shape) Mismatch (Unless (Folds axis shape) Shape Passes)
+
+-- The shape after its first `count` axes are added up where `own` has length one.
+abbrev pub flattened : (own : List ℕ) (count : ℕ) (shape : List ℕ) → List ℕ
+flattened own zero shape = shape
+flattened own (suc count) shape =
+    cond (eqb (get_or own count 0) 1) (set (flattened own count shape) count 1) (flattened own count shape)
+
+-- Each axis that has to be added up can be.
+abbrev pub Flattens : (own : List ℕ) (count : ℕ) (shape : List ℕ) → Type 0
+Flattens own count shape =
+    (axis : ℕ) → axis < count → get_or own axis 0 ≡ 1 → get_or (flattened own axis shape) axis 0 ≢ 1 → Folds axis (flattened own axis shape)
+
+abbrev pub Unsummed : (shape to : List ℕ) → Option Error → Type 0
+Unsummed shape to =
+    Unless (Covers to shape) Mismatch
+      (Unless (Flattens (padded to (length shape)) (length shape) shape × Counts to) Shape Passes)
+
+-- View positions coincide with source positions before any cells are copied.
+abbrev pub SwappedView : (a b : ℕ) (shape to steps : List ℕ) (start : ℕ) → Type 0
+SwappedView a b shape to steps start =
+    (a < length shape) × (b < length shape) × (to ≡ swap shape a b)
+      × ((index : List ℕ) → Inside to index → start + offset index steps ≡ place shape (swap index a b))
+
+abbrev pub SlicedView : (axis start end step : ℕ) (shape to steps : List ℕ) (first : ℕ) → Type 0
+SlicedView axis start end step shape to steps first =
+    (axis < length shape) × (end ≤ get_or shape axis 0) × (count : ℕ) × Steps start end step count × (to ≡ set shape axis count)
+      × ((index : List ℕ) → Inside to index
+          → first + offset index steps ≡ place shape (set index axis (start + get_or index axis 0 * step)))
+
+abbrev pub Unpacked : (shape : List ℕ) (limit : ℕ) → Option Error → Type 0
+Unpacked shape limit = Unless (Counts shape × (cells shape ≤ limit)) Shape Passes

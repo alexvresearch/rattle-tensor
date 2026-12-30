@@ -1,0 +1,499 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.single_workers.crate.needs {𝓁} as goal
+use Rattle.single_kernels.specs as specs
+use Rattle.single_workers.specs as stack_specs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
+from Rattle.pieces.specs use Every, Paired, chunk
+from Rattle.single_kernels.specs.Sums use same-chain
+from Rattle.single_workers.specs.Turned use turned-at
+from Rattle.single_kernels.types use product-Panel as Panel
+from RattleIeee.Float use Float
+from native.List use
+    drop, drop-append_of_le, drop_left, get_or-drop, get_or-take, length, length-append, length-drop, length-take_of_le, take,
+    take-append_of_le, take-length, take_of_length-le
+from native.Nat use mul-div_cancel, mul-le-mul_right, mul_assoc
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+pub ruleset default_tactic = (auto)
+
+-- A cell of an earlier row comes before every later row.
+before-row : (width row rows at : ℕ) → row < rows → at < width → row * width + at < rows * width
+before-row width row rows at less inside =
+    let far : (row + 1) * width ≤ rows * width = mul-le-mul_right width (let it : row + 1 ≤ rows = omega only less in it) in
+    omega only (far, inside)
+
+-- ---- Packing
+
+-- Each span of a table can be packed.
+all-fit : (Fits : ℕ × ℕ → Type 0) (cols from : ℕ) (cuts : List (ℕ × ℕ)) → specs.Tiled from cols cuts
+    → ((cut : ℕ × ℕ) → cut.0 + cut.1 ≤ cols → (cut.1 ≡ 24) ⊎ (cut.1 ≤ 8) → Fits cut)
+    → Every Fits cuts
+all-fit Fits cols from [] _ fit = tt
+all-fit Fits cols from (cut ∷ cuts) (start, inside, small, later) fit =
+    (fit cut (omega only (start, inside)) small, all-fit Fits cols (from + cut.1) cuts later fit)
+
+-- What follows for each two follows for all.
+each-so : {A B : Type 0} (P : A → B → Type 0) (Q : A → B → Type 0) (items : List A) (outputs : List B)
+    → ((item : A) (output : B) → P item output → Q item output) → Paired P items outputs → Paired Q items outputs
+each-so P Q [] [] _ _ = tt
+each-so P Q [] (_ ∷ _) _ none = absurd none.lower
+each-so P Q (_ ∷ _) [] _ none = absurd none.lower
+each-so P Q (item ∷ items) (output ∷ outputs) so (here, more) = (so item output here, each-so P Q items outputs so more)
+
+abbrev Packed-as : (inner cols : ℕ) (right : List Float) → ℕ × ℕ → Panel → Type 0
+Packed-as inner cols right cut it = (it.wide ≡ cut.1) × specs.Holds inner cols cut.0 right it
+
+-- The panels of all spans, in order, hold the whole table.
+all-packed : (inner cols : ℕ) (right : List Float) (from : ℕ) (cuts : List (ℕ × ℕ)) (panels : List Panel)
+    → specs.Tiled from cols cuts → Paired (Packed-as inner cols right) cuts panels → specs.Packs inner cols right from panels
+all-packed inner cols right from [] [] is _ = is
+all-packed inner cols right from [] (_ ∷ _) _ none = absurd none.lower
+all-packed inner cols right from (_ ∷ _) [] _ none = absurd none.lower
+all-packed inner cols right from (cut ∷ cuts) (it ∷ panels) (start, inside, _, later) ((wide, holds), more) =
+    ( omega only (inside, wide)
+    , subst (λ at. specs.Holds inner cols at right it) start holds
+    , all-packed inner cols right (from + it.wide) cuts panels
+        (subst (λ w. specs.Tiled (from + w) cols cuts) (sym wide) later) more )
+
+pub matmul-map-panels-requires-clause-accepts : goal.matmul-map-panels-requires-clause-accepts-goal
+matmul-map-panels-requires-clause-accepts known =
+    let cols = known.args.cols in
+    all-fit _ cols 0 known.deref.result.now
+      (subst (specs.Tiled 0 cols) (sym known.deref.ensures.value) known.cuts-cuts.ensures.value)
+      (λ cut inside small. record { lower = record { long = known.requires.right; inside = inside; small = small; } })
+
+pub matmul-each_chunk-requires-clause-is_ready : goal.matmul-each_chunk-requires-clause-is_ready-goal
+matmul-each_chunk-requires-clause-is_ready known =
+    let cols = known.args.cols in
+    let right = known.args.right.now in
+    let packs = all-packed known.args.inner cols right 0 known.deref.result.now known.map-panels.result
+      (subst (specs.Tiled 0 cols) (sym known.deref.ensures.value) known.cuts-cuts.ensures.value)
+      (each-so _ (Packed-as known.args.inner cols right) known.deref.result.now known.map-panels.result
+        (λ input output it. (it.lower.wide, it.lower.cells)) known.map-panels.ensures.value) in
+    λ place inside new. record { lower = record {
+      left = known.requires.left;
+      panels = packs;
+      cols = let it = known.if-cols-eq0.is in omega only it;
+    } }
+
+-- ---- Parts of the output
+
+pub some_rows-returns : goal.some_rows-returns-goal
+some_rows-returns known few long inside =
+    let cols = known.args.cols in
+    let inner = known.args.inner in
+    let start = known.args.index * known.args.height in
+    let some-cols : 0 < cols = known.requires.cols in
+    let few-is : known.few.result ≡ few =
+      known.few.is ∙ ap (λ it. it / cols) (known.len.ensures.value ∙ long) ∙ mul-div_cancel few some-cols in
+    let first-is : known.saturating_mul-first.result ≡ start =
+      (let top = known.saturating_mul-first.ensures.value in
+       let width = known.target-width in
+       let small = known.ranges.rows in
+       grind) in
+    let whole : known.few.result * cols ≡ known.len-2.result =
+      ap (λ it. it * cols) few-is ∙ sym long ∙ sym known.len-2.ensures.value in
+    elim known.after-if-few-len.branch [
+    | inl way ↦
+        let cells : way.split_at-some.result.0.now ≡ stack_specs.some inner start few known.args.left.now =
+          way.split_at-some.ensures.front
+            ∙ ap₂ (λ n it. take (n * inner) it) few-is
+                (way.split_at.ensures.rest ∙ ap (λ n. drop (n * inner) known.args.left.now) first-is) in
+        subst (specs.Product few inner cols (stack_specs.some inner start few known.args.left.now) known.args.right.now)
+          (sym (known.end-part ∙ way.part-is))
+          (subst (λ it. specs.Product few inner cols it known.args.right.now way.borrow-fill.new) cells
+            (subst (λ n. specs.Product n inner cols way.split_at-some.result.0.now known.args.right.now way.borrow-fill.new)
+              few-is way.fill.ensures.value))
+    | inr way ↦ absurd (elim way.not-then-few-len.branch [
+        | inl gap ↦ gap.if-few-len.is whole
+        | inr (inl gap) ↦ let late = gap.if-first-rows.is in omega only (late, first-is, inside)
+        | inr (inr gap) ↦ let late = gap.if-few-rows.is in omega only (late, first-is, few-is, inside)
+        ])
+    ]
+
+-- Rows of the turned product, as a part of the product with the turned table.
+turned-part : (rows inner cols first few : ℕ) (left right out : List Float) → first + few ≤ rows
+    → specs.TurnedRows rows inner cols first few left right out
+    → specs.Product few inner cols (stack_specs.some inner first few (stack_specs.turned rows inner left)) right out
+turned-part rows inner cols first few left right out inside made =
+    ( made.0
+    , λ r j in-few in-cols. made.1 r j in-few in-cols
+        ∙ same-chain (λ k. specs.item left (k * rows + (first + r))) (λ k. specs.item right (k * cols + j))
+            (λ k. specs.item (stack_specs.some inner first few (stack_specs.turned rows inner left)) (r * inner + k)) (λ k. specs.item right (k * cols + j)) inner
+            (λ k small.
+              let table = stack_specs.turned rows inner left in
+              sym (get_or-take (few * inner) (drop (first * inner) table) (r * inner + k) specs.none (before-row inner r few k in-few small)
+                ∙ get_or-drop (first * inner) table (r * inner + k) specs.none
+                ∙ ap (specs.item table) (let it : first * inner + (r * inner + k) ≡ (first + r) * inner + k = omega in it)
+                ∙ turned-at rows inner left (first + r) k (before-row inner (first + r) rows k (omega only (in-few, inside)) small) small))
+            (λ _ _. refl) )
+
+pub some_turned_rows-returns : goal.some_turned_rows-returns-goal
+some_turned_rows-returns known few long inside =
+    let rows = known.args.rows in
+    let inner = known.args.inner in
+    let cols = known.args.cols in
+    let left = known.args.left.now in
+    let right = known.args.right.now in
+    let start = known.args.index * known.args.height in
+    let few-is : known.few.result ≡ few =
+      known.few.is ∙ ap (λ it. it / cols) (known.len.ensures.value ∙ long) ∙ mul-div_cancel few known.requires.cols in
+    let first-is : known.saturating_mul-first.result ≡ start =
+      (let top = known.saturating_mul-first.ensures.value in
+       let width = known.target-width in
+       let small = known.ranges.rows in
+       grind) in
+    let whole : known.few.result * cols ≡ known.len-2.result =
+      ap (λ it. it * cols) few-is ∙ sym long ∙ sym known.len-2.ensures.value in
+    elim known.after-if-few-len.branch [
+    | inl way ↦
+        let made = turned-part rows inner cols known.saturating_mul-first.result known.few.result left right way.borrow-turned_rows.new
+          (omega only (first-is, few-is, inside)) way.turned_rows.ensures.value in
+        subst (specs.Product few inner cols (stack_specs.some inner start few (stack_specs.turned rows inner left)) right)
+          (sym (known.end-part ∙ way.part-is))
+          (subst (λ it. specs.Product few inner cols (stack_specs.some inner it few (stack_specs.turned rows inner left)) right way.borrow-turned_rows.new) first-is
+            (subst (λ n. specs.Product n inner cols (stack_specs.some inner known.saturating_mul-first.result n (stack_specs.turned rows inner left)) right way.borrow-turned_rows.new)
+              few-is made))
+    | inr way ↦ absurd (elim way.not-then-few-len.branch [
+        | inl gap ↦ gap.if-few-len.is whole
+        | inr (inl gap) ↦ let late = gap.if-first-rows.is in omega only (late, first-is, inside)
+        | inr (inr gap) ↦ let late = gap.if-few-rows.is in omega only (late, first-is, few-is, inside)
+        ])
+    ]
+
+-- The part that row `i` is in, and its place there.
+part-of : (height i : ℕ) → 0 < height → (q : ℕ) × (r : ℕ) × (q * height + r ≡ i) × (r < height)
+part-of height zero some = (0, 0, omega, some)
+part-of height (suc i) some =
+    let (q, r, is, less) = part-of height i some in
+    let cases : (r + 1 < height) ⊎ (r + 1 ≡ height) = omega only less in
+    elim cases [
+    | inl more ↦ (q, r + 1, omega only is, more)
+    | inr full ↦ (q + 1, 0, omega only (is, full), some)
+    ]
+
+-- A row that is in a part of whole rows.
+in-part : (rows height inner cols q few r : ℕ) (left right before after : List Float)
+    → (length (chunk (height * cols) q before) ≡ few * cols)
+    → q * height + few ≤ rows → r < few → few ≤ height
+    → stack_specs.Part rows height inner cols left right q (chunk (height * cols) q before) (chunk (height * cols) q after)
+    → (j : ℕ) → j < cols
+    → specs.number (specs.item after ((q * height + r) * cols + j)) ≡ specs.dot inner cols left right (q * height + r) j inner
+in-part rows height inner cols q few r left right before after long inside less most part j in-cols =
+    let start = q * height in
+    let size = height * cols in
+    let near : r * cols + j < size = before-row cols r height j (omega only (less, most)) in-cols in
+    let flat : q * size ≡ start * cols = sym (mul_assoc q height cols) in
+    let place : q * size + (r * cols + j) ≡ (start + r) * cols + j = omega only flat in
+    ap specs.number (sym (
+        get_or-take size (drop (q * size) after) (r * cols + j) specs.none near
+          ∙ get_or-drop (q * size) after (r * cols + j) specs.none
+          ∙ ap (specs.item after) place))
+      ∙ (part few long inside).1 r j less in-cols
+      ∙ same-chain (λ k. specs.item (stack_specs.some inner start few left) (r * inner + k)) (λ k. specs.item right (k * cols + j))
+          (λ k. specs.item left ((start + r) * inner + k)) (λ k. specs.item right (k * cols + j)) inner
+          (λ k small.
+            get_or-take (few * inner) (drop (start * inner) left) (r * inner + k) specs.none (before-row inner r few k less small)
+              ∙ get_or-drop (start * inner) left (r * inner + k) specs.none
+              ∙ ap (specs.item left) (let it : start * inner + (r * inner + k) ≡ (start + r) * inner + k = omega in it))
+          (λ _ _. refl)
+
+-- The products of the parts make up the whole product.
+gathered : (rows height inner cols : ℕ) (left right before after : List Float)
+    → 0 < height → 0 < cols → length before ≡ rows * cols → length after ≡ length before
+    → ((index : ℕ) → index * (height * cols) < length before
+        → stack_specs.Part rows height inner cols left right index (chunk (height * cols) index before) (chunk (height * cols) index after))
+    → specs.Product rows inner cols left right after
+gathered rows height inner cols left right before after some some-cols long same parts =
+    ( same ∙ long
+    , λ i j in-rows in-cols.
+        let (q, r, is, less) = part-of height i some in
+        let size = height * cols in
+        let start = q * height in
+        let flat : q * size ≡ start * cols = sym (mul_assoc q height cols) in
+        let early : start * cols + 0 < rows * cols = before-row cols start rows 0 (omega only (is, in-rows)) some-cols in
+        let part = parts q (omega only (early, flat, long)) in
+        let rest = length-drop (q * size) before in
+        let cases : (start + height ≤ rows) ⊎ (rows < start + height) = omega in
+        subst (λ it. specs.number (specs.item after (it * cols + j)) ≡ specs.dot inner cols left right it j inner) is
+          (elim cases [
+          | inl full ↦
+              let far : (start + height) * cols ≤ rows * cols = mul-le-mul_right cols full in
+              in-part rows height inner cols q height r left right before after
+                (length-take_of_le size (drop (q * size) before) (omega only (far, flat, rest, long)))
+                full less omega part j in-cols
+          | inr short ↦
+              let few = rows - start in
+              let back : start + few ≡ rows = omega only (is, in-rows) in
+              let cells : start * cols + few * cols ≡ rows * cols = (let it = ap (λ it. it * cols) back in omega only it) in
+              let most : few * cols ≤ size = mul-le-mul_right cols (let it : few ≤ height = omega only (back, short) in it) in
+              let left-over : length (drop (q * size) before) ≡ few * cols = omega only (rest, cells, flat, long) in
+              in-part rows height inner cols q few r left right before after
+                (ap length (take_of_length-le (drop (q * size) before) {i = size} (omega only (left-over, most))) ∙ left-over)
+                (omega only back) (omega only (is, in-rows, back)) (omega only (back, short)) part j in-cols
+          ]) )
+
+pub matmul-returns : goal.matmul-returns-goal
+matmul-returns known =
+    let rows = known.args.rows in
+    let cols = known.args.cols in
+    let height = known.min-height.result in
+    let enough = known.saturating_add.ensures.bounds.1 in
+    let low = known.min-height.ensures.value in
+    let most = known.min.ensures.value in
+    let many = known.if-rows-lt8.is in
+    let some = known.if-cols-eq0.is in
+    let each = known.each_chunk.ensures.value in
+    let made = known.vec!from_zero-out.ensures.len in
+    subst (specs.Product rows known.args.inner cols known.args.left.now known.args.right.now) known.deref_mut.ensures.after
+      (gathered rows height known.args.inner cols known.args.left.now known.args.right.now known.deref_mut.result.old known.deref_mut.result.new
+        (omega only (enough, low, most, many)) (omega only some)
+        (ap length known.deref_mut.ensures.before ∙ made) known.deref_mut.range-last_length
+        (λ index it. subst (λ n. stack_specs.Part rows height known.args.inner cols known.args.left.now known.args.right.now n
+            (chunk (height * cols) index known.deref_mut.result.old) (chunk (height * cols) index known.deref_mut.result.new))
+          (let same : 0 + index ≡ index = omega in same) (each index it).lower))
+
+pub turned_matmul-returns : goal.turned_matmul-returns-goal
+turned_matmul-returns known =
+    let rows = known.args.rows in
+    let inner = known.args.inner in
+    let cols = known.args.cols in
+    let right = known.args.right.now in
+    let table = stack_specs.turned rows inner known.args.left.now in
+    let height = known.min-height.result in
+    let enough = known.saturating_add.ensures.bounds.1 in
+    let low = known.min-height.ensures.value in
+    let some-rows = known.if-rows-eq0.is in
+    let some = known.if-cols-eq0.is in
+    let each = known.each_chunk.ensures.value in
+    let made = known.vec!from_zero-out.ensures.len in
+    subst (specs.Product rows inner cols table right) known.deref_mut.ensures.after
+      (gathered rows height inner cols table right known.deref_mut.result.old known.deref_mut.result.new
+        (omega only (enough, low, some-rows)) (omega only some)
+        (ap length known.deref_mut.ensures.before ∙ made) known.deref_mut.range-last_length
+        (λ index it. subst (λ n. stack_specs.Part rows height inner cols table right n
+            (chunk (height * cols) index known.deref_mut.result.old) (chunk (height * cols) index known.deref_mut.result.new))
+          (let same : 0 + index ≡ index = omega in same) (each index it).lower))
+
+-- ---- Changing each cell
+
+chunk-cell : (width q r : ℕ) (list : List Float) → r < width → specs.item (chunk width q list) r ≡ specs.item list (q * width + r)
+chunk-cell width q r list less = get_or-take width (drop (q * width) list) r specs.none less ∙ get_or-drop (q * width) list r specs.none
+
+in-chunk : (width q r : ℕ) (list : List Float) → r < width → q * width + r < length list → r < length (chunk width q list)
+in-chunk width q r list less inside =
+    let rest = length-drop (q * width) list in
+    let cases : (width ≤ length (drop (q * width) list)) ⊎ (length (drop (q * width) list) ≤ width) = omega in
+    elim cases [
+    | inl full ↦ let long = length-take_of_le width (drop (q * width) list) full in omega only (long, less)
+    | inr short ↦ let long = ap length (take_of_length-le (drop (q * width) list) {i = width} short) in omega only (long, rest, inside)
+    ]
+
+chunk-long : (width q : ℕ) (list : List Float) → q * width < length list → q * width + length (chunk width q list) ≤ length list
+chunk-long width q list inside =
+    let rest = length-drop (q * width) list in
+    let cases : (width ≤ length (drop (q * width) list)) ⊎ (length (drop (q * width) list) ≤ width) = omega in
+    elim cases [
+    | inl full ↦ let long = length-take_of_le width (drop (q * width) list) full in omega only (long, rest, full, inside)
+    | inr short ↦ let long = ap length (take_of_length-le (drop (q * width) list) {i = width} short) in omega only (long, rest, inside)
+    ]
+
+-- If the cells of each part are right, all cells are.
+each-of-parts : (gives : ℕ → Float) (width : ℕ) (before after : List Float) → 0 < width → length after ≡ length before
+    → ((q r : ℕ) → q * width < length before → r < width → r < length (chunk width q before)
+        → specs.number (specs.item (chunk width q after) r) ≡ gives (q * width + r))
+    → specs.Each gives (length before) after
+each-of-parts gives width before after some same parts =
+    ( same
+    , λ i inside.
+        let (q, r, is, less) = part-of width i some in
+        subst (λ it. specs.number (specs.item after it) ≡ gives it) is
+          (ap specs.number (sym (chunk-cell width q r after less))
+            ∙ parts q r (omega only (is, inside)) less (in-chunk width q r before less (omega only (is, inside)))) )
+
+within-long : (first count : ℕ) (list : List Float) → first + count ≤ length list → length (stack_specs.within first count list) ≡ count
+within-long first count list fits =
+    let rest = length-drop first list in
+    length-take_of_le count (drop first list) (omega only (rest, fits))
+
+within-cell : (first count r : ℕ) (list : List Float) → r < count → specs.item (stack_specs.within first count list) r ≡ specs.item list (first + r)
+within-cell first count r list less = get_or-take count (drop first list) r specs.none less ∙ get_or-drop first list r specs.none
+
+pub change-closure-1-Fn-call-f-allowed : goal.change-closure-1-Fn-call-f-allowed-goal
+change-closure-1-Fn-call-f-allowed generics known = λ does. (_, _, does)
+
+pub change-returns : goal.change-returns-goal
+change-returns generics known = λ cell parts.
+    let start = known.args.a.old in
+    let width = known.saturating_add-width.result in
+    let enough = known.saturating_add-width.ensures.bounds.1 in
+    let each = known.each_chunk.ensures.value in
+    let gives : ℕ → Float = λ i. cell i (specs.item start i) in
+    subst (specs.Each gives (length start)) (sym known.end-a)
+      (each-of-parts gives width start known.borrow-each_chunk.new (omega only enough) known.borrow-each_chunk.length
+        (λ q r inside less small.
+          let room = chunk-long width q start inside in
+          let bits : (0 + q) * width < 2 ^ 64 = (let top = known.ranges.a-length in let size = known.target-width in grind) in
+          (parts (q * width) (chunk width q start) (chunk width q known.borrow-each_chunk.new) room (subst (λ n. generics.F-Fn.post known.args.f (n * width, record { old = chunk width q start; new = chunk width q known.borrow-each_chunk.new }) tt)
+            (let same : 0 + q ≡ q = omega in same) ((each q inside).lower bits))).1 r small
+            ∙ ap (cell (q * width + r)) (chunk-cell width q r start less)))
+
+pub within-returns : goal.within-returns-goal
+within-returns known fits =
+    let list = known.args.list.now in
+    let first = known.args.first in
+    let count = known.args.count in
+    let long = length-drop first list in
+    let at : known.min.result ≡ first = grind in
+    let from : known.split_at-rest.result.1.now ≡ drop first list =
+      known.split_at-rest.ensures.rest ∙ ap (λ n. drop n list) at in
+    let rest-long = ap length from in
+    let few : known.min-2.result ≡ count = grind in
+    known.split_at.ensures.front ∙ ap₂ take few from
+
+pub zip_part-returns : goal.zip_part-returns-goal
+zip_part-returns known inside =
+    let op = known.args.op in
+    let b = known.args.b.now in
+    let first = known.args.first in
+    let before = known.args.part.old in
+    let few-is = known.len.ensures.value in
+    let right-is : known.within-right.result.now ≡ stack_specs.within first (length before) b =
+      subst (λ n. known.within-right.result.now ≡ stack_specs.within first n b) few-is
+        (known.within-right.ensures.value (omega only (few-is, inside))) in
+    let long = ap length right-is ∙ within-long first (length before) b inside in
+    elim known.if-len-len.branch [
+    | inl way ↦
+        let made = way.zip_in.ensures.value in
+        subst (specs.Each (λ r. specs.apply op (specs.item before r) (specs.item b (first + r))) (length before))
+          (sym (known.end-part ∙ way.part-is))
+          ( made.0
+          , λ r less. made.1 r less ∙ ap (specs.apply op (specs.item before r))
+              (ap (λ it. specs.item it r) right-is ∙ within-cell first (length before) r b less) )
+    | inr way ↦ absurd (way.if-len-len.is (known.len-2.ensures.value ∙ long ∙ sym known.len-3.ensures.value))
+    ]
+
+pub scale_in-returns : goal.scale_in-returns-goal
+scale_in-returns known =
+    let start = known.args.a.old in
+    let gives = specs.scaled known.args.op start known.args.b in
+    subst (specs.Each gives (length start)) (sym known.end-a)
+      (known.change.ensures.value (λ _ x. specs.apply known.args.op x known.args.b) (λ _ _ _ _ made. made.lower))
+
+pub zip_in-returns : goal.zip_in-returns-goal
+zip_in-returns known =
+    let start = known.args.a.old in
+    let b = known.args.b.now in
+    let gives = specs.zipped known.args.op start b in
+    let paired = known.requires in
+    subst (specs.Each gives (length start)) (sym known.end-a)
+      (known.change.ensures.value (λ i x. specs.apply known.args.op x (specs.item b i))
+        (λ first old new inside made. made.lower (omega only (inside, paired))))
+
+-- ---- Stacks of matrices
+
+-- Block `s` ends inside the list.
+block-room : (s count size : ℕ) → s < count → s * size + size ≤ count * size
+block-room s count size less =
+    let far : (s + 1) * size ≤ count * size = mul-le-mul_right size (let it : s + 1 ≤ count = omega only less in it) in omega only far
+
+block-long : (values : List Float) (s count size : ℕ) → length values ≡ count * size → s < count → length (stack_specs.block size s values) ≡ size
+block-long values s count size full less =
+    let room = block-room s count size less in
+    let rest = length-drop (s * size) values in
+    length-take_of_le size (drop (s * size) values) (omega only (room, rest, full))
+
+-- Adding a block doesn't change the earlier ones.
+block-old : (old new : List Float) (t s size : ℕ) → length old ≡ s * size → t < s
+    → stack_specs.block size t (old ++ new) ≡ stack_specs.block size t old
+block-old old new t s size long less =
+    let room = block-room t s size less in
+    let rest = length-drop (t * size) old in
+    ap (take size) (drop-append_of_le (t * size) old new (omega only (room, long)))
+      ∙ take-append_of_le size (drop (t * size) old) new (omega only (room, rest, long))
+
+block-new : (old new : List Float) (s size : ℕ) → length old ≡ s * size → length new ≡ size → stack_specs.block size s (old ++ new) ≡ new
+block-new old new s size long full =
+    ap (λ it. take size (drop it (old ++ new))) (sym long) ∙ ap (take size) (drop_left old new) ∙ ap (λ it. take it new) (sym full) ∙ take-length new
+
+stack-room : (length-right s count size : ℕ) → length-right ≡ count * size → s < count → s * size + size ≤ length-right
+stack-room length-right s count size full less = let room = block-room s count size less in omega only (room, full)
+
+pub stack-overflow_mul-two-2 : goal.stack-overflow_mul-two-2-goal
+stack-overflow_mul-two-2 known =
+    let room = stack-room (length known.args.right.now) known.loop-s.s known.args.count (known.args.inner * known.args.cols)
+      known.requires.right known.loop-s-test.is in
+    let few = known.ranges.right-length in omega only (room, few)
+
+pub stack-overflow_mul-two-3 : goal.stack-overflow_mul-two-3-goal
+stack-overflow_mul-two-3 known =
+    let room = stack-room (length known.args.right.now) known.loop-s.s known.args.count (known.args.inner * known.args.cols)
+      known.requires.right known.loop-s-test.is in
+    let few = known.ranges.right-length in omega only (room, few)
+
+pub stack-split_at-2-requires : goal.stack-split_at-2-requires-goal
+stack-split_at-2-requires known =
+    let room = stack-room (length known.args.right.now) known.loop-s.s known.args.count (known.args.inner * known.args.cols)
+      known.requires.right known.loop-s-test.is in
+    omega only room
+
+pub stack-split_at-two-requires : goal.stack-split_at-two-requires-goal
+stack-split_at-two-requires known =
+    let from = known.loop-s.s * (known.args.inner * known.args.cols) in
+    let room = stack-room (length known.args.right.now) known.loop-s.s known.args.count (known.args.inner * known.args.cols)
+      known.requires.right known.loop-s-test.is in
+    let rest = ap length known.split_at-2.ensures.rest ∙ length-drop from known.args.right.now in
+    omega only (room, rest)
+
+pub stack-matmul-requires-clause-right : goal.stack-matmul-requires-clause-right-goal
+stack-matmul-requires-clause-right known =
+    let size = known.args.inner * known.args.cols in
+    ap length (known.split_at-two.ensures.front ∙ ap (take size) known.split_at-2.ensures.rest)
+      ∙ block-long known.args.right.now known.loop-s.s known.args.count size known.requires.right known.loop-s-test.is
+
+pub stack-loop-s-preserved : goal.stack-loop-s-preserved-goal
+stack-loop-s-preserved known =
+    let left = known.args.left.now in
+    let right = known.args.right.now in
+    let rows = known.args.rows in
+    let inner = known.args.inner in
+    let cols = known.args.cols in
+    let s = known.loop-s.s in
+    let old = known.loop-s.out in
+    let new = known.matmul.result in
+    let size = rows * cols in
+    let before = known.loop-s.invariant.stacked in
+    let test = known.loop-s-test.is in
+    let next = known.s.is in
+    let product : specs.Product rows inner cols (stack_specs.block (rows * inner) s left) (stack_specs.block (inner * cols) s right) new =
+      subst (λ it. specs.Product rows inner cols it (stack_specs.block (inner * cols) s right) new)
+        (known.split_at-one.ensures.front ∙ ap (take (rows * inner)) known.split_at.ensures.rest)
+        (subst (λ it. specs.Product rows inner cols known.split_at-one.result.0.now it new)
+          (known.split_at-two.ensures.front ∙ ap (take (inner * cols)) known.split_at-2.ensures.rest) known.matmul.ensures.value) in
+    let grown : known.borrow-extend_from_slice.new ≡ old ++ new =
+      known.extend_from_slice.ensures.value.2
+        ∙ ap (λ it. old ++ it) (all_equal same-number _ _ known.extend_from_slice.ensures.value.1 ∙ known.deref.ensures.value) in
+    record {
+      inside = omega only (test, next);
+      stacked = subst (λ it. stack_specs.Stacked it rows inner cols left right known.borrow-extend_from_slice.new) (sym next)
+        (subst (λ it. stack_specs.Stacked (s + 1) rows inner cols left right it) (sym grown)
+          ( (let both = length-append old new in let first = before.0 in let last = product.0 in
+              let it : length (old ++ new) ≡ (s + 1) * size = omega only (both, first, last) in it)
+          , λ t less.
+              let cases : (t < s) ⊎ (t ≡ s) = omega only less in
+              elim cases [
+                | inl early ↦
+                    subst (λ it. specs.Product rows inner cols (stack_specs.block (rows * inner) t left) (stack_specs.block (inner * cols) t right) it)
+                      (sym (block-old old new t s size before.0 early)) (before.1 t early)
+                | inr here ↦
+                    subst (λ t. specs.Product rows inner cols (stack_specs.block (rows * inner) t left) (stack_specs.block (inner * cols) t right)
+                        (stack_specs.block size t (old ++ new))) (sym here)
+                      (subst (λ it. specs.Product rows inner cols (stack_specs.block (rows * inner) s left) (stack_specs.block (inner * cols) s right) it)
+                        (sym (block-new old new s size before.0 product.0)) product)
+                ]));
+    }

@@ -1,0 +1,222 @@
+//! Matrix products and changes to each cell on several cores.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use kernels::Binary;
+use single_kernels::Panel;
+
+ghost { use Rattle.single_kernels.specs as kernel_specs };
+ghost { use Rattle.single_workers.specs as specs };
+ghost { from Prim.Native.Nat use ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌ };
+ghost { from native.List use length };
+ghost { from std.Logic use ◌⊎◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// The fewest steps that are worth sharing among threads.
+const LEAST: usize = 2_000_000;
+
+/// The fewest cells that are worth packing on several threads.
+const LEAST_PACKED: usize = 150_000;
+
+/// The fewest cells in a table that are worth cutting into parts on one thread.
+const LEAST_CUT: usize = 100_000;
+
+/// The most rows in a part of a product.
+const MOST_ROWS: usize = 128;
+
+/// The fewest cells that are worth sharing among threads.
+pub const LEAST_CELLS: usize = 300_000;
+
+/// The matrix product on up to `threads` threads. It is the same on any number.
+/// Packing `right` may use all of them.
+pub fn matmul(left: &[f32], right: &[f32], rows: usize, inner: usize, cols: usize, threads: usize) -> Vec<f32>
+    requires left { length left.now ≡ rows * inner }
+    requires right { length right.now ≡ inner * cols }
+    requires fits { rows * cols < 2 ^ 64 }
+    ensures { kernel_specs.Product rows inner cols left.now right.now result }
+{
+    let steps = rows.saturating_mul(inner).saturating_mul(cols);
+    // On one thread, only a table that doesn't fit in the cache is worth cutting up.
+    let alone = threads < 2 || steps < LEAST;
+    if rows < 8 || cols == 0 || (alone && left.len().max(rows * cols) < LEAST_CUT) {
+        return single_kernels::matmul(left, right, rows, inner, cols);
+    }
+    let threads = if alone { 1 } else { threads.min(256) };
+    let packers = if right.len() < LEAST_PACKED { 1 } else { threads };
+    let cuts = single_kernels::cuts(cols);
+    let panels = pieces::map(
+        packers,
+        &cuts,
+        &|cut: &(usize, usize)|
+            requires long { length right.now ≡ inner.now * cols.now }
+            requires inside { cut.now.0 + cut.now.1 ≤ cols.now }
+            requires small { (cut.now.1 ≡ 24) ⊎ (cut.now.1 ≤ 8) }
+            ensures wide { result.wide ≡ cut.now.1 }
+            ensures cells { kernel_specs.Holds inner.now cols.now cut.now.0 right.now result }
+        { single_kernels::panel(right, inner, cols, cut.0, cut.1) },
+    );
+
+    // A part has whole fours of rows, and few enough that its cells stay in the cache.
+    let height = ((rows - 1) / threads / 4 * 4).saturating_add(4).min(MOST_ROWS).min(rows);
+    let mut out = vec![0.0; rows * cols];
+    pieces::each_chunk(
+        threads,
+        &mut out,
+        height * cols,
+        &|index: usize, part: &mut [f32]|
+            requires left { length left.now ≡ rows.now * inner.now }
+            requires panels { kernel_specs.Packs inner.now cols.now right.now 0 panels.now }
+            requires cols { 0 < cols.now }
+            ensures { specs.Part rows.now height.now inner.now cols.now left.now right.now index part.old part.new }
+        { some_rows(left, right, &panels, rows, inner, cols, height, index, part) },
+    );
+    out
+}
+
+/// The matrix product of `left`, with its axes exchanged, and `right`, on up to
+/// `threads` threads. Both tables have `inner` rows. It is the same on any number.
+pub fn turned_matmul(left: &[f32], right: &[f32], rows: usize, inner: usize, cols: usize, threads: usize) -> Vec<f32>
+    requires left { length left.now ≡ inner * rows }
+    requires right { length right.now ≡ inner * cols }
+    requires fits { rows * cols < 2 ^ 64 }
+    ensures { kernel_specs.Product rows inner cols (specs.turned rows inner left.now) right.now result }
+{
+    let steps = rows.saturating_mul(inner).saturating_mul(cols);
+    let mut out = vec![0.0; rows * cols];
+    let threads = if threads < 2 || steps < LEAST { 1 } else { threads.min(256) };
+    if rows == 0 || cols == 0 { return out; }
+    let height = ((rows - 1) / threads / 4 * 4).saturating_add(4).min(rows);
+    pieces::each_chunk(
+        threads,
+        &mut out,
+        height * cols,
+        &|index: usize, part: &mut [f32]|
+            requires left { length left.now ≡ inner.now * rows.now }
+            requires right { length right.now ≡ inner.now * cols.now }
+            requires cols { 0 < cols.now }
+            ensures { specs.Part rows.now height.now inner.now cols.now (specs.turned rows.now inner.now left.now) right.now index part.old part.new }
+        { some_turned_rows(left, right, rows, inner, cols, height, index, part) },
+    );
+    out
+}
+
+/// Fill part `index` of a turned product, where each part has `height` rows. It
+/// does nothing to a part that isn't inside the product.
+fn some_turned_rows(left: &[f32], right: &[f32], rows: usize, inner: usize, cols: usize, height: usize, index: usize, part: &mut [f32])
+    requires left { length left.now ≡ inner * rows }
+    requires right { length right.now ≡ inner * cols }
+    requires cols { 0 < cols }
+    ensures { specs.Part rows height inner cols (specs.turned rows inner left.now) right.now index part.old part.new }
+{
+    let few = part.len() / cols;
+    let first = index.saturating_mul(height);
+    if few * cols == part.len() && first <= rows && few <= rows - first {
+        single_kernels::turned_rows(left, right, rows, inner, cols, first, few, part);
+    }
+}
+
+/// Fill part `index` of the product, where each part has `height` rows. It does
+/// nothing to a part that isn't inside the product.
+fn some_rows(left: &[f32], right: &[f32], panels: &[Panel], rows: usize, inner: usize, cols: usize, height: usize, index: usize, part: &mut [f32])
+    requires left { length left.now ≡ rows * inner }
+    requires panels { kernel_specs.Packs inner cols right.now 0 panels.now }
+    requires cols { 0 < cols }
+    ensures { specs.Part rows height inner cols left.now right.now index part.old part.new }
+{
+    let few = part.len() / cols;
+    let first = index.saturating_mul(height);
+    if few * cols == part.len() && first <= rows && few <= rows - first {
+        let some = left.split_at(first * inner).1.split_at(few * inner).0;
+        single_kernels::fill(some, right, panels, few, inner, cols, part);
+    }
+}
+
+/// Give `f` each part of the cells and the place of its first cell, on up to
+/// `threads` threads. Fewer than `least` cells stay on one.
+pub fn change<F: Drop + Fn<0>(usize, &mut [f32]) + Sync>(a: &mut [f32], least: usize, threads: usize, f: F)
+    requires accepts { (arguments : _) → F-Fn.pre f arguments }
+    requires never_panics { (call : _) (it : _) (arguments : _) → F-Fn.call-allows call it arguments panic → ⊥ }
+    ensures { specs.Changed (λ first before after. F-Fn.post f (first, record { old = before; new = after }) tt) a.old a.new }
+{
+    if threads < 2 || a.len() < least || a.len() == 0 { f(0, a); return; }
+    let threads = threads.min(256);
+    // Each thread takes the same number of cells, and whole eights of them.
+    let width = ((a.len() - 1) / threads / 8 * 8).saturating_add(8);
+    pieces::each_chunk(
+        threads,
+        a,
+        width,
+        &|index: usize, part: &mut [f32]|
+            requires accepts { (arguments : _) → F-Fn.pre f.now arguments }
+            ensures { index * width.now < 2 ^ 64 → F-Fn.post f.now (index * width.now, part) tt }
+            panics_only_if { (it : _) × (arguments : _) × F-Fn.call-allows this-call it arguments panic }
+        { f(index.saturating_mul(width), part) },
+    );
+}
+
+/// The `count` cells from `first` on, or fewer if the list ends before.
+pub fn within(list: &[f32], first: usize, count: usize) -> &[f32]
+    ensures { first + count ≤ length list.now → result.now ≡ specs.within first count list.now }
+{
+    let rest = list.split_at(first.min(list.len())).1;
+    rest.split_at(count.min(rest.len())).0
+}
+
+/// One operation on each pair of cells, written over the left ones, on up to
+/// `threads` threads. It is the same on any number.
+pub fn zip_in(op: Binary, a: &mut [f32], b: &[f32], threads: usize)
+    requires paired { length a.old ≡ length b.now }
+    ensures { kernel_specs.Each (kernel_specs.zipped op a.old b.now) (length a.old) a.new }
+{
+    change(
+        a,
+        LEAST_CELLS,
+        threads,
+        |first, part|
+            ensures { specs.Zips op.now b.now first part.old part.new }
+        { zip_part(op, b, first, part) },
+    );
+}
+
+/// Change the cells from `first` on. It does nothing if `b` has too few.
+fn zip_part(op: Binary, b: &[f32], first: usize, part: &mut [f32])
+    ensures { specs.Zips op b.now first part.old part.new }
+{
+    let right = within(b, first, part.len());
+    if right.len() == part.len() { single_kernels::zip_in(op, part, right); }
+}
+
+/// One operation on each cell and a number to its right, written over the cells,
+/// on up to `threads` threads.
+pub fn scale_in(op: Binary, a: &mut [f32], b: f32, threads: usize)
+    ensures { kernel_specs.Each (kernel_specs.scaled op a.old b) (length a.old) a.new }
+{
+    change(
+        a,
+        LEAST_CELLS,
+        threads,
+        |_first, part|
+            ensures { kernel_specs.Each (kernel_specs.scaled op.now part.old b.now) (length part.old) part.new }
+        { single_kernels::scale_in(op, part, b) },
+    );
+}
+
+/// The products of two stacks of `count` matrices, one after the other. Each
+/// uses up to `threads` threads.
+pub fn stack(left: &[f32], right: &[f32], count: usize, rows: usize, inner: usize, cols: usize, threads: usize) -> Vec<f32>
+    requires left { length left.now ≡ count * (rows * inner) }
+    requires right { length right.now ≡ count * (inner * cols) }
+    requires fits { rows * cols < 2 ^ 64 }
+    ensures { specs.Stacked count rows inner cols left.now right.now result }
+{
+    let mut out = Vec::with_capacity(count.saturating_mul(rows * cols));
+    let mut s = 0usize;
+    while s < count {
+        let one = left.split_at(s * (rows * inner)).1.split_at(rows * inner).0;
+        let two = right.split_at(s * (inner * cols)).1.split_at(inner * cols).0;
+        out.extend_from_slice(&matmul(one, two, rows, inner, cols, threads));
+        s += 1;
+    }
+    out
+}

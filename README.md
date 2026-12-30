@@ -11,7 +11,7 @@
   <a href="#contributing">Get help</a>
 </p>
 
-**rattle-tensor** stores 64-bit floats in row-major order and works on them
+**rattle-tensor** stores 64-bit floats, or [32-bit ones](API.md#32-bit-floats-main) on main, in row-major order and works on them
 by shape, like [NumPy](https://numpy.org/doc/stable/user/basics.broadcasting.html)
 arrays or [PyTorch](https://docs.pytorch.org/docs/stable/tensors.html) tensors.
 It is written in plain [Rattle](https://github.com/anthropics/rattle), and each
@@ -52,6 +52,7 @@ or check [which errors leave state unchanged](docs/errors.md).
 | Take a range of an axis, with a step, or put it back | `slice`, `unslice` |
 | Take windows along an axis, or add them back up | `windows`, `unwindow` |
 | Join two arrays along an axis | `join` |
+| Halve the memory with 32-bit floats | [`Single`](examples/singles.rt) and [`Array`](API.md#32-bit-floats-main) (main) |
 | Compare the fast kernels with plain ones | [`matmul_with`, `fold_with`](examples/backends.rt) (main) |
 | Take sums, extremes or means along an axis | `fold`, `mean` |
 | Fold all cells into one | `fold_all`, `sum` |

@@ -3,6 +3,44 @@
 Import from the `tensor` crate. See the [CPU error table](docs/errors.md) for
 check order and what you can reuse after an error.
 
+## 32-bit floats (main)
+
+`Single` is a `Tensor` of 32-bit floats. It takes half the memory.
+
+| Call | Result |
+| --- | --- |
+| `Single::new(shape, values)` | An array of the `Vec<f32>`, with every bit kept |
+| `Single::from_tensor(&tensor)` | Each cell rounded once to the nearest 32-bit float, or the even one of two that are equally near. A cell that is too large becomes infinite |
+| `Single::from_finite(&tensor)` | The same, but `Error::NonFinite` if a cell of the result would be infinite or NaN |
+| `to_tensor()` | The same numbers in 64 bits. `Error::Shape` only if the axes before a zero multiply past `usize` |
+
+It has the methods of `Tensor` from `reshape` to `sum`, with the same errors and order of steps, except
+`matmul_with` and `fold_with`. Each step rounds to 32 bits. `Exp`, `Ln` and `Tanh` give the 32-bit float
+nearest to a number within a part in 2⁵² of the real value, as [the contract](single_kernels/specs/Lib.antt) says.
+
+If the type of your data is known only when the program runs, wrap it in `Array::Single` or
+`Array::Double`. Two types never mix by themselves:
+
+| | 32 and 32 bits | 64 and 64 bits | Mixed |
+| --- | --- | --- | --- |
+| `matmul`, `combine` | 32-bit result | 64-bit result | `Error::Mismatch` |
+| `map`, `fold` | 32-bit result | 64-bit result | |
+| `record` on a [tape](#tape) | `Error::Mismatch`, and the tape stays as it was | Recorded | |
+| Layers, training, solving, saved files | No | Yes | No |
+
+`supports(operation, left, right)` gives the same answers. Convert with `to_single` or `to_double`. The
+[example](examples/singles.rt) does this for scores.
+
+Times for square tables on one thread, in microseconds. Both types [took turns](benches/singles.rt), on an Apple
+M-series processor under translation:
+
+| | 32 x 32 | 64 bits | 128 x 128 | 64 bits | 512 x 512 | 64 bits |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `matmul` | 2.1 | 3.9 | 115 | 224 | 7,063 | 12,812 |
+| `combine` with `Add` | 0.1 | 0.2 | 2.0 | 4.5 | 35 | 73 |
+| `fold_all` with `Sum` | 0.1 | 0.1 | 1.8 | 2.0 | 30 | 34 |
+| `map` with `Exp` | 5.3 | 6.3 | 85 | 101 | 1,387 | 1,642 |
+
 ## Backends (main)
 
 `Backend` picks the kernels for one call of `matmul_with` or `fold_with`.

@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "single_stretching",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//kernels:kernels",
+        "//shapes:shapes",
+        "//single_kernels:single_kernels",
+        "@rattle//library/std",
+    ],
+)

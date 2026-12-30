@@ -1,0 +1,102 @@
+//! The fast 32-bit kernels against plain loops, bit for bit.
+
+use kernels::{Binary, Fold, Unary};
+use single_kernels::{fold, line, map, matmul, zip};
+
+#[derive(Drop)]
+struct Numbers(u64);
+
+impl Numbers {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    /// Mostly ordinary numbers, and now and then a special one.
+    fn cell(&mut self, odd: bool) -> f32 {
+        let word = self.next();
+        if odd && word % 37 == 0 {
+            let some = [0x7fc00000u32, 0x7f800000, 0xff800000, 0x80000000, 0x00000001, 0x7f7fffff, 0x00800000, 0xffc00001];
+            return f32::from_bits(some[(word >> 8) as usize % 8]);
+        }
+        ((word >> 40) as f32 / 1048576.0 - 8.0) * if word % 5 == 0 { 1e-3 } else { 1.0 }
+    }
+    fn list(&mut self, count: usize, odd: bool) -> Vec<f32> {
+        (0..count).map(|_| self.cell(odd)).collect()
+    }
+}
+
+fn same(a: f32, b: f32) -> bool { (a.is_nan() && b.is_nan()) || a.to_bits() == b.to_bits() }
+
+fn step(op: Fold, so_far: f32, cell: f32) -> f32 {
+    match op { Fold::Sum => so_far + cell, Fold::Largest => cell.max(so_far), Fold::Smallest => cell.min(so_far) }
+}
+
+fn start(op: Fold) -> f32 {
+    match op { Fold::Sum => 0.0, Fold::Largest => f32::NEG_INFINITY, Fold::Smallest => f32::INFINITY }
+}
+
+fn main() {
+    let mut numbers = Numbers(0x9e3779b97f4a7c15);
+    let mut products = 0;
+    for rows in [0usize, 1, 3, 4, 5, 9] {
+        for inner in [0usize, 1, 2, 7, 33] {
+            for cols in [0usize, 1, 7, 8, 9, 23, 24, 25, 31, 32, 33, 47, 48, 49, 57] {
+                for odd in [false, true] {
+                    let left = numbers.list(rows * inner, odd);
+                    let right = numbers.list(inner * cols, odd);
+                    let out = matmul(&left, &right, rows, inner, cols);
+                    assert_eq!(out.len(), rows * cols);
+                    for i in 0..rows { for j in 0..cols {
+                        let mut sum = 0.0f32;
+                        for k in 0..inner { sum = left[i * inner + k].mul_add(right[k * cols + j], sum); }
+                        assert!(same(out[i * cols + j], sum), "{rows} {inner} {cols} at {i} {j}");
+                    } }
+                    products += 1;
+                }
+            }
+        }
+    }
+    let mut folds = 0;
+    for op in [Fold::Sum, Fold::Largest, Fold::Smallest] {
+        for count in 0..70usize {
+            for odd in [false, true] {
+                let list = numbers.list(count, odd);
+                let mut lanes = [start(op); 8];
+                let whole = count / 8 * 8;
+                for i in 0..whole { lanes[i % 8] = step(op, lanes[i % 8], list[i]); }
+                let mut so_far = start(op);
+                for lane in lanes { so_far = step(op, so_far, lane); }
+                for cell in &list[whole..] { so_far = step(op, so_far, *cell); }
+                assert!(same(line(op, &list), so_far));
+                let table = numbers.list(3 * count * 5, odd);
+                let out = fold(op, &table, 3, count, 5);
+                for o in 0..3usize { for i in 0..5usize {
+                    let mut so_far = start(op);
+                    for k in 0..count { so_far = step(op, so_far, table[(o * count + k) * 5 + i]); }
+                    assert!(same(out[o * 5 + i], so_far));
+                } }
+                folds += 2;
+            }
+        }
+    }
+    let (a, b) = (numbers.list(999, true), numbers.list(999, true));
+    let check = |op: Binary, by: fn(f32, f32) -> f32| {
+        for (i, cell) in zip(op, &a, &b).iter().enumerate() { assert!(same(*cell, by(a[i], b[i]))); }
+    };
+    check(Binary::Add, |x, y| x + y);
+    check(Binary::Sub, |x, y| x - y);
+    check(Binary::Mul, |x, y| x * y);
+    check(Binary::Div, |x, y| x / y);
+    check(Binary::Less, |x, y| if x < y { 1.0 } else { 0.0 });
+    let check = |op: Unary, by: fn(f32) -> f32| {
+        for (i, cell) in map(op, &a).iter().enumerate() { assert!(same(*cell, by(a[i]))); }
+    };
+    check(Unary::Sqrt, |x| x.sqrt());
+    check(Unary::Exp, |x| x.exp());
+    check(Unary::Ln, |x| x.ln());
+    check(Unary::Tanh, |x| x.tanh());
+    check(Unary::Sigmoid, |x| 1.0 / (1.0 + (-x).exp()));
+    println!("ok single_kernels, {products} products and {folds} folds");
+}

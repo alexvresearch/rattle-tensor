@@ -1,0 +1,189 @@
+//! Conversions between 32 and 64 bits. `oracle.py` reads what this prints and checks
+//! every word against its own rounding.
+
+use singles::Single;
+use tensors::{Error, Tensor};
+
+fn from_f64(shape: Vec<usize>, values: &[f64]) -> Result<Single, Error> {
+    Single::from_finite(&Tensor::new(shape, values.to_vec())?)
+}
+
+fn to_f64(from: &Single) -> Vec<f64> {
+    from.to_tensor().unwrap().data().to_vec()
+}
+
+fn kept(shape: Vec<usize>, values: Vec<f32>) {
+    let t = Single::new(shape.clone(), values.clone()).unwrap();
+    assert_eq!(t.shape(), &shape[..]);
+    assert_eq!(t.data().len(), values.len());
+    for i in 0usize..values.len() {
+        assert_eq!(t.data()[i].to_bits(), values[i].to_bits());
+    }
+}
+
+fn bad_shape(shape: Vec<usize>, values: Vec<f32>) {
+    assert_eq!(Single::new(shape, values).unwrap_err(), Error::Shape);
+}
+
+fn refused(shape: Vec<usize>, values: Vec<f64>) {
+    assert_eq!(from_f64(shape, &values).unwrap_err(), Error::NonFinite);
+}
+
+fn cast(word: u64) {
+    let x = f64::from_bits(word);
+    match from_f64(vec![], &[x]) {
+        Ok(t) => {
+            assert_eq!(t.shape().len(), 0);
+            assert_eq!(t.data().len(), 1);
+            let w = to_f64(&t);
+            assert_eq!(w.len(), 1);
+            println!("cast {} {} {}", x.to_bits(), t.data()[0].to_bits(), w[0].to_bits());
+        }
+        Err(e) => {
+            assert_eq!(e, Error::NonFinite);
+            println!("cast {} rejected", x.to_bits());
+        }
+    }
+}
+
+fn raw(word: u32) {
+    let x = f32::from_bits(word);
+    let t = Single::new(vec![1], vec![x]).unwrap();
+    assert_eq!(t.data().len(), 1);
+    println!("raw {} {}", x.to_bits(), t.data()[0].to_bits());
+    if (word & 0x7f800000) == 0x7f800000 {
+        let wide = to_f64(&t);
+        assert_eq!(wide[0].is_nan(), x.is_nan());
+        assert!(x.is_nan() || wide[0] == f64::from(x));
+    } else {
+        let wide = to_f64(&t);
+        let copy = from_f64(vec![1], &wide).unwrap();
+        assert_eq!(copy.data()[0].to_bits(), word);
+    }
+}
+
+// Adapter helpers take actual input values. Check returned shape and data for
+// every successful case, and require the precise error on failure.
+fn boundaries() {
+    kept(vec![], vec![-0.0]);
+    bad_shape(vec![], vec![]);
+    bad_shape(vec![], vec![1.0, 2.0]);
+    kept(vec![2, 1, 2], vec![1.0, -0.0, 3.0, 4.0]);
+    bad_shape(vec![2, 1, 2], vec![1.0, 2.0, 3.0]);
+    kept(vec![0], vec![]);
+    kept(vec![3, 0, 7], vec![]);
+    bad_shape(vec![0], vec![1.0]);
+    kept(vec![usize::MAX, 0, 2], vec![]);
+    kept(vec![0, usize::MAX, usize::MAX], vec![]);
+    bad_shape(vec![usize::MAX, 2], vec![]);
+    bad_shape(vec![usize::MAX, 2, 0], vec![]);
+
+    assert_eq!(from_f64(vec![2], &[f64::NAN]).unwrap_err(), Error::Shape);
+    assert_eq!(from_f64(vec![usize::MAX, 2, 0], &[]).unwrap_err(), Error::Shape);
+    let empty = from_f64(vec![3, 0, 7], &[]).unwrap();
+    assert_eq!(empty.shape(), &[3, 0, 7][..]);
+    assert_eq!(to_f64(&empty).len(), 0);
+    let batch = from_f64(vec![2, 1, 2], &[1.0, -0.0, 16777217.0, 16777219.0]).unwrap();
+    assert_eq!(batch.shape(), &[2, 1, 2][..]);
+    let wide = to_f64(&batch);
+    assert_eq!(wide.len(), 4);
+    assert_eq!(wide[0], 1.0);
+    assert_eq!(wide[1].to_bits(), 0x8000000000000000);
+    assert_eq!(wide[2], 16777216.0);
+    assert_eq!(wide[3], 16777220.0);
+    let mixed = Single::new(vec![2, 2], vec![0.0, -0.0, f32::from_bits(0x7f800001),
+        f32::INFINITY]).unwrap();
+    assert!(to_f64(&mixed)[2].is_nan() && to_f64(&mixed)[3] == f64::INFINITY);
+    assert_eq!(Single::from_finite(&mixed.to_tensor().unwrap()).unwrap_err(), Error::NonFinite);
+    let wild = Single::from_tensor(&Tensor::new(vec![3], vec![1e300, -1e300, f64::NAN]).unwrap());
+    assert!(wild.data()[0] == f32::INFINITY && wild.data()[1] == f32::NEG_INFINITY && wild.data()[2].is_nan());
+    assert_eq!(mixed.data()[2].to_bits(), 0x7f800001);
+
+    refused(vec![], vec![f64::INFINITY]);
+    refused(vec![2, 2], vec![-0.0, f64::MAX, f64::NAN, 0.0]);
+    refused(vec![2, 2], vec![1.0, 2.0, f64::NAN, f64::INFINITY]);
+    refused(vec![2, 2], vec![1.0, 2.0, 3.0, -f64::INFINITY]);
+    refused(vec![3], vec![f64::from_bits(0x47efffffefffffff),
+        f64::from_bits(0x47effffff0000000), f64::MAX]);
+}
+
+fn main() {
+    boundaries();
+    cast(0x0000000000000000u64);
+    cast(0x0000000000000001u64);
+    cast(0x000fffffffffffffu64);
+    cast(0x0010000000000000u64);
+    cast(0x368fffffffffffffu64);
+    cast(0x3690000000000000u64);
+    cast(0x3690000000000001u64);
+    cast(0x36a0000000000000u64);
+    cast(0x36a8000000000000u64);
+    cast(0x36b4000000000000u64);
+    cast(0x380fffffc0000000u64);
+    cast(0x380fffffdfffffffu64);
+    cast(0x380fffffe0000000u64);
+    cast(0x380fffffe0000001u64);
+    cast(0x3810000000000000u64);
+    cast(0x3feffffff0000000u64);
+    cast(0x3ff0000000000000u64);
+    cast(0x3ff000000fffffffu64);
+    cast(0x3ff0000010000000u64);
+    cast(0x3ff0000010000001u64);
+    cast(0x3ff0000030000000u64);
+    cast(0x47efffffe0000000u64);
+    cast(0x47efffffefffffffu64);
+    cast(0x47effffff0000000u64);
+    cast(0x47effffff0000001u64);
+    cast(0x7fefffffffffffffu64);
+    cast(0x7ff0000000000000u64);
+    cast(0x7ff0000000000001u64);
+    cast(0x7ff8000012345678u64);
+    cast(0x8000000000000000u64);
+    cast(0x8000000000000001u64);
+    cast(0x800fffffffffffffu64);
+    cast(0x8010000000000000u64);
+    cast(0xb68fffffffffffffu64);
+    cast(0xb690000000000000u64);
+    cast(0xb690000000000001u64);
+    cast(0xb6a0000000000000u64);
+    cast(0xb6a8000000000000u64);
+    cast(0xb6b4000000000000u64);
+    cast(0xb80fffffc0000000u64);
+    cast(0xb80fffffdfffffffu64);
+    cast(0xb80fffffe0000000u64);
+    cast(0xb80fffffe0000001u64);
+    cast(0xb810000000000000u64);
+    cast(0xbfeffffff0000000u64);
+    cast(0xbff0000000000000u64);
+    cast(0xbff000000fffffffu64);
+    cast(0xbff0000010000000u64);
+    cast(0xbff0000010000001u64);
+    cast(0xbff0000030000000u64);
+    cast(0xc7efffffe0000000u64);
+    cast(0xc7efffffefffffffu64);
+    cast(0xc7effffff0000000u64);
+    cast(0xc7effffff0000001u64);
+    cast(0xffefffffffffffffu64);
+    cast(0xfff0000000000000u64);
+    cast(0xfff0000000000001u64);
+    cast(0xfff8000012345678u64);
+    raw(0x00000000u32);
+    raw(0x00000001u32);
+    raw(0x007fffffu32);
+    raw(0x00800000u32);
+    raw(0x3f800001u32);
+    raw(0x7f7fffffu32);
+    raw(0x7f800000u32);
+    raw(0x7f800001u32);
+    raw(0x7fc12345u32);
+    raw(0x80000000u32);
+    raw(0x80000001u32);
+    raw(0x807fffffu32);
+    raw(0x80800000u32);
+    raw(0xbf800001u32);
+    raw(0xff7fffffu32);
+    raw(0xff800000u32);
+    raw(0xff800001u32);
+    raw(0xffc12345u32);
+    println!("single checks passed");
+}

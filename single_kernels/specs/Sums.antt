@@ -1,0 +1,48 @@
+-- Facts about sums of products.
+use Rattle.single_kernels.specs as specs
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌
+from RattleIeee.Arithmetic use mul_add
+from RattleIeee.Float use Float, binary32
+from Rattle.kernels.types use fold-Fold as Fold
+from native.List use length
+from std.List use List
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, sym
+
+-- Sums of equal terms are equal.
+pub same-chain-from : (start : Float) (a b x y : ℕ → Float) (n : ℕ)
+    → ((k : ℕ) → k < n → a k ≡ x k) → ((k : ℕ) → k < n → b k ≡ y k) → specs.chain_from start a b n ≡ specs.chain_from start x y n
+same-chain-from start a b x y zero _ _ = refl
+same-chain-from start a b x y (suc n) left right =
+    ap (λ it. mul_add binary32 (specs.number it) (specs.number (b n)) (specs.chain_from start a b n)) (left n omega)
+      ∙ ap (λ it. mul_add binary32 (specs.number (x n)) (specs.number it) (specs.chain_from start a b n)) (right n omega)
+      ∙ ap (mul_add binary32 (specs.number (x n)) (specs.number (y n)))
+          (same-chain-from start a b x y n (λ k less. left k (omega only less)) (λ k less. right k (omega only less)))
+
+pub same-chain : (a b x y : ℕ → Float) (n : ℕ)
+    → ((k : ℕ) → k < n → a k ≡ x k) → ((k : ℕ) → k < n → b k ≡ y k) → specs.chain a b n ≡ specs.chain x y n
+same-chain = same-chain-from specs.none
+
+-- A sum goes on where a shorter one stopped.
+pub longer-chain : (start : Float) (a b : ℕ → Float) (m n : ℕ)
+    → specs.chain_from (specs.chain_from start a b m) (λ k. a (m + k)) (λ k. b (m + k)) n ≡ specs.chain_from start a b (m + n)
+longer-chain start a b m zero = ap (specs.chain_from start a b) (let it : m ≡ m + 0 = omega in it)
+longer-chain start a b m (suc n) =
+    ap (mul_add binary32 (specs.number (a (m + n))) (specs.number (b (m + n)))) (longer-chain start a b m n)
+      ∙ ap (specs.chain_from start a b) (let it : suc (m + n) ≡ m + suc n = omega in it)
+
+-- Two right answers to one product hold the same numbers, whichever kernels or
+-- number of threads they came from.
+pub one-product : (rows inner cols : ℕ) (left right a b : List Float)
+    → specs.Product rows inner cols left right a → specs.Product rows inner cols left right b
+    → (length a ≡ length b)
+      × ((i j : ℕ) → i < rows → j < cols → specs.number (specs.item a (i * cols + j)) ≡ specs.number (specs.item b (i * cols + j)))
+one-product rows inner cols left right a b first second =
+    (first.0 ∙ sym second.0, λ i j low small. first.1 i j low small ∙ sym (second.1 i j low small))
+
+-- The same for a fold.
+pub one-fold : (op : Fold) (values : List Float) (outer count inner : ℕ) (a b : List Float)
+    → specs.Folded op values outer count inner a → specs.Folded op values outer count inner b
+    → (length a ≡ length b)
+      × ((o i : ℕ) → o < outer → i < inner → specs.number (specs.item a (o * inner + i)) ≡ specs.number (specs.item b (o * inner + i)))
+one-fold op values outer count inner a b first second =
+    (first.0 ∙ sym second.0, λ o i low small. first.1 o i low small ∙ sym (second.1 o i low small))
