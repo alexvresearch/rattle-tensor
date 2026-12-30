@@ -1,0 +1,112 @@
+//! Check what a caller can reuse after a rejected operation.
+use tensor::{Adam, AdamModel, Binary, Error, Fold, Momentum, Tape, Tensor,
+    dense, descent, matmul_broadcast_on_tape};
+
+fn shapes() -> Result<(), Error> {
+    let scalar = Tensor::new(vec![], vec![7.0])?;
+    assert_eq!(scalar.get(&[]), Some(7.0));
+    assert_eq!(scalar.get(&[0]), None);
+    assert_eq!(Tensor::new(vec![], vec![]), Err(Error::Shape));
+    let x = Tensor::new(vec![2, 2], vec![1.0, 2.0, 3.0, 4.0])?;
+    assert_eq!(x.get(&[1, 0]), Some(3.0));
+    assert_eq!(x.get(&[0, 2]), None);
+    assert_eq!(x.get(&[1]), None);
+    assert_eq!(x.get(&[0, 0, 0]), None);
+    assert_eq!(x.slice(1, 0, 2, 0), Err(Error::Mismatch));
+    assert_eq!(x.slice(1, 1, 3, 1), Err(Error::Mismatch));
+
+    // A leading zero keeps the count at zero, but trailing strides can overflow.
+    let big = usize::MAX;
+    assert_eq!(Tensor::new(vec![big, 2, 0], vec![]), Err(Error::Shape));
+    let empty = Tensor::new(vec![0, big, 2], vec![])?;
+    assert_eq!(empty.get(&[0, 0, 0]), None);
+    assert_eq!(empty.swap_axes(0, 3), Err(Error::Mismatch));
+    assert_eq!(empty.swap_axes(0, 1), Err(Error::Shape));
+    assert_eq!(empty.fold(Fold::Sum, 0), Err(Error::Shape));
+    assert_eq!(scalar.broadcast_to(vec![big, 2]), Err(Error::Shape));
+    assert_eq!(x.broadcast_to(vec![big, 2]), Err(Error::Mismatch));
+    let left = Tensor::new(vec![big, 0], vec![])?;
+    assert_eq!(left.matmul(&x), Err(Error::Mismatch));
+    assert_eq!(left.matmul(&Tensor::new(vec![0, 2], vec![])?), Err(Error::Shape));
+    Ok(())
+}
+
+fn optimizers() -> Result<(), Error> {
+    let start = Tensor::new(vec![1, 2], vec![4.0, 6.0])?;
+    let flat = Tensor::new(vec![2], vec![2.0, -4.0])?;
+    let short = Tensor::new(vec![1], vec![3.0])?;
+    let next = Tensor::new(vec![1, 2], vec![-1.0, 3.0])?;
+    assert_eq!(descent(&start, &flat, 0.5)?, Tensor::new(vec![1, 2], vec![3.0, 8.0])?);
+    let mut w = start.clone();
+    assert_eq!(w.combine_in_place(Binary::Add, &flat, 1), Err(Error::Mismatch));
+    assert_eq!(w, start);
+
+    // Prime each history, then compare a retry with an uninterrupted update.
+    let mut momentum = Momentum::new(&start, 0.5, 0.75);
+    momentum.step_in_place(&mut w, &flat, 1)?;
+    let before = w.clone();
+    let mut control = momentum.clone();
+    assert_eq!(momentum.step_in_place(&mut w, &short, 1), Err(Error::Mismatch));
+    assert_eq!(w, before);
+    assert_eq!(momentum.step(&short, &short), Err(Error::Mismatch));
+    momentum.step_in_place(&mut w, &next, 1)?;
+    assert_eq!(w, control.step(&before, &next)?);
+
+    let mut adam = Adam::new(&start, 0.1);
+    let mut weights = adam.step(&start, &flat)?;
+    assert_eq!(weights.shape(), start.shape());
+    let saved = weights.clone();
+    let mut clean = adam.clone();
+    let mut history = Vec::new();
+    adam.save(&mut history);
+    assert_eq!(adam.step_in_place(&mut weights, &short, 1), Err(Error::Mismatch));
+    assert_eq!(weights, saved);
+    assert_eq!(adam.step(&short, &short), Err(Error::Mismatch));
+    let mut after = Vec::new();
+    adam.save(&mut after);
+    assert_eq!(after, history);
+    adam.step_in_place(&mut weights, &next, 1)?;
+    assert_eq!(weights, clean.step(&saved, &next)?);
+
+    // Named parameters require the full shape, even with the same cell count.
+    let mut model = AdamModel::new();
+    model.insert(b"w", start.clone(), 0.1)?;
+    assert_eq!(model.step(b"w", &flat, 1), Err(Error::Mismatch));
+    assert_eq!(model.parameters().get(b"w"), Some(&start));
+    model.step(b"w", &flat.reshape(vec![1, 2])?, 1)?;
+    assert_eq!(model.parameters().get(b"w"), Some(&saved));
+    Ok(())
+}
+
+fn tape_entries() -> Result<(), Error> {
+    let mut tape = Tape::new();
+    let x = tape.input(Tensor::new(vec![1, 2], vec![2.0, 3.0])?);
+    let w = tape.input(Tensor::new(vec![2, 1], vec![4.0, 5.0])?);
+    assert_eq!(tape.backward(x, 1), Err(Error::Shape));
+    assert_eq!(tape.backward(usize::MAX, 1), Err(Error::Mismatch));
+    assert_eq!(tape.matmul(x, usize::MAX, 1), Err(Error::Mismatch));
+    assert!(tape.value(2).is_none());
+    // The product succeeds before dense discovers the missing bias.
+    assert_eq!(dense(&mut tape, x, w, usize::MAX, 1), Err(Error::Mismatch));
+    assert_eq!(tape.value(2), Some(&Tensor::new(vec![1, 1], vec![23.0])?));
+    assert!(tape.value(3).is_none());
+    assert_eq!(tape.backward(2, 1)?[x].as_ref().unwrap().data(), &[4.0, 5.0]);
+
+    // The zero batch makes both expansions empty. The final per-matrix
+    // size still overflows, leaving both completed expansions readable.
+    let a = tape.input(Tensor::new(vec![0, usize::MAX, 0], vec![])?);
+    let b = tape.input(Tensor::new(vec![0, 0, 2], vec![])?);
+    assert_eq!(matmul_broadcast_on_tape(&mut tape, a, b, 1), Err(Error::Shape));
+    assert_eq!(tape.value(b + 1), tape.value(a));
+    assert_eq!(tape.value(b + 2), tape.value(b));
+    assert!(tape.value(b + 3).is_none());
+    Ok(())
+}
+
+fn main() -> Result<(), Error> {
+    shapes()?;
+    optimizers()?;
+    tape_entries()?;
+    println!("ok shape errors, optimizer retries and partial tape results");
+    Ok(())
+}

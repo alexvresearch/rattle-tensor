@@ -1,0 +1,15 @@
+//! Compute per-order charges through a library that consumes Tensor.
+use orders::sales;
+use tensor::{Error, Tensor};
+
+fn main() {
+    let quantities = Tensor::new(vec![2, 3], vec![1.0, 0.0, 2.0, 3.0, 1.0, 0.0]).unwrap();
+    let prices = Tensor::new(vec![3, 1], vec![4.0, 10.0, 2.5]).unwrap();
+    let (charges, total) = sales(&quantities, &prices).unwrap();
+    assert_eq!(charges.shape(), &[2, 1]);
+    assert_eq!(charges.data(), &[9.0, 22.0]);
+    assert_eq!(total, 31.0);
+    let one_price = Tensor::new(vec![1, 1], vec![1.0]).unwrap();
+    assert_eq!(sales(&quantities, &one_price).unwrap_err(), Error::Mismatch);
+    println!("Order charges {:?}, total {:?}", charges.data(), total);
+}

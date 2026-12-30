@@ -170,17 +170,23 @@ CountsBack shape = counted_back shape ≢ None
 abbrev pub Unmade : (shape : List ℕ) (count : ℕ) → Option Error → Type 0
 Unmade shape count = Unless (Counts shape × (cells shape ≡ count)) Shape Passes
 
+-- The block is indexable even with zero batches. The contiguous output
+-- must fit in fewer than 2^63 bytes, with eight bytes per cell.
+abbrev pub ProductFits : ℕ → ℕ → Type 0
+ProductFits count block = (block < 2 ^ 64) × (count * block < 2 ^ 60)
+
 abbrev pub Unmultiplied : (a b : List ℕ) → Option Error → Type 0
 Unmultiplied a b =
     Unless ((length a ≡ 2) × (length b ≡ 2) × (get_or b 0 0 ≡ get_or a 1 0)) Mismatch
-      (Unless (get_or a 0 0 * get_or b 1 0 < 2 ^ 64) Shape Passes)
+      (Unless (ProductFits 1 (get_or a 0 0 * get_or b 1 0)) Shape Passes)
 
 -- The last two axes are the matrices.
 abbrev pub UnmultipliedEach : (a b : List ℕ) → Option Error → Type 0
 UnmultipliedEach a b =
     Unless ((2 ≤ length a) × (length b ≡ length a) × (take (length a - 2) b ≡ take (length a - 2) a)
         × (get_or b (length a - 2) 0 ≡ get_or a (length a - 1) 0)) Mismatch
-      (Unless (Counts (take (length a - 2) a) × (get_or a (length a - 2) 0 * get_or b (length a - 1) 0 < 2 ^ 64)) Shape Passes)
+      (Unless (Counts (take (length a - 2) a)
+        × ProductFits (cells (take (length a - 2) a)) (get_or a (length a - 2) 0 * get_or b (length a - 1) 0)) Shape Passes)
 
 abbrev pub Uncombined : (a b : List ℕ) → Option Error → Type 0
 Uncombined a b =

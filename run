@@ -8,7 +8,9 @@ compile() {
     test -f "$1" || { echo "missing file $1" >&2; exit 2; }
     echo "Compiling $1" >&2
     fetch_packages
-    COPYFILE_DISABLE=1 tar -cf - crates.sh src $sources "$1" "$package" |
+    extra=
+    if [ "$1" = examples/consumer/main.rt ]; then extra=examples/consumer/src; fi
+    COPYFILE_DISABLE=1 tar -cf - crates.sh src $sources $extra "$1" "$package" |
         with_rattle sh -ec '
             tar --no-same-owner --warning=no-unknown-keyword -xf -
             tar -xf "$3"
@@ -21,7 +23,13 @@ compile() {
             for dep in core os access heap global alloc std; do
                 set -- "$@" "$dep=$RATTLE_HOME/lib/std/$dep/$dep.rti"
             done
-            rattle "$@" $(links) "app=$PWD/$main,core,os,std,tensor,$all" >&2
+            set -- "$@" $(links)
+            deps=tensor,$all
+            if [ "$main" = examples/consumer/main.rt ]; then
+                set -- "$@" "orders=$PWD/examples/consumer/src/lib.rt,core,os,std,tensor,kernels,tensors"
+                deps=tensor,orders
+            fi
+            rattle "$@" "app=$PWD/$main,core,os,std,$deps" >&2
             if test "$mode" = release; then exec cat "$PWD/app"; fi
             exec timeout -k 3s 120s "$PWD/app"
         ' sh "$1" "${2-debug}" "$package"
@@ -36,7 +44,7 @@ case "${1-example}" in
         ;;
     test)
         for name in $names; do compile "$name/tests/main.rt"; done
-        for name in views batch_training batches ragged coordinates shared gradients fit restore resume save_file training_loop export network solve slogdet determinant_gradient spectrum eigenvector_gradient left_singular_vector_gradient observation_direction right_singular_vector_gradient wide_directions svd_loss; do compile "examples/$name.rt"; done
+        for name in consumer/main failure views batch_training batches ragged coordinates shared gradients fit restore resume save_file training_loop export network solve slogdet determinant_gradient spectrum eigenvector_gradient left_singular_vector_gradient observation_direction right_singular_vector_gradient wide_directions svd_loss; do compile "examples/$name.rt"; done
         ;;
     prove)
         fetch_packages

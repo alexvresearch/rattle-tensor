@@ -210,3 +210,16 @@ through_logabsdet-returns-clause-passed known it is =
           (known.swap_axes.ensures.swapped turned known.in-Ok-swap_axes.is)
       , subst (λ n. kernel_specs.Each (kernel_specs.scaled Mul turned.values n) (length turned.values) it.values) scalar
           (subst (kernel_specs.Each (kernel_specs.scaled Mul turned.values by) (length turned.values)) cells known.scale_in_place.ensures.cells))
+
+-- Keep the successful combination as the witness. Any later fault, including
+-- a product too large to store, comes from the same call to through_rows.
+pub through_values-returns-clause-told : goal.through_values-returns-clause-told-goal
+through_values-returns-clause-told known =
+    let left = known.args.left.now in
+    let right = known.args.right.now in
+    let g = known.args.g.now in
+    let each = known.in-Ok.field-0 in
+    told-map (specs.UnpassedRows right.shape each.shape) (specs.Unrebuilt left right g) known.through_rows.result
+      (λ fault bad. inr (told-ok (tensor_specs.Uncombined left.shape g.shape) known.combine.result each known.combine.ensures.told known.in-Ok.is
+        , each, known.combine.ensures.combined each known.in-Ok.is, bad))
+      known.through_rows.ensures.told

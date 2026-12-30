@@ -73,6 +73,7 @@ fn main() {
     moves();
     joins();
     stacks();
+    product_limits();
     sums_to();
     unslices();
     windows();
@@ -269,6 +270,37 @@ fn joins() {
     let a = Tensor::new(vec![2, 3], vec![0.0; 6]).unwrap();
     let b = Tensor::new(vec![2, 3, 1], vec![0.0; 6]).unwrap();
     assert_eq!(a.join(&b, 0), Err(Error::Mismatch));
+}
+
+// Empty inputs can still request a nonempty dense output. Check the
+// signed byte limit and the two distinct cell-count overflow paths.
+fn product_limits() {
+    let empty = |shape: Vec<usize>| Tensor::new(shape, vec![]).unwrap();
+    let limit = 1152921504606846976usize; // 2^60 f64 cells need 2^63 bytes
+    let tall = empty(vec![limit, 0]);
+    let one = empty(vec![0, 1]);
+    assert_eq!(tall.matmul(&one), Err(Error::Shape));
+    assert_eq!(tall.matmul_on(&one, 4), Err(Error::Shape));
+    assert_eq!(tall.matmul_each(&one, 2), Err(Error::Shape));
+    assert_eq!(tall.matmul(&empty(vec![0])), Err(Error::Mismatch));
+    assert_eq!(tall.matmul_on(&Tensor::new(vec![1, 1], vec![1.]).unwrap(), 4), Err(Error::Mismatch));
+    assert_eq!(tall.matmul(&empty(vec![0, 0])).unwrap().shape(), &[limit, 0]);
+
+    let pairs = empty(vec![2, limit / 2, 0]);
+    assert_eq!(pairs.matmul_each(&empty(vec![2, 0, 1]), 3), Err(Error::Shape));
+    assert_eq!(pairs.matmul_each(&empty(vec![1, 0, 1]), 3), Err(Error::Mismatch));
+    assert_eq!(pairs.matmul_each(&empty(vec![2, 0, 0]), 3).unwrap().shape(), &[2, limit / 2, 0]);
+    let overflow = empty(vec![2, 4 * limit, 0]);
+    assert_eq!(overflow.matmul_each(&empty(vec![2, 0, 2]), 1), Err(Error::Shape));
+    let many = empty(vec![2, 2, limit / 4, 0]);
+    assert_eq!(many.matmul_each(&empty(vec![2, 2, 0, 1]), 2), Err(Error::Shape));
+
+    // With no batches the total is zero. An individual block must still
+    // fit usize for workers::stack, but its bytes are never allocated.
+    let none = empty(vec![0, usize::MAX, 0]);
+    assert_eq!(none.matmul_each(&empty(vec![0, 0, 1]), 1).unwrap().shape(), &[0, usize::MAX, 1]);
+    assert_eq!(none.matmul_each(&empty(vec![0, 0, 2]), 1), Err(Error::Shape));
+    assert_eq!(empty(vec![usize::MAX, 0]).matmul(&empty(vec![0, 2])), Err(Error::Shape));
 }
 
 /// Compare stacked products with the product of each pair of slices.

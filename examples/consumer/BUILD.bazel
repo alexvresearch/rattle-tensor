@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "orders",
+    deps = [
+        "@rattle_tensor//:tensor",
+        "@rattle_tensor//kernels:kernels",
+        "@rattle_tensor//tensors:tensors",
+        "@rattle//library/std",
+    ],
+)

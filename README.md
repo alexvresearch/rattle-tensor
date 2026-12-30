@@ -20,6 +20,9 @@ operation is proved as it is added.
 > [!NOTE]
 > This is an early version. Names can still change.
 
+[Compile a downstream library](docs/install.md#compile-a-separate-project-from-main)
+or check [which errors leave state unchanged](docs/errors.md).
+
 ## What works today
 
 | Task | Call |

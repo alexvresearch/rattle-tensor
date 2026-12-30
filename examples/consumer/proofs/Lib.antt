@@ -1,0 +1,21 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.orders.crate.needs {𝓁} as goal
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.tensors.specs use Unmultiplied
+from Rattle.tensors.specs.Faults use told-err, told-ok
+
+pub ruleset default_tactic = (auto)
+
+pub sales-returns-in-Err-clause-exact : goal.sales-returns-in-Err-clause-exact-goal
+sales-returns-in-Err-clause-exact known =
+    told-err (Unmultiplied known.args.quantities.now.shape known.args.prices.now.shape)
+      known.matmul.result known.in-Err.field-0 known.matmul.ensures.told known.in-Err.is
+
+pub sales-returns-clause-exact : goal.sales-returns-clause-exact-goal
+sales-returns-clause-exact known =
+    let charges = known.in-Ok.field-0 in
+    ( told-ok (Unmultiplied known.args.quantities.now.shape known.args.prices.now.shape)
+        known.matmul.result charges known.matmul.ensures.told known.in-Ok.is
+    , known.matmul.ensures.product charges known.in-Ok.is
+    , grind auto )

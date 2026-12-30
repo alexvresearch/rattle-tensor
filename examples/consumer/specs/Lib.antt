@@ -1,0 +1,27 @@
+from Prim.Native.Nat use ℕ
+from Rattle.kernels.specs use Product, number, total
+from Rattle.kernels.types use Sum
+from Rattle.tensors.specs use Unmultiplied
+from Rattle.tensors.types use Error, Tensor
+from RattleGenerated.Prelude use Err, None, Ok, Result, Some
+from RattleIeee.Float use Float
+from std.List use [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- Product fixes the dot product at each cell. The final reduction follows
+-- Tensor.sum's floating-point order, including its treatment of NaNs.
+abbrev pub Charges : Tensor → Tensor → Tensor → Type 0
+Charges quantities prices charges =
+    (orders : ℕ) × (products : ℕ) × (components : ℕ) ×
+      (quantities.shape ≡ orders ∷ products ∷ []) ×
+      (prices.shape ≡ products ∷ components ∷ []) ×
+      (charges.shape ≡ orders ∷ components ∷ []) ×
+      Product orders products components quantities.values prices.values charges.values
+
+abbrev pub Sales : Tensor → Tensor → Result (Tensor × Float) Error → Type 0
+Sales quantities prices (Err error) =
+    Unmultiplied quantities.shape prices.shape (Some error)
+Sales quantities prices (Ok bill) =
+    Unmultiplied quantities.shape prices.shape None ×
+    Charges quantities prices bill.0 ×
+    (number bill.1 ≡ total Sum bill.0.values)

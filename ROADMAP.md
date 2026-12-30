@@ -9,6 +9,8 @@ proofs.
 
 The [optional sparse adapter](API.md#sparse-coordinates-main) on main reads coordinate triples, multiplies them by dense weights and gives one gradient per stored value. Compressed matrices remain in [Sparse Matrices](https://github.com/alexvresearch/rattle-sparse-matrices).
 
+The [CPU error table](docs/errors.md) and [downstream orders project](docs/install.md#compile-a-separate-project-from-main) cover the current f64 interface. Matrix products check the complete output size before dispatch.
+
 1. Faster gradients of convolution and pooling.
 2. Proofs that the slopes of the functions are their true derivatives.
 3. Avoid storing both expanded stacks for [broadcast matrix products](API.md#broadcast-matrix-products-main). The tape now records both expansions and sums repeated gradients back to each input shape.

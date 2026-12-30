@@ -47,6 +47,51 @@ From this repository, run a program and check the proofs.
 The first run also compiles the standard library, and the
 first proof check covers the logic and the standard library too.
 
+## Compile a separate project from main
+
+The [orders library](../examples/consumer/src/lib.rt) uses Tensor as a
+dependency. It multiplies a quantity matrix by a column of prices,
+then sums the charges. Its [contract](../examples/consumer/specs/Lib.antt)
+states how Tensor's shape errors, rounded products and sums determine
+the result.
+
+Run the example and the [failure checks](errors.md) at the repository root.
+
+```sh
+./run examples/consumer/main.rt
+./run examples/failure.rt
+```
+
+The first command checks charges of 9 and 22, a total of 31 and a price
+table with the wrong number of rows. The second checks what changes
+after an error, including optimizer state and operations on the tape.
+These commands run assertions using the ordinary example compiler.
+
+To check the orders proof separately, use the Rattle checkout described
+above and a clean Linear Algebra checkout at
+[`0667bb8`](https://github.com/alexvresearch/rattle-linear-algebra/commit/0667bb891d44a280c71ae41c54eb0dd2bc57a916).
+Set `RATTLE_SOURCE` to the absolute path of the upstream `rattle` directory
+and `LINEAR_ALGEBRA_SOURCE` to the absolute path of Linear Algebra.
+
+```sh
+work=$(mktemp -d)
+sh examples/consumer/stage.sh "$work/orders"
+(
+    cd "$work/orders" || exit 1
+    bazel --batch build --jobs=1 \
+        --override_module=rattle="$RATTLE_SOURCE" \
+        --override_module=rattle_linear_algebra="$LINEAR_ALGEBRA_SOURCE" \
+        //:orders
+)
+```
+
+The [staging script](../examples/consumer/stage.sh) needs a new directory.
+It copies the example and the current Tensor sources there. Bazel sees
+a [separate module](../examples/consumer/MODULE.bazel) with a local
+override for Tensor. The [build rule](../examples/consumer/BUILD.bazel)
+names both the public library and the crates referenced in the proof.
+In your own project, point the override at your Tensor checkout.
+
 ## Import the Bazel library
 
 Use an environment that can [build Rattle from source](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source)

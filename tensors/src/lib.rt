@@ -13,7 +13,7 @@ ghost { use Rattle.kernels.specs as kernel_specs };
 ghost { use Rattle.kernels.types as kernel_types };
 ghost { use Rattle.tensors.specs as specs };
 ghost { use Rattle.tensors.types as types };
-ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌ };
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌ };
 ghost { from RattleIeee.Convert use of_int };
 ghost { from RattleIeee.Float use binary64 };
 ghost { from RattleIntegers.Integer use pos };
@@ -146,6 +146,17 @@ fn position(index: &[usize], steps: &[usize], start: usize, end: usize) -> usize
     at
 }
 
+// Workers index a single block in usize even for a zero batch. Only the
+// entire output must also fit the signed byte range of one f64 buffer.
+fn product_fits(count: usize, rows: usize, cols: usize) -> bool
+    ensures yes { result ≡ true → specs.ProductFits count (rows * cols) }
+    ensures no { result ≡ false → specs.ProductFits count (rows * cols) → ⊥ }
+{
+    let Some(block) = rows.checked_mul(cols) else { return false; };
+    let Some(total) = count.checked_mul(block) else { return false; };
+    total < 1152921504606846976usize
+}
+
 impl Tensor {
     pub fn new(shape: Vec<usize>, values: Vec<f64>) -> Result<Self, Error>
         ensures kept { (it : _) → result ≡ Ok it → (it.shape ≡ «shape») × (it.values ≡ «values») }
@@ -221,7 +232,7 @@ impl Tensor {
         let inner = self.shape[1];
         let cols = other.shape[1];
         if other.shape[0] != inner { return Err(Error::Mismatch); }
-        if rows.checked_mul(cols).is_none() { return Err(Error::Shape); }
+        if !product_fits(1, rows, cols) { return Err(Error::Shape); }
         let values = workers::matmul(&self.values, &other.values, rows, inner, cols, threads);
         let mut shape = Vec::new();
         shape.push(rows);
@@ -248,7 +259,7 @@ impl Tensor {
         let cols = end[1];
         if end[0] != inner { return Err(Error::Mismatch); }
         let Some(count) = shapes::count(front) else { return Err(Error::Shape); };
-        if rows.checked_mul(cols).is_none() { return Err(Error::Shape); }
+        if !product_fits(count, rows, cols) { return Err(Error::Shape); }
         let values = workers::stack(&self.values, &other.values, count, rows, inner, cols, threads);
         let mut shape = front.to_vec();
         shape.push(rows);

@@ -1,6 +1,7 @@
 # API reference
 
-Import from the `tensor` crate.
+Import from the `tensor` crate. See the [CPU error table](docs/errors.md) for
+check order and what you can reuse after an error.
 
 ## `Tensor`
 
@@ -330,8 +331,13 @@ operations take and return places.
 | `backward(place, threads)` | How the array at `place` changes with each array on the tape. It must have one cell, or the result is `Error::Shape`. The starting place gets a gradient of one, even if it holds a constant. Other constants and unused arrays get `None` |
 | [`backward_with_cofactors(place, threads)`](examples/determinant_gradient.rt) (main) | As `backward`, with a cofactor calculation when a determinant's matrix has no inverse |
 
-An operation gives the same errors as on `Tensor`, and `Error::Mismatch` for a
-place that doesn't exist. After an error, the tape is as it was. `Relu` and `Abs` have slope zero at zero, and
+A primitive tape operation checks the place before applying the underlying
+tensor operation. An unknown place gives `Error::Mismatch`. The accessor
+`value` returns `None` for that case. A failed primitive leaves the tape
+unchanged. A composite call such as `dense` can leave earlier steps on the
+tape, as shown by the [failure example](examples/failure.rt).
+
+`Relu` and `Abs` have slope zero at zero, and
 comparisons have slope zero everywhere. When both cells are equal, `Max` and
 `Min` pass the whole change to the right one. If a line holds only NaNs, its
 gradient through `largest` or `smallest` is NaN too.
@@ -665,7 +671,9 @@ this version and checks that it still loads and gives the same output.
 ## Optimizers
 
 Each takes an array and its gradient, and returns the changed array or writes over it.
-`Error::Mismatch` if they hold different numbers of cells, and then nothing changes.
+The raw optimizers check cell counts, including the length of any stored
+state. A mismatch gives `Error::Mismatch` and leaves the weights and
+optimizer state unchanged. `AdamModel::step` also requires matching shapes.
 
 | Call | Result |
 | --- | --- |

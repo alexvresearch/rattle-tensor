@@ -1131,8 +1131,8 @@ impl-Tensor-matmul_each-returns-else-count-clause-told known =
     inr (fine, inl ((λ ok. uncounted (take (length a - 2) a) known.split_at-front.result.0.now known.count-count.result front-is
       known.count-count.ensures.told known.in-None.is ok.0), refl))
 
-pub impl-Tensor-matmul_each-returns-then-is_none-clause-told : goal.impl-Tensor-matmul_each-returns-then-is_none-clause-told-goal
-impl-Tensor-matmul_each-returns-then-is_none-clause-told known =
+pub impl-Tensor-matmul_each-returns-then-not-product_fits-clause-told : goal.impl-Tensor-matmul_each-returns-then-not-product_fits-clause-told-goal
+impl-Tensor-matmul_each-returns-then-not-product_fits-clause-told known =
     let a = known.args.self.now.shape in
     let b = known.args.other.now.shape in
     let fine = each-fine a b known.deref.result.now known.deref-2.result.now known.split_at-front.result.0.now known.split_at-others.result.0.now
@@ -1146,10 +1146,11 @@ impl-Tensor-matmul_each-returns-then-is_none-clause-told known =
       known.len-rank.result known.len.result known.element-last.value known.element-end.value known.len-rank.ensures.value known.len.ensures.value
       known.if-rank-lt2.is known.if-len-rank.is known.deref.ensures.value known.deref-2.ensures.value known.split_at-front.ensures.rest known.split_at-others.ensures.rest
       known.element-last.is known.element-end.is in
-    let much : 2 ^ 64 ≤ known.element-last.value * known.element-end.value =
-      let value = known.checked_mul.ensures.value in let none = known.is_none.ensures.value in let is = known.if-is_none.is in
-      grind (value, none, is, known.wide_words.address_space, known.target-width) in
-    inr (fine, inl ((λ ok. let few = ok.1 in let no : ⊥ = omega only (few, much, size) in no), refl))
+    let count = known.count-count.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap shape_specs.cells front-is in
+    let failed = known.product_fits.ensures.no known.if-not-product_fits.is in
+    inr (fine, inl ((λ ok. failed
+      (subst (specs.ProductFits known.in-Some.field-0) (sym size)
+        (subst (λ n. specs.ProductFits n (get_or a (length a - 2) 0 * get_or b (length a - 1) 0)) (sym count) ok.1))), refl))
 
 pub impl-Tensor-matmul_each-returns-clause-told : goal.impl-Tensor-matmul_each-returns-clause-told-goal
 impl-Tensor-matmul_each-returns-clause-told known =
@@ -1166,11 +1167,12 @@ impl-Tensor-matmul_each-returns-clause-told known =
       known.len-rank.result known.len.result known.element-last.value known.element-end.value known.len-rank.ensures.value known.len.ensures.value
       known.if-rank-lt2.is known.if-len-rank.is known.deref.ensures.value known.deref-2.ensures.value known.split_at-front.ensures.rest known.split_at-others.ensures.rest
       known.element-last.is known.element-end.is in
-    let few : known.element-last.value * known.element-end.value < 2 ^ 64 =
-      let value = known.checked_mul.ensures.value in let none = known.is_none.ensures.value in let is = known.if-is_none.is in
-      grind (value, none, is, known.wide_words.address_space, known.target-width) in
+    let count = known.count-count.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap shape_specs.cells front-is in
+    let fits = known.product_fits.ensures.yes known.if-not-product_fits.is in
+    let whole = subst (λ n. specs.ProductFits n (get_or a (length a - 2) 0 * get_or b (length a - 1) 0))
+      count (subst (specs.ProductFits known.in-Some.field-0) size fits) in
     inr (fine, inr ((counts (take (length a - 2) a) known.split_at-front.result.0.now known.count-count.result known.in-Some.field-0 front-is
-      known.count-count.ensures.told known.in-Some.is, subst (λ it. it < 2 ^ 64) size few), refl))
+      known.count-count.ensures.told known.in-Some.is, whole), refl))
 
 pub impl-Tensor-slice_view-returns-then-end-deref-clause-told : goal.impl-Tensor-slice_view-returns-then-end-deref-clause-told-goal
 impl-Tensor-slice_view-returns-then-end-deref-clause-told known =

@@ -2,6 +2,12 @@
 
 ## Unreleased on main
 
+- Dense matrix products reject outputs of 2⁶⁰ or more cells before
+  starting a worker. This includes all matrices in a stack.
+- The [CPU error guide](docs/errors.md) explains how to retry a failed
+  operation. A [separate Bazel module](docs/install.md#compile-a-separate-project-from-main)
+  checks the Tensor contract through an order total.
+
 - [Sparse coordinates](API.md#sparse-coordinates-main) multiply a list of
   entries by dense weights. The [orders example](examples/coordinates.rt)
   keeps duplicate entries and computes their gradients separately.

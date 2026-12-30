@@ -1,0 +1,22 @@
+//! Charge each order for the products in its row.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use tensor::{Error, Tensor};
+
+ghost { use Rattle.orders.specs as specs };
+
+/// Each product has one row of prices. Columns can separate charges
+/// such as the unit price and a per-unit handling fee in the same currency.
+/// Return the charges per order and column, and their combined total.
+pub fn sales(quantities: &Tensor, prices: &Tensor) -> Result<(Tensor, f64), Error>
+    ensures exact { specs.Sales quantities.now prices.now result }
+{
+    let charges = match quantities.matmul(prices) {
+        Ok(it) => it,
+        Err(error) => return Err(error),
+    };
+    let amount = charges.sum();
+    Ok((charges, amount))
+}
