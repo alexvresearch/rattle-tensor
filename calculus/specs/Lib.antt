@@ -24,3 +24,4 @@ pub mod Steps
 pub mod Rules
 pub mod Solving
 pub mod Tape
+pub mod Examples

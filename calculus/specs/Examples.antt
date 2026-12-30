@@ -1,0 +1,290 @@
+-- The theorems at work, and that their conditions can be met.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌ as ◌*ℕ◌, ◌+◌ as ◌+ℕ◌, ◌/◌, ◌<◌ as ◌<ℕ◌, ◌≤◌ as ◌≤ℕ◌
+from Rattle.calculus.specs.Cells use alike-deriv, straight
+from Rattle.calculus.specs.Forms use close-still, dot
+from Rattle.calculus.specs.Gradient use single
+from Rattle.calculus.specs.Grid use table
+from Rattle.calculus.specs.Matrix use Inverse, Matrix, mul, unit
+from Rattle.calculus.specs.Steps use Made, Step, eigenvectors, given, inverts, left-vectors, product
+use Rattle.calculus.specs.Tape as Tape
+from Rattle.calculus.specs.Tables use Added
+from Rattle.calculus.specs.Vectors use Eigen, Split
+from Rattle.calculus.specs.Walk use Cells
+from native.Bool use eqb, ltb, ltb-eq-true_iff
+from reals.Analysis.DerivUnique use LimitPoint
+from reals.Analysis.Partial use DerivAt, DerivAt-same
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_field
+from reals.Field.CompleteField use abs, inv, neg, rat, ½, 𝟘, 𝟙, whole, ◌#◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤±◌, ◌≤◌
+from reals.Field.FieldLaws use add-lt-add, add_comm, algebra, fold-rat, mul-inv, rat-pos, reify, <_trans, ≤_of_<
+from reals.Field.Size use part, ≤±-abs, ≤±-mul, ≤±_more
+from reals.Field.Strict use mul_apart, zero-lt-one
+from reals.Field.Sum use sum
+from reals.Rational.Rat use ◌//◌
+from reals.Solver.Linear use lin, of_≡, over as solve, to_≡, ◌&◌
+use reals.Solver.Order as Ord
+from reals.Solver.Poly use alike, follows
+from reals.Solver.Ring use ring
+from std.Bool use Bool, cond, false, false≢true, true
+from std.Logic use inl, inr, ∥∥₁_map
+from std.Path use ap, ap₂, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+-- ---- One over a number, squared
+
+-- Array 0 has the number, array 1 its inverse as a matrix with one cell, and
+-- array 2 the product of the inverse with itself.
+example-steps : ℕ → Step
+example-steps zero = given
+example-steps (suc zero) = inverts 0 1
+example-steps (suc (suc _)) = product 1 1 1 (λ _ _. 0) (λ _ _. 0)
+
+example-size : ℕ → ℕ
+example-size _ = 1
+
+example-factor : {D : ℝ → Type 0} → (k which r c : ℕ) (s : ℝ) → D s → ℝ
+example-factor _ _ _ _ s e = 𝟘
+
+example-value : (k u : ℕ) (s : ℝ) → s # 𝟘 → ℝ
+example-value zero u s e = s
+example-value (suc zero) u s e = inv s e
+example-value (suc (suc _)) u s e = inv s e * inv s e
+
+-- Numbers that are not zero have others as near as one likes.
+pub nonzero-dense : (t : ℝ) → t # 𝟘 → LimitPoint (λ (s : ℝ). s # 𝟘) t
+nonzero-dense t far δ p =
+    ∥∥₁_map (part (abs t) δ p) λ (η, q, fits).
+      let e : ℝ = rat η in
+      let up : 𝟘 < 𝟙 + e = <_trans _ _ _ (zero-lt-one ℝ) (subst₂ ◌<◌ (front 𝟙) (add_comm e 𝟙) ((add-lt-add 𝟘 e 𝟙).0 (rat-pos ℝ η q))) in
+      let moved : t * e # 𝟘 = mul_apart t e far (inr (rat-pos ℝ η q)) in
+      ( t * (𝟙 + e)
+      , mul_apart t (𝟙 + e) far (inr up)
+      , aside (t * (𝟙 + e)) t (subst (λ (z : ℝ). z # 𝟘) (over-by t e) moved)
+      , subst (λ (z : ℝ). z ≤± rat δ) (over-by t e) (≤±_more _ _ _ (≤±-mul _ _ _ _ (≤±-abs t) (≤±-abs e)) (subst (λ (z : ℝ). abs t * z ≤ rat δ) (sym (Ord.abs_of_nonneg (algebra ℝ) e (≤_of_< _ _ (rat-pos ℝ η q)))) fits)) )
+  where
+    front : (x : ℝ) → 𝟘 + x ≡ x
+    front = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+    same : (y t : ℝ) → y - t ≡ y + neg t
+    same = solve (algebra ℝ) 2 _ λ ρ. simp reify (ring _ _ _ _ unfold alike in tt)
+    none : (t : ℝ) → 𝟘 ≡ t + neg t
+    none = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+    aside : (y t : ℝ) → y - t # 𝟘 → y # t
+    aside y t (inl l) = inl ((add-lt-add y t (neg t)).1 (subst₂ ◌<◌ (same y t) (none t) l))
+    aside y t (inr l) = inr ((add-lt-add t y (neg t)).1 (subst₂ ◌<◌ (none t) (same y t) l))
+    over-by : (t e : ℝ) → t * e ≡ t * (𝟙 + e) - t
+    over-by = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+-- What the backward pass leaves, array by array.
+one-cell : (r : ℕ) → r <ℕ 1 → r ≡ 0
+one-cell r l = omega only l
+
+still : {D : ℝ → Type 0} (t : ℝ) (h : D t) (v : ℝ) → DerivAt (λ s (k : D s). v) t h 𝟘
+still t h v = straight _ t h _ λ s k. go v s t
+  where
+    go : (v s t : ℝ) → v - v ≡ (s - t) * 𝟘
+    go = solve (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+example-made : (t : ℝ) (h : t # 𝟘) → Tape.Taped example-size example-steps example-value example-factor t h (nonzero-dense t h) 2
+unfolding example-value example-steps example-size example-factor mul sum
+example-made t h zero l = refl
+example-made t h (suc zero) l =
+    ( omega , refl , refl
+    , λ s e.
+        ( (λ r c lr lc. subst₂ (λ (r c : ℕ). 𝟘 + s * inv s e ≡ unit r c) (sym (one-cell r lr)) (sym (one-cell c lc)) (front _ _ (mul-inv s e)))
+        , (λ r c lr lc. subst₂ (λ (r c : ℕ). 𝟘 + inv s e * s ≡ unit r c) (sym (one-cell r lr)) (sym (one-cell c lc)) (back _ _ (mul-inv s e))) ) )
+  where
+    front : (s i : ℝ) → s * i ≡ 𝟙 → 𝟘 + s * i ≡ 𝟙
+    front = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) λ a. to_≡ (lin (of_≡ a) unfold follows in tt)
+    back : (s i : ℝ) → s * i ≡ 𝟙 → 𝟘 + i * s ≡ 𝟙
+    back = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) λ a. to_≡ (lin (of_≡ a) unfold follows in tt)
+example-made t h (suc (suc zero)) l = (omega, omega, (λ u m _ _. (omega, omega)), λ u _ s e. go _)
+  where
+    go : (x : ℝ) → x ≡ 𝟘 + x
+    go = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+example-made t h (suc (suc (suc k))) l = absurd (let it : ⊥ = omega only l in it)
+
+-- `r` added to array `a`, below array `k`.
+plus-one : (k a : ℕ) (r : ℕ → ℝ) (old : Cells) → Cells
+plus-one k a r old j i = cond (ltb j k) (old j i + cond (eqb j a) (r i) 𝟘) (old j i)
+
+plus-one-adds : (k a : ℕ) (r : ℕ → ℝ) (old : Cells) → Added example-size k a r old (plus-one k a r old)
+unfolding plus-one
+plus-one-adds k a r old =
+    ( (λ j i l _. ap (λ (b : Bool). cond b (old j i + cond (eqb j a) (r i) 𝟘) (old j i)) ((ltb-eq-true_iff j k).1 l))
+    , (λ j i l. ap (λ (b : Bool). cond b (old j i + cond (eqb j a) (r i) 𝟘) (old j i)) (not-under j k l)) )
+  where
+    not-under : (j k : ℕ) → k ≤ℕ j → ltb j k ≡ false
+    not-under j k l = go (ltb j k) refl
+      where
+        go : (b : Bool) → ltb j k ≡ b → b ≡ false
+        go false _ = refl
+        go true is = absurd (let m : j <ℕ k = (ltb-eq-true_iff j k).0 is in let it : ⊥ = omega only (l, m) in it)
+
+-- The derivative of one over the square of a number, read from the backward
+-- pass: less two over its cube.
+pub inverse-square-slope : (t : ℝ) (h : t # 𝟘)
+    → DerivAt (λ (s : ℝ) (e : s # 𝟘). inv s e * inv s e) t h (neg (whole 2 * (inv t h * inv t h * inv t h)))
+unfolding example-value example-steps example-size example-factor plus-one mul sum
+inverse-square-slope t h =
+    let y = inv t h in
+    let start : Cells = single 2 0 in
+    let both : ℕ → ℝ = λ i. sum (λ u. sum (λ m. cond (eqb 0 i) (start 2 u * y) 𝟘) 1) 1 in
+    let twice : ℕ → ℝ = λ i. both i + both i in
+    let mid : Cells = plus-one 2 1 twice start in
+    let back : ℕ → ℝ = λ i. neg (mul 1 (mul 1 (λ r c. y) (table 1 (mid 1))) (λ r c. y) (i / 1) (i % 1)) in
+    let end : Cells = plus-one 1 0 back mid in
+    DerivAt-same _ t h _ _ (reckon y)
+      (Tape.gradients example-size example-steps example-value example-factor t h (nonzero-dense t h) 2 0 0 0 end omega omega refl omega (example-made t h)
+        (λ k u l is m. starts k u l is m)
+        ( mid
+        , ( (λ j i l m. (plus-one-adds 2 1 twice start).0 j i l m ∙ ap (λ (z : ℝ). start j i + z) (share (eqb j 1) (both i)))
+          , (plus-one-adds 2 1 twice start).1 )
+        , (end , plus-one-adds 1 0 back mid , (end , (λ j i. refl) , (λ j i. refl))) ))
+  where
+    share : (b : Bool) (x : ℝ) → cond b (x + x) 𝟘 ≡ cond b x 𝟘 + cond b x 𝟘
+    share true x = refl
+    share false x = sym (none x)
+      where
+        none : (x : ℝ) → 𝟘 {R = ℝ} + 𝟘 ≡ 𝟘
+        none = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+    reckon : (y : ℝ) → 𝟘 + 𝟘 + neg (𝟘 + (𝟘 + y * (𝟘 + (𝟘 + (𝟘 + 𝟙 * y) + (𝟘 + (𝟘 + 𝟙 * y))))) * y) ≡ neg (whole 2 * (y * y * y))
+    reckon = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+    starts : (k u : ℕ) → k ≤ℕ 2 → Tape.is-given (example-steps k) ≡ true → u <ℕ 1 → DerivAt (example-value k u) t h (single 0 0 k u)
+    starts zero u l is m = subst (λ (v : ℕ). DerivAt (example-value 0 v) t h (single 0 0 0 v)) (sym (one-cell u m)) (straight _ t h _ λ s e. line s t)
+      where
+        line : (s t : ℝ) → s - t ≡ (s - t) * 𝟙
+        line = solve (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+    starts (suc zero) u l is m = absurd (false≢true is)
+    starts (suc (suc k)) u l is m = absurd (false≢true is)
+
+-- ---- Eigenvectors and singular vectors
+
+-- The matrix with 1 and 2 on its diagonal. Its values are apart, and the
+-- columns of the unit matrix are its vectors on both sides.
+level : ℕ → ℝ
+level zero = 𝟙
+level (suc _) = 𝟙 + 𝟙
+
+corner : Matrix
+corner r c = cond (eqb r c) (level r) 𝟘
+
+-- One over the difference of the values, or of their squares.
+between-levels : (one two : ℝ) → Matrix
+between-levels one two zero (suc zero) = neg one
+between-levels one two (suc zero) zero = one
+between-levels one two _ _ = 𝟘
+
+flat : Matrix → ℕ → ℝ
+flat a u = a (u / 2) (u % 2)
+
+pub two-value : (k u : ℕ) (s : ℝ) → s # 𝟘 → ℝ
+two-value zero u s e = flat corner u
+two-value (suc _) u s e = flat unit u
+
+pub two-size : ℕ → ℕ
+two-size _ = 4
+
+each-two : (P : ℕ → Type 1) → P 0 → P 1 → (r : ℕ) → r <ℕ 2 → P r
+each-two P p q zero l = p
+each-two P p q (suc zero) l = q
+each-two P p q (suc (suc r)) l = absurd (let it : ⊥ = omega only l in it)
+
+each-cell : (P : ℕ → ℕ → Type 1) → P 0 0 → P 0 1 → P 1 0 → P 1 1 → (r c : ℕ) → r <ℕ 2 → c <ℕ 2 → P r c
+each-cell P a b d e r c lr lc =
+    each-two (λ r. (c : ℕ) → c <ℕ 2 → P r c) (each-two (P 0) a b) (each-two (P 1) d e) r lr c lc
+
+third : ℝ
+third = rat (1 // 3)
+
+pub eigen-factor : (k which r c : ℕ) (s : ℝ) → s # 𝟘 → ℝ
+eigen-factor _ zero r c s e = level c
+eigen-factor _ (suc _) r c s e = between-levels 𝟙 𝟙 r c
+
+a₀ : (x : ℝ) → 𝟘 + 𝟙 {R = ℝ} * 𝟙 {R = ℝ} + 𝟘 {R = ℝ} * 𝟘 {R = ℝ} ≡ 𝟙 {R = ℝ} * 𝟙 {R = ℝ}
+a₀ = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+a₁ : (x : ℝ) → 𝟘 + 𝟙 {R = ℝ} * 𝟙 {R = ℝ} + 𝟘 {R = ℝ} * 𝟘 {R = ℝ} ≡ 𝟙 {R = ℝ}
+a₁ = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+b₀ : (x : ℝ) → 𝟘 + 𝟙 {R = ℝ} * 𝟘 {R = ℝ} + 𝟘 {R = ℝ} * 𝟙 {R = ℝ} ≡ (𝟙 + 𝟙 {R = ℝ}) * 𝟘 {R = ℝ}
+b₀ = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+b₁ : (x : ℝ) → 𝟘 + 𝟙 {R = ℝ} * 𝟘 {R = ℝ} + 𝟘 {R = ℝ} * 𝟙 {R = ℝ} ≡ 𝟘 {R = ℝ}
+b₁ = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+c₀ : (x : ℝ) → 𝟘 + 𝟘 {R = ℝ} * 𝟙 {R = ℝ} + (𝟙 + 𝟙 {R = ℝ}) * 𝟘 {R = ℝ} ≡ 𝟙 {R = ℝ} * 𝟘 {R = ℝ}
+c₀ = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+c₁ : (x : ℝ) → 𝟘 + 𝟘 {R = ℝ} * 𝟙 {R = ℝ} + 𝟙 {R = ℝ} * 𝟘 {R = ℝ} ≡ 𝟘 {R = ℝ}
+c₁ = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+d₀ : (x : ℝ) → 𝟘 + 𝟘 {R = ℝ} * 𝟘 {R = ℝ} + (𝟙 + 𝟙 {R = ℝ}) * 𝟙 {R = ℝ} ≡ (𝟙 + 𝟙 {R = ℝ}) * 𝟙 {R = ℝ}
+d₀ = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+d₁ : (x : ℝ) → 𝟘 + 𝟘 {R = ℝ} * 𝟘 {R = ℝ} + 𝟙 {R = ℝ} * 𝟙 {R = ℝ} ≡ 𝟙 {R = ℝ}
+d₁ = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+up : (x : ℝ) → (𝟙 {R = ℝ} - (𝟙 + 𝟙 {R = ℝ})) * neg (𝟙 {R = ℝ}) ≡ 𝟙
+up = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+down : (x : ℝ) → ((𝟙 + 𝟙 {R = ℝ}) - 𝟙 {R = ℝ}) * 𝟙 {R = ℝ} ≡ 𝟙
+down = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+-- The step on eigenvectors has a tape that meets its conditions.
+pub eigenvectors-met : Made two-size two-value eigen-factor 1 (eigenvectors 0 2)
+unfolding two-size two-value eigen-factor flat corner level between-levels sum mul
+eigenvectors-met =
+    ( omega , refl , refl
+    , λ s e.
+        ( each-cell _ refl refl refl refl
+        , each-cell _ (a₀ 𝟘) (b₀ 𝟘) (c₀ 𝟘) (d₀ 𝟘)
+        , (each-cell _ (a₁ 𝟘) (b₁ 𝟘) (c₁ 𝟘) (d₁ 𝟘) , each-cell _ (a₁ 𝟘) (b₁ 𝟘) (c₁ 𝟘) (d₁ 𝟘)) )
+    , (λ s e. each-cell _ (λ is. absurd (false≢true (sym is))) (λ _. up 𝟘) (λ _. down 𝟘) (λ is. absurd (false≢true (sym is))))
+    , λ r c _ _ s e. close-still s e _ )
+
+a₂ : (x : ℝ) → 𝟙 {R = ℝ} ≡ 𝟘 + 𝟙 {R = ℝ} * 𝟙 {R = ℝ} * 𝟙 {R = ℝ} + 𝟘 {R = ℝ} * (𝟙 + 𝟙 {R = ℝ}) * 𝟘 {R = ℝ}
+a₂ = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+b₂ : (x : ℝ) → 𝟘 {R = ℝ} ≡ 𝟘 + 𝟙 {R = ℝ} * 𝟙 {R = ℝ} * 𝟘 {R = ℝ} + 𝟘 {R = ℝ} * (𝟙 + 𝟙 {R = ℝ}) * 𝟙 {R = ℝ}
+b₂ = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+c₂ : (x : ℝ) → 𝟘 {R = ℝ} ≡ 𝟘 + 𝟘 {R = ℝ} * 𝟙 {R = ℝ} * 𝟙 {R = ℝ} + 𝟙 {R = ℝ} * (𝟙 + 𝟙 {R = ℝ}) * 𝟘 {R = ℝ}
+c₂ = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+d₂ : (x : ℝ) → (𝟙 + 𝟙 {R = ℝ}) ≡ 𝟘 + 𝟘 {R = ℝ} * 𝟙 {R = ℝ} * 𝟘 {R = ℝ} + 𝟙 {R = ℝ} * (𝟙 + 𝟙 {R = ℝ}) * 𝟙 {R = ℝ}
+d₂ = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+up-two : (x : ℝ) → (𝟙 {R = ℝ} * 𝟙 {R = ℝ} - (𝟙 + 𝟙 {R = ℝ}) * (𝟙 + 𝟙 {R = ℝ})) * neg third ≡ 𝟙
+unfolding third
+up-two = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+down-two : (x : ℝ) → ((𝟙 + 𝟙 {R = ℝ}) * (𝟙 + 𝟙 {R = ℝ}) - 𝟙 {R = ℝ} * 𝟙 {R = ℝ}) * third ≡ 𝟙
+unfolding third
+down-two = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+under-level : ℕ → ℝ
+under-level zero = 𝟙
+under-level (suc _) = ½
+
+under-one : (x : ℝ) → 𝟙 {R = ℝ} * 𝟙 ≡ 𝟙
+under-one = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+under-two : (x : ℝ) → (𝟙 + 𝟙 {R = ℝ}) * ½ ≡ 𝟙
+under-two = solve (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+pub singular-factor : (k which r c : ℕ) (s : ℝ) → s # 𝟘 → ℝ
+singular-factor _ zero r c s e = level c
+singular-factor _ (suc zero) r c s e = between-levels third third r c
+singular-factor _ (suc (suc zero)) r c s e = under-level c
+singular-factor _ (suc (suc (suc _))) r c s e = unit r c
+
+-- And so has the step on left singular vectors.
+pub left-vectors-met : Made two-size two-value singular-factor 1 (left-vectors 0 2 2 2)
+unfolding two-size two-value singular-factor flat corner level under-level between-levels sum
+left-vectors-met =
+    ( omega , refl , refl
+    , (λ s e. (each-cell _ (a₂ 𝟘) (b₂ 𝟘) (c₂ 𝟘) (d₂ 𝟘) , each-cell _ (a₁ 𝟘) (b₁ 𝟘) (c₁ 𝟘) (d₁ 𝟘) , each-cell _ (a₁ 𝟘) (b₁ 𝟘) (c₁ 𝟘) (d₁ 𝟘)))
+    , ( (λ s e. each-cell _ (λ is. absurd (false≢true (sym is))) (λ _. up-two 𝟘) (λ _. down-two 𝟘) (λ is. absurd (false≢true (sym is))))
+      , (λ s e. each-two _ (under-one 𝟘) (under-two 𝟘)) )
+    , (λ r c _ _ s e. close-still s e _)
+    , λ r c _ _ s e. close-still s e _ )
