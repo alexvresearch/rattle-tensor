@@ -1,6 +1,50 @@
 use stretching::{covers, widen};
 
+/// Repeats cells one at a time, straight from the definition.
+fn plainly(values: &[f64], from: &[usize], to: &[usize]) -> Vec<f64> {
+    let mut out = Vec::new();
+    let total: usize = to.iter().product();
+    for at in 0..total {
+        let (mut rest, mut place, mut step) = (at, 0usize, 1usize);
+        for k in (0..to.len()).rev() {
+            let i = rest % to[k];
+            rest /= to[k];
+            if k + from.len() >= to.len() {
+                let own = from[k + from.len() - to.len()];
+                if own != 1 { place += i * step; }
+                step *= own;
+            }
+        }
+        out.push(values[place]);
+    }
+    out
+}
+
+/// Every shape with up to five axes of zero to three cells, repeated along any of them.
+fn every_shape() {
+    for rank in 0..6usize {
+        for code in 0..4usize.pow(rank as u32) {
+            let to: Vec<usize> = (0..rank).map(|k| code / 4usize.pow(k as u32) % 4).collect();
+            for kept in 0..1usize << rank {
+                let own: Vec<usize> = (0..rank).map(|k| if kept >> k & 1 == 1 { to[k] } else { 1 }).collect();
+                for skip in 0..rank + 1 {
+                    if skip > 0 && own[skip - 1] != 1 { break; }
+                    let from = &own[skip..];
+                    let values: Vec<f64> = (0..from.iter().product::<usize>()).map(|i| i as f64).collect();
+                    assert_eq!(widen(&values, from, &to), plainly(&values, from, &to), "{from:?} to {to:?}");
+                }
+            }
+        }
+    }
+    // A huge shape without cells takes no time.
+    let large = 1usize << 40;
+    assert_eq!(widen(&[], &[large, 0], &[large, 0]), vec![]);
+    assert_eq!(widen(&[], &[1, 0], &[large, 0]), vec![]);
+    assert_eq!(widen(&[1.0], &[1, 1], &[large, 0]), vec![]);
+}
+
 fn main() {
+    every_shape();
     let row = [1.0, 2.0, 3.0];
     assert_eq!(widen(&row, &[3], &[2, 3]), vec![1.0, 2.0, 3.0, 1.0, 2.0, 3.0]);
     assert_eq!(widen(&row, &[3, 1], &[3, 2]), vec![1.0, 1.0, 2.0, 2.0, 3.0, 3.0]);

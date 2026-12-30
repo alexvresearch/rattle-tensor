@@ -27,6 +27,24 @@ fill = record {
   loop-k-2-measure = λ now. now.count - now.k;
 }
 
+abbrev pub merged-size : goal.merged-size-type
+merged-size _ to = length to.now
+
+abbrev pub repeat_each : goal.repeat_each-given {0}
+repeat_each = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.cells.now;
+    filled : now.out.old ≡ now.args.out.old ++ specs.repeated (λ i. replicate now.times (kernel_specs.item now.cells.now i)) now.i;
+  };
+  loop-i-measure = λ now. length now.cells - now.i;
+  loop-k = λ now. record {
+    inside : now.k ≤ now.times;
+    filled : now.out.old ≡ now.args.out.old ++ specs.repeated (λ i. replicate now.times (kernel_specs.item now.cells.now i)) now.i
+      ++ replicate now.k now.cell;
+  };
+  loop-k-measure = λ now. now.times - now.k;
+}
+
 abbrev pub pad : goal.pad-given {0}
 pad = record {
   loop-k = λ now. record {

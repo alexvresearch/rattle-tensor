@@ -18,6 +18,12 @@ const LEAST: usize = 2_000_000;
 /// The fewest cells that are worth packing on several threads.
 const LEAST_PACKED: usize = 150_000;
 
+/// The fewest cells in a table that are worth cutting into parts on one thread.
+const LEAST_CUT: usize = 100_000;
+
+/// The most rows in a part of a product.
+const MOST_ROWS: usize = 128;
+
 /// The fewest cells that are worth sharing among threads.
 pub const LEAST_CELLS: usize = 300_000;
 
@@ -30,10 +36,12 @@ pub fn matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usiz
     ensures { kernel_specs.Product rows inner cols left.now right.now result }
 {
     let steps = rows.saturating_mul(inner).saturating_mul(cols);
-    if threads < 2 || rows < 8 || cols == 0 || steps < LEAST {
+    // On one thread, only a table that doesn't fit in the cache is worth cutting up.
+    let alone = threads < 2 || steps < LEAST;
+    if rows < 8 || cols == 0 || (alone && left.len().max(rows * cols) < LEAST_CUT) {
         return kernels::matmul(left, right, rows, inner, cols);
     }
-    let threads = threads.min(256);
+    let threads = if alone { 1 } else { threads.min(256) };
     let packers = if right.len() < LEAST_PACKED { 1 } else { threads };
     let cuts = kernels::cuts(cols);
     let panels = pieces::map(
@@ -48,8 +56,8 @@ pub fn matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usiz
         { kernels::panel(right, inner, cols, cut.0, cut.1) },
     );
 
-    // Each thread takes the same number of rows, and whole fours of them.
-    let height = ((rows - 1) / threads / 4 * 4).saturating_add(4).min(rows);
+    // A part has whole fours of rows, and few enough that its cells stay in the cache.
+    let height = ((rows - 1) / threads / 4 * 4).saturating_add(4).min(MOST_ROWS).min(rows);
     let mut out = vec![0.0; rows * cols];
     pieces::each_chunk(
         threads,
@@ -63,6 +71,48 @@ pub fn matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usiz
         { some_rows(left, right, &panels, rows, inner, cols, height, index, part) },
     );
     out
+}
+
+/// The matrix product of `left`, with its axes exchanged, and `right`, on up to
+/// `threads` threads. Both tables have `inner` rows. It is the same on any number.
+pub fn turned_matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usize, threads: usize) -> Vec<f64>
+    requires left { length left.now ≡ inner * rows }
+    requires right { length right.now ≡ inner * cols }
+    requires fits { rows * cols < 2 ^ 64 }
+    ensures { kernel_specs.Product rows inner cols (specs.turned rows inner left.now) right.now result }
+{
+    let steps = rows.saturating_mul(inner).saturating_mul(cols);
+    let mut out = vec![0.0; rows * cols];
+    let threads = if threads < 2 || steps < LEAST { 1 } else { threads.min(256) };
+    if rows == 0 || cols == 0 { return out; }
+    let height = ((rows - 1) / threads / 4 * 4).saturating_add(4).min(rows);
+    pieces::each_chunk(
+        threads,
+        &mut out,
+        height * cols,
+        &|index: usize, part: &mut [f64]|
+            requires left { length left.now ≡ inner.now * rows.now }
+            requires right { length right.now ≡ inner.now * cols.now }
+            requires cols { 0 < cols.now }
+            ensures { specs.Part rows.now height.now inner.now cols.now (specs.turned rows.now inner.now left.now) right.now index part.old part.new }
+        { some_turned_rows(left, right, rows, inner, cols, height, index, part) },
+    );
+    out
+}
+
+/// Fill part `index` of a turned product, where each part has `height` rows. It
+/// does nothing to a part that isn't inside the product.
+fn some_turned_rows(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usize, height: usize, index: usize, part: &mut [f64])
+    requires left { length left.now ≡ inner * rows }
+    requires right { length right.now ≡ inner * cols }
+    requires cols { 0 < cols }
+    ensures { specs.Part rows height inner cols (specs.turned rows inner left.now) right.now index part.old part.new }
+{
+    let few = part.len() / cols;
+    let first = index.saturating_mul(height);
+    if few * cols == part.len() && first <= rows && few <= rows - first {
+        kernels::turned_rows(left, right, rows, inner, cols, first, few, part);
+    }
 }
 
 /// Fill part `index` of the product, where each part has `height` rows. It does

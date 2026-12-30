@@ -1,5 +1,22 @@
 use tensors::{Binary, Error, Fold, Tensor};
 
+/// The turned product gives what exchanging the axes and multiplying does, faults included.
+fn turned_product() {
+    let shapes = [vec![], vec![3], vec![3, 2], vec![3, 4], vec![2, 3], vec![0, 2], vec![2, 0], vec![2, 3, 4], vec![1 << 40, 0]];
+    for a in &shapes {
+        for b in &shapes {
+            let make = |shape: &Vec<usize>| {
+                let count = shape.iter().fold(1usize, |all, n| all.wrapping_mul(*n));
+                Tensor::new(shape.clone(), (0..count).map(|i| i as f64 * 1.7 - 3.0).collect()).unwrap()
+            };
+            let (left, right) = (make(a), make(b));
+            let want = left.swap_axes(0, 1).and_then(|turned| turned.matmul(&right));
+            assert_eq!(left.turned_matmul_on(&right, 1), want, "{a:?} {b:?}");
+            assert_eq!(left.turned_matmul_on(&right, 4), want);
+        }
+    }
+}
+
 /// Writing over an array gives the same bits as making a new one.
 fn in_place() {
     let bits = |it: &Tensor| -> Vec<u64> { it.data().iter().map(|x| if x.is_nan() { 0 } else { x.to_bits() }).collect() };
@@ -40,6 +57,7 @@ fn in_place() {
 }
 
 fn main() {
+    turned_product();
     views();
     in_place();
     let table = |n: usize| Tensor::new(vec![n, n], (0..n * n).map(|i| i as f64 / 7.0).collect()).unwrap();

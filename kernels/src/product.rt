@@ -62,6 +62,7 @@ pub fn fill(left: &[f64], right: &[f64], panels: &[Panel], rows: usize, inner: u
     requires out { length out.old ≡ rows * cols }
     ensures { specs.Product rows inner cols left.now right.now out.new }
 {
+    clear(out);
     let mut j = 0usize;
     let mut rest = panels;
     while let Some((it, more)) = rest.split_first() {
@@ -75,6 +76,17 @@ pub fn fill(left: &[f64], right: &[f64], panels: &[Panel], rows: usize, inner: u
     }
 }
 
+fn clear(out: &mut [f64])
+    ensures long { length out.new ≡ length out.old }
+    ensures cells { (i : ℕ) → i < length out.old → specs.item out.new i ≡ specs.none }
+{
+    let mut i = 0usize;
+    while i < out.len() {
+        out[i] = 0.0;
+        i += 1;
+    }
+}
+
 /// The matrix product of `rows` x `inner` and `inner` x `cols` cells.
 pub fn matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usize) -> Vec<f64>
     requires left { length left.now ≡ rows * inner }
@@ -84,34 +96,96 @@ pub fn matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usiz
 {
     let mut out = vec![0.0; rows * cols];
     let mut panel = Vec::with_capacity(right.len().min(inner.saturating_mul(12)));
+    add_product(left, right, rows, inner, cols, &mut panel, &mut out);
+    out
+}
+
+/// The most rows of the two tables that `turned_rows` works on at once.
+const TILE: usize = 256;
+
+/// Some rows of the product of `left`, with its axes exchanged, and `right`: the
+/// `few` rows from `first` on. Both tables have `inner` rows. It takes a few of
+/// those at a time, so there is never a whole copy of `left`.
+pub fn turned_rows(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usize, first: usize, few: usize, out: &mut [f64])
+    requires left { length left.now ≡ inner * rows }
+    requires right { length right.now ≡ inner * cols }
+    requires inside { first + few ≤ rows }
+    requires out { length out.old ≡ few * cols }
+    ensures { specs.TurnedRows rows inner cols first few left.now right.now out.new }
+{
+    clear(out);
+    let mut some = Vec::new();
+    let mut panel = Vec::new();
+    let mut from = 0usize;
+    while from < inner {
+        let size = TILE.min(inner - from);
+        turn(left.split_at(from * rows).1.split_at(size * rows).0, size, rows, first, few, &mut some);
+        let part = right.split_at(from * cols).1.split_at(size * cols).0;
+        add_product(&some, part, few, size, cols, &mut panel, out);
+        from += size;
+    }
+}
+
+/// Some columns of a table as rows: the `few` from `first` on.
+fn turn(table: &[f64], rows: usize, cols: usize, first: usize, few: usize, out: &mut Vec<f64>)
+    requires table { length table.now ≡ rows * cols }
+    requires inside { first + few ≤ cols }
+    ensures long { length out.new ≡ few * rows }
+    ensures cells { (i k : ℕ) → i < few → k < rows → specs.item out.new (i * rows + k) ≡ specs.item table.now (k * cols + (first + i)) }
+{
+    out.clear();
+    let mut i = 0usize;
+    while i < few {
+        let mut k = 0usize;
+        while k < rows {
+            out.push(row(table, rows, cols, k)[first + i]);
+            k += 1;
+        }
+        i += 1;
+    }
+}
+
+/// Add a matrix product to what `out` holds. `panel` is only room to work in.
+fn add_product(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usize, panel: &mut Vec<f64>, out: &mut [f64])
+    requires left { length left.now ≡ rows * inner }
+    requires right { length right.now ≡ inner * cols }
+    requires out { length out.old ≡ rows * cols }
+    ensures { specs.Added rows inner cols left.now right.now out.old out.new }
+{
     let last = if cols >= 16 && cols % 12 == 4 { cols - 16 } else { cols };
     let mut j = 0usize;
     while last - j >= 12 {
-        pack(right, inner, cols, j, 12, 12, &mut panel);
-        by_twelve(left, right, &panel, rows, inner, cols, j, &mut out);
+        pack(right, inner, cols, j, 12, 12, panel);
+        by_twelve(left, right, panel, rows, inner, cols, j, out);
         j += 12;
     }
     while j < cols {
         let wide = if cols - j < 8 { cols - j } else { 8 };
-        pack(right, inner, cols, j, wide, 8, &mut panel);
-        by_eight(left, right, &panel, rows, inner, cols, j, wide, &mut out);
+        pack(right, inner, cols, j, wide, 8, panel);
+        by_eight(left, right, panel, rows, inner, cols, j, wide, out);
         j += wide;
     }
-    out
 }
 
-/// Every row times the twelve columns of a panel.
+/// Add every row times the twelve columns of a panel.
 fn by_twelve(left: &[f64], right: &[f64], panel: &[f64], rows: usize, inner: usize, cols: usize, j: usize, out: &mut [f64])
     requires left { length left.now ≡ rows * inner }
     requires panel { length panel.now ≡ inner * 12 }
     requires inside { j + 12 ≤ cols }
     requires cells { specs.Packed 12 inner cols j 12 right.now panel.now }
-    requires before { specs.Filled (specs.Until j 12 0) rows inner cols left.now right.now out.old }
-    ensures { specs.Filled (specs.Until j 12 rows) rows inner cols left.now right.now out.new }
+    requires out { length out.old ≡ rows * cols }
+    ensures { specs.Filled (specs.Until j 12 rows) (specs.Beyond j 12 rows) rows inner cols left.now right.now out.old out.new }
 {
     let mut i = 0usize;
     while rows - i >= 4 {
+        let start = (
+            twelve_at(out, rows, cols, i, j),
+            twelve_at(out, rows, cols, i + 1, j),
+            twelve_at(out, rows, cols, i + 2, j),
+            twelve_at(out, rows, cols, i + 3, j),
+        );
         let (a, b, c, d) = four_by_twelve(
+            start,
             row(left, rows, inner, i),
             row(left, rows, inner, i + 1),
             row(left, rows, inner, i + 2),
@@ -125,24 +199,32 @@ fn by_twelve(left: &[f64], right: &[f64], panel: &[f64], rows: usize, inner: usi
         i += 4;
     }
     while i < rows {
-        let a = one_by_twelve(row(left, rows, inner, i), panel);
+        let start = twelve_at(out, rows, cols, i, j);
+        let a = one_by_twelve(start, row(left, rows, inner, i), panel);
         put_twelve(out, rows, cols, i, j, a);
         i += 1;
     }
 }
 
-/// Every row times the `wide` columns of a panel, which are at most eight.
+/// Add every row times the `wide` columns of a panel, which are at most eight.
 fn by_eight(left: &[f64], right: &[f64], panel: &[f64], rows: usize, inner: usize, cols: usize, j: usize, wide: usize, out: &mut [f64])
     requires left { length left.now ≡ rows * inner }
     requires panel { length panel.now ≡ inner * 8 }
     requires inside { (j + wide ≤ cols) × (wide ≤ 8) }
     requires cells { specs.Packed 8 inner cols j wide right.now panel.now }
-    requires before { specs.Filled (specs.Until j wide 0) rows inner cols left.now right.now out.old }
-    ensures { specs.Filled (specs.Until j wide rows) rows inner cols left.now right.now out.new }
+    requires out { length out.old ≡ rows * cols }
+    ensures { specs.Filled (specs.Until j wide rows) (specs.Beyond j wide rows) rows inner cols left.now right.now out.old out.new }
 {
     let mut i = 0usize;
     while rows - i >= 4 {
+        let start = (
+            eight_at(out, rows, cols, i, j, wide),
+            eight_at(out, rows, cols, i + 1, j, wide),
+            eight_at(out, rows, cols, i + 2, j, wide),
+            eight_at(out, rows, cols, i + 3, j, wide),
+        );
         let (a, b, c, d) = four(
+            start,
             row(left, rows, inner, i),
             row(left, rows, inner, i + 1),
             row(left, rows, inner, i + 2),
@@ -156,10 +238,37 @@ fn by_eight(left: &[f64], right: &[f64], panel: &[f64], rows: usize, inner: usiz
         i += 4;
     }
     while i < rows {
-        let a = one(row(left, rows, inner, i), panel);
+        let start = eight_at(out, rows, cols, i, j, wide);
+        let a = one(start, row(left, rows, inner, i), panel);
         put(out, rows, cols, i, j, wide, a);
         i += 1;
     }
+}
+
+/// The twelve cells of row `i` from column `j` on.
+#[inline(always)]
+fn twelve_at(out: &[f64], rows: usize, cols: usize, i: usize, j: usize) -> Twelve
+    requires long { length out.now ≡ rows * cols }
+    requires inside { (i < rows) × (j + 12 ≤ cols) }
+    ensures { (c : ℕ) → c < 12 → specs.item (specs.twelve result) c ≡ specs.item out.now (i * cols + j + c) }
+{ twelve(out.split_at(i * cols + j).1, 0) }
+
+/// The `wide` cells of row `i` from column `j` on, and zeros after them.
+#[inline(always)]
+fn eight_at(out: &[f64], rows: usize, cols: usize, i: usize, j: usize, wide: usize) -> f64x8
+    requires long { length out.now ≡ rows * cols }
+    requires inside { (i < rows) × (j + wide ≤ cols) × (wide ≤ 8) }
+    ensures { (c : ℕ) → c < wide → specs.item result c ≡ specs.item out.now (i * cols + j + c) }
+{
+    let rest = out.split_at(i * cols + j).1;
+    if wide == 8 { return f64x8::from_slice(rest); }
+    let mut cells = [0.0; 8];
+    let mut c = 0usize;
+    while c < wide {
+        cells[c] = rest[c];
+        c += 1;
+    }
+    f64x8::from_array(cells)
 }
 
 /// One row of a table.
@@ -219,19 +328,19 @@ fn eight(panel: &[f64], k: usize) -> f64x8
     f64x8::from_slice(panel.split_at(k * 8).1)
 }
 
-/// Four rows times the eight columns of a panel.
-fn four(a: &[f64], b: &[f64], c: &[f64], d: &[f64], panel: &[f64]) -> (f64x8, f64x8, f64x8, f64x8)
+/// Four rows times the eight columns of a panel, added to `start`.
+fn four(start: (f64x8, f64x8, f64x8, f64x8), a: &[f64], b: &[f64], c: &[f64], d: &[f64], panel: &[f64]) -> (f64x8, f64x8, f64x8, f64x8)
     requires rows { (length b.now ≡ length a.now) × (length c.now ≡ length a.now) × (length d.now ≡ length a.now) }
     requires panel { length panel.now ≡ length a.now * 8 }
-    ensures a { specs.Sums 8 a.now panel.now (length a.now) result.0 }
-    ensures b { specs.Sums 8 b.now panel.now (length a.now) result.1 }
-    ensures c { specs.Sums 8 c.now panel.now (length a.now) result.2 }
-    ensures d { specs.Sums 8 d.now panel.now (length a.now) result.3 }
+    ensures a { specs.Sums 8 start.0 a.now panel.now (length a.now) result.0 }
+    ensures b { specs.Sums 8 start.1 b.now panel.now (length a.now) result.1 }
+    ensures c { specs.Sums 8 start.2 c.now panel.now (length a.now) result.2 }
+    ensures d { specs.Sums 8 start.3 d.now panel.now (length a.now) result.3 }
 {
-    let mut in_a = f64x8::splat(0.0);
-    let mut in_b = f64x8::splat(0.0);
-    let mut in_c = f64x8::splat(0.0);
-    let mut in_d = f64x8::splat(0.0);
+    let mut in_a = start.0;
+    let mut in_b = start.1;
+    let mut in_c = start.2;
+    let mut in_d = start.3;
     let mut k = 0usize;
     while k < a.len() {
         let cells = eight(panel, k);
@@ -244,12 +353,12 @@ fn four(a: &[f64], b: &[f64], c: &[f64], d: &[f64], panel: &[f64]) -> (f64x8, f6
     (in_a, in_b, in_c, in_d)
 }
 
-/// One row times the eight columns of a panel.
-fn one(a: &[f64], panel: &[f64]) -> f64x8
+/// One row times the eight columns of a panel, added to `start`.
+fn one(start: f64x8, a: &[f64], panel: &[f64]) -> f64x8
     requires { length panel.now ≡ length a.now * 8 }
-    ensures { specs.Sums 8 a.now panel.now (length a.now) result }
+    ensures { specs.Sums 8 start a.now panel.now (length a.now) result }
 {
-    let mut sums = f64x8::splat(0.0);
+    let mut sums = start;
     let mut k = 0usize;
     while k < a.len() {
         sums = step(sums, a[k], eight(panel, k));
@@ -288,14 +397,6 @@ pub(crate) struct Twelve {
     low: f64x4,
     mid: f64x4,
     high: f64x4,
-}
-
-#[inline(always)]
-fn zeros() -> Twelve
-    ensures { (c : ℕ) → c < 12 → specs.item (specs.twelve result) c ≡ specs.none }
-{
-    let zero = f64x4::splat(0.0);
-    Twelve { low: zero, mid: zero, high: zero }
 }
 
 /// Row `k` of a panel.
@@ -338,19 +439,19 @@ fn more(sums: Twelve, a: f64, b: Twelve) -> Twelve
     Twelve { low: quarter(sums.low, a, b.low), mid: quarter(sums.mid, a, b.mid), high: quarter(sums.high, a, b.high) }
 }
 
-/// Four rows times the twelve columns of a panel.
-fn four_by_twelve(a: &[f64], b: &[f64], c: &[f64], d: &[f64], panel: &[f64]) -> (Twelve, Twelve, Twelve, Twelve)
+/// Four rows times the twelve columns of a panel, added to `start`.
+fn four_by_twelve(start: (Twelve, Twelve, Twelve, Twelve), a: &[f64], b: &[f64], c: &[f64], d: &[f64], panel: &[f64]) -> (Twelve, Twelve, Twelve, Twelve)
     requires rows { (length b.now ≡ length a.now) × (length c.now ≡ length a.now) × (length d.now ≡ length a.now) }
     requires panel { length panel.now ≡ length a.now * 12 }
-    ensures a { specs.Sums 12 a.now panel.now (length a.now) (specs.twelve result.0) }
-    ensures b { specs.Sums 12 b.now panel.now (length a.now) (specs.twelve result.1) }
-    ensures c { specs.Sums 12 c.now panel.now (length a.now) (specs.twelve result.2) }
-    ensures d { specs.Sums 12 d.now panel.now (length a.now) (specs.twelve result.3) }
+    ensures a { specs.Sums 12 (specs.twelve start.0) a.now panel.now (length a.now) (specs.twelve result.0) }
+    ensures b { specs.Sums 12 (specs.twelve start.1) b.now panel.now (length a.now) (specs.twelve result.1) }
+    ensures c { specs.Sums 12 (specs.twelve start.2) c.now panel.now (length a.now) (specs.twelve result.2) }
+    ensures d { specs.Sums 12 (specs.twelve start.3) d.now panel.now (length a.now) (specs.twelve result.3) }
 {
-    let mut in_a = zeros();
-    let mut in_b = zeros();
-    let mut in_c = zeros();
-    let mut in_d = zeros();
+    let mut in_a = start.0;
+    let mut in_b = start.1;
+    let mut in_c = start.2;
+    let mut in_d = start.3;
     let mut k = 0usize;
     while k < a.len() {
         let cells = twelve(panel, k);
@@ -363,12 +464,12 @@ fn four_by_twelve(a: &[f64], b: &[f64], c: &[f64], d: &[f64], panel: &[f64]) -> 
     (in_a, in_b, in_c, in_d)
 }
 
-/// One row times the twelve columns of a panel.
-fn one_by_twelve(a: &[f64], panel: &[f64]) -> Twelve
+/// One row times the twelve columns of a panel, added to `start`.
+fn one_by_twelve(start: Twelve, a: &[f64], panel: &[f64]) -> Twelve
     requires { length panel.now ≡ length a.now * 12 }
-    ensures { specs.Sums 12 a.now panel.now (length a.now) (specs.twelve result) }
+    ensures { specs.Sums 12 (specs.twelve start) a.now panel.now (length a.now) (specs.twelve result) }
 {
-    let mut sums = zeros();
+    let mut sums = start;
     let mut k = 0usize;
     while k < a.len() {
         sums = more(sums, a[k], twelve(panel, k));

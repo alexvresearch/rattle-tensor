@@ -18,6 +18,7 @@ from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64
 from RattleIntegers.Integer use pos
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.workers.specs.Turned use turned-at
 from Rattle.tensors.specs.Faults use
     counts, flat-end, flat-long, flat-next, folds, padded-cells, set-same, sums-fault, told-err, told-map, told-ok, uncounted, unfolds
 from Rattle.core.specs.Lemmas.Auto use auto
@@ -419,6 +420,94 @@ impl-Tensor-swap_view-returns-clause-swapped known it is =
         ap₂ (λ n l. n + shape_specs.offset index l) known.layout-view.ensures.start (known.layout-view.ensures.steps ∙ steps)
           ∙ swap-place shape index a b less more (subst (λ x. shape_specs.Inside x index) to within)) in
     subst (λ x. specs.SwappedView a b shape x.shape x.steps x.start) (sym same-it) made
+
+-- ---- The product with the axes of the first table exchanged
+
+two-axes : (shape slice slice-2 : List ℕ) (x y : ℕ) → length shape ≡ 2 → slice ≡ shape → slice-2 ≡ shape
+    → get_elem? slice 0 ≡ Some x → get_elem? slice-2 1 ≡ Some y → shape ≡ x ∷ y ∷ []
+two-axes shape slice slice-2 x y long same same-2 first second =
+    drop_next shape 0 (ap (λ it. get_elem? it 0) (sym same) ∙ first)
+      ∙ ap (λ it. x ∷ it) (drop_next shape 1 (ap (λ it. get_elem? it 1) (sym same-2) ∙ second))
+      ∙ ap (λ it. x ∷ y ∷ it) (nothing-left shape 2 long)
+  where
+    nothing-left : (list : List ℕ) (n : ℕ) → length list ≡ n → drop n list ≡ []
+    nothing-left [] zero long = refl
+    nothing-left [] (suc n) long = refl
+    nothing-left (_ ∷ _) zero long = absurd (let no : ⊥ = omega only long in no)
+    nothing-left (_ ∷ rest) (suc n) long = nothing-left rest n (omega only long)
+
+exchanged : (rows inner : ℕ) (left : List Float)
+    → specs.Swapped 0 1 (inner ∷ rows ∷ []) left (rows ∷ inner ∷ []) (worker_specs.turned rows inner left)
+exchanged rows inner left = (omega, omega, refl, go)
+  where
+    go : (index : List ℕ) → shape_specs.Inside (rows ∷ inner ∷ []) index
+        → kernel_specs.item (worker_specs.turned rows inner left) (shape_specs.place (rows ∷ inner ∷ []) index)
+          ≡ kernel_specs.item left (shape_specs.place (inner ∷ rows ∷ []) (shape_specs.swap index 0 1))
+    go [] inside = absurd (let long = inside.0 in let no : ⊥ = omega only long in no)
+    go (_ ∷ []) inside = absurd (let long = inside.0 in let no : ⊥ = omega only long in no)
+    go (_ ∷ _ ∷ _ ∷ _) inside = absurd (let long = inside.0 in let no : ⊥ = omega only long in no)
+    go (i ∷ k ∷ []) inside =
+        let in-rows : i < rows = inside.1 0 omega in
+        let in-inner : k < inner = inside.1 1 omega in
+        let far : (i + 1) * inner ≤ rows * inner = mul-le-mul_right inner (let it : i + 1 ≤ rows = omega only in-rows in it) in
+        ap (kernel_specs.item (worker_specs.turned rows inner left)) (let it : (0 * rows + i) * inner + k ≡ i * inner + k = omega in it)
+          ∙ turned-at rows inner left i k (omega only (far, in-inner)) in-inner
+          ∙ ap (kernel_specs.item left) (let it : k * rows + i ≡ (0 * inner + k) * rows + i = omega in it)
+
+pub impl-Tensor-turned_matmul_on-returns-clause-product : goal.impl-Tensor-turned_matmul_on-returns-clause-product-goal
+impl-Tensor-turned_matmul_on-returns-clause-product known it is =
+    let shape = known.args.self.now.shape in
+    let other = known.args.other.now.shape in
+    let inner = known.element-value.value in
+    let rows = known.element-value-2.value in
+    let cols = known.element-value-3.value in
+    let shape-is : shape ≡ inner ∷ rows ∷ [] =
+      two-axes shape known.deref-inner.result.now known.deref-rows.result.now inner rows
+        (sym known.len-2.ensures.value ∙ known.if-len-ne2.is) known.deref-inner.ensures.value known.deref-rows.ensures.value
+        known.element-value.is known.element-value-2.is in
+    let other-is : other ≡ inner ∷ cols ∷ [] =
+      two-axes other known.deref-2.result.now known.deref-cols.result.now known.element-value-4.value cols
+        (sym known.len-else-len-ne2.ensures.value ∙ known.if-len-ne2-else-len-ne2.is) known.deref-2.ensures.value known.deref-cols.ensures.value
+        known.element-value-4.is known.element-value-3.is ∙ ap (λ it. it ∷ cols ∷ []) known.if-deref-inner.is in
+    let made-shape : known.borrow-push-2.new ≡ rows ∷ cols ∷ [] =
+      known.push-2.ensures.value ∙ ap (λ it. it ++ cols ∷ []) (known.push.ensures.value ∙ ap (λ it. it ++ rows ∷ []) known.new-shape.ensures.value) in
+    let same = (let it : it ≡ record { shape = known.borrow-push-2.new; values = known.turned_matmul-values.result; } = grind only is in it) in
+    let left = known.args.self.now.values in
+    ( rows ∷ inner ∷ []
+    , worker_specs.turned rows inner left
+    , subst (λ s. specs.Swapped 0 1 s left (rows ∷ inner ∷ []) (worker_specs.turned rows inner left)) (sym shape-is) (exchanged rows inner left)
+    , rows, inner, cols, refl, other-is, ap (λ x. x.shape) same ∙ made-shape
+    , subst (kernel_specs.Product rows inner cols (worker_specs.turned rows inner left) known.args.other.now.values) (sym (ap (λ x. x.values) same))
+        (subst (λ b. kernel_specs.Product rows inner cols (worker_specs.turned rows inner left) b known.turned_matmul-values.result) known.deref-4.ensures.value
+          (subst (λ a. kernel_specs.Product rows inner cols (worker_specs.turned rows inner a) known.deref-4.result.now known.turned_matmul-values.result) known.deref-3.ensures.value
+            known.turned_matmul-values.ensures.value)) )
+
+pub impl-Tensor-turned_matmul_on-returns-clause-told : goal.impl-Tensor-turned_matmul_on-returns-clause-told-goal
+impl-Tensor-turned_matmul_on-returns-clause-told known =
+    let shape = known.args.self.now.shape in
+    let other = known.args.other.now.shape in
+    let inner = known.element-value.value in
+    let rows = known.element-value-2.value in
+    let cols = known.element-value-3.value in
+    let shape-is : shape ≡ inner ∷ rows ∷ [] =
+      two-axes shape known.deref-inner.result.now known.deref-rows.result.now inner rows
+        (sym known.len-2.ensures.value ∙ known.if-len-ne2.is) known.deref-inner.ensures.value known.deref-rows.ensures.value
+        known.element-value.is known.element-value-2.is in
+    let other-is : other ≡ inner ∷ cols ∷ [] =
+      two-axes other known.deref-2.result.now known.deref-cols.result.now known.element-value-4.value cols
+        (sym known.len-else-len-ne2.ensures.value ∙ known.if-len-ne2-else-len-ne2.is) known.deref-2.ensures.value known.deref-cols.ensures.value
+        known.element-value-4.is known.element-value-3.is ∙ ap (λ it. it ∷ cols ∷ []) known.if-deref-inner.is in
+    let back : specs.CountsBack shape =
+      (let none = known.is_none.ensures.value in
+       let some = known.if-is_none.is in
+       let told = known.strides.ensures.told in
+       let same = known.deref.ensures.value in
+       grind) in
+    let fits = known.product_fits.ensures.yes known.if-not-product_fits.is in
+    subst (λ s. specs.After (specs.Unswapped 0 1 s) (specs.Unmultiplied (shape_specs.swap s 0 1) other) None) (sym shape-is)
+      (subst (λ o. specs.After (specs.Unswapped 0 1 (inner ∷ rows ∷ [])) (specs.Unmultiplied (rows ∷ inner ∷ []) o) None) (sym other-is)
+        (inr ( inr ((omega, omega), inr (subst specs.CountsBack shape-is back, refl))
+             , inr ((refl, refl, refl), inr (fits, refl)) )))
 
 -- ---- Slices
 

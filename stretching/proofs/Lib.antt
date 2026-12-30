@@ -4,7 +4,7 @@ use Rattle.stretching.crate.needs {𝓁} as goal
 use Rattle.stretching.specs as specs
 use Rattle.kernels.specs as kernel_specs
 use Rattle.shapes.specs as shape_specs
-from Rattle.shapes.specs.Places use cells-next, place-inside, place-next
+from Rattle.shapes.specs.Places use assoc, cells-next, place-inside, place-next
 from Rattle.stretching.specs.Covering use fits-at, fits-each, padded-long
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.kernels.types use Sum
@@ -18,7 +18,7 @@ from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb, ltb-eq-false_i
 from native.Nat use add-mul, mul-div_right, mul-le-mul_right
 from native.List use
     drop, drop-drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-take, length, replicate,
-    length-append, length-drop, length-replicate, length-take_of_le, take, take-length
+    length-append, length-drop, length-replicate, length-take_of_le, set, take, take-length
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌, ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -160,18 +160,43 @@ read list i x at =
 opened : (list : List ℕ) (x : ℕ) → get_elem? list 0 ≡ Some x → list ≡ x ∷ drop 1 list
 opened list x at = drop_next list 0 at
 
+filled : (values : List Float) (from to one two few many : List ℕ) (out new : List Float) → one ≡ few → two ≡ many → out ≡ []
+    → new ≡ out ++ specs.stretched values one two 0 → specs.stretched values few many 0 ≡ specs.stretched values from to 0
+    → new ≡ specs.stretched values from to 0
+filled values from to one two few many out new one-is two-is empty made same =
+    made ∙ ap (λ it. it ++ specs.stretched values one two 0) empty ∙ ap₂ (λ x y. specs.stretched values x y 0) one-is two-is ∙ same
+
 pub stretch-returns-clause-full : goal.stretch-returns-clause-full-goal
 stretch-returns-clause-full known =
-    ap length (known.fill.ensures.value
-        ∙ ap (λ it. it ++ specs.stretched known.args.values.now known.args.from.now known.args.to.now 0) known.with_capacity-out.ensures.value)
-      ∙ stretched-long known.args.values.now known.args.from.now known.args.to.now 0 known.requires.fits
+    let values = known.args.values.now in
+    let from = known.args.from.now in
+    let to = known.args.to.now in
+    ap length (filled values from to known.deref.result.now known.deref-2.result.now known.merged-from.result.0 known.merged-from.result.1
+        known.with_capacity-out.result known.borrow-fill.new known.deref.ensures.value known.deref-2.ensures.value known.with_capacity-out.ensures.value
+        known.fill.ensures.value (known.merged-from.ensures.same values 0))
+      ∙ stretched-long values from to 0 known.requires.fits
 
 pub stretch-returns-clause-cells : goal.stretch-returns-clause-cells-goal
 stretch-returns-clause-cells known index long each =
-    ap (λ it. kernel_specs.item it (shape_specs.place known.args.to.now index)) (known.fill.ensures.value
-        ∙ ap (λ it. it ++ specs.stretched known.args.values.now known.args.from.now known.args.to.now 0) known.with_capacity-out.ensures.value)
-      ∙ stretched-at known.args.values.now known.args.from.now known.args.to.now index 0 known.requires.fits long each
-      ∙ ap (kernel_specs.item known.args.values.now) omega
+    let values = known.args.values.now in
+    let from = known.args.from.now in
+    let to = known.args.to.now in
+    ap (λ it. kernel_specs.item it (shape_specs.place to index))
+        (filled values from to known.deref.result.now known.deref-2.result.now known.merged-from.result.0 known.merged-from.result.1
+          known.with_capacity-out.result known.borrow-fill.new known.deref.ensures.value known.deref-2.ensures.value known.with_capacity-out.ensures.value
+          known.fill.ensures.value (known.merged-from.ensures.same values 0))
+      ∙ stretched-at values from to index 0 known.requires.fits long each
+      ∙ ap (kernel_specs.item values) omega
+
+-- With an empty axis there is no index.
+no-index : (to index : List ℕ) → shape_specs.cells to ≡ 0 → length index ≡ length to
+    → ((k : ℕ) → k < length to → get_or index k 0 < get_or to k 0) → ⊥
+no-index to index empty long each = let inside = place-inside to index long each in omega only (inside, empty)
+
+pub stretch-returns-then-count-eq0-clause-cells : goal.stretch-returns-then-count-eq0-clause-cells-goal
+stretch-returns-then-count-eq0-clause-cells known index long each =
+    absurd (no-index known.args.to.now index
+      (sym (known.count-count.ensures.value known.in-Some.field-0 known.in-Some.is) ∙ known.if-count-eq0.is) long each)
 
 pub fill-returns-then-is_empty : goal.fill-returns-then-is_empty-goal
 fill-returns-then-is_empty known =
@@ -405,6 +430,383 @@ fill-returns-then-own-count known =
     grown.2 ∙ ap (λ it. known.args.out.old ++ it)
       (all_equal same-number _ _ grown.1 ∙ taken ∙ sym (run values base count room) ∙ sym (repeated-same part one count each)
         ∙ sym (split-shape values from to own count base known.element-from.is known.element-to.is))
+
+-- ---- Fewer axes
+
+-- Lists of lists of `inner` parts are `outer * inner` parts.
+flat : (f : ℕ → List Float) (outer inner : ℕ)
+    → specs.repeated (λ k. specs.repeated (λ j. f (k * inner + j)) inner) outer ≡ specs.repeated f (outer * inner)
+flat f zero inner = ap (specs.repeated f) (let it : 0 ≡ 0 * inner = omega in it)
+flat f (suc k) inner =
+    ap (λ it. it ++ specs.repeated (λ j. f (k * inner + j)) inner) (flat f k inner) ∙ go inner
+      ∙ ap (specs.repeated f) (let it : k * inner + inner ≡ suc k * inner = omega in it)
+  where
+    go : (n : ℕ) → specs.repeated f (k * inner) ++ specs.repeated (λ j. f (k * inner + j)) n ≡ specs.repeated f (k * inner + n)
+    go zero = append-nil (specs.repeated f (k * inner)) ∙ ap (specs.repeated f) (let it : k * inner ≡ k * inner + 0 = omega in it)
+    go (suc n) =
+        sym (joined (specs.repeated f (k * inner)) (specs.repeated (λ j. f (k * inner + j)) n) (f (k * inner + n)))
+          ∙ ap (λ it. it ++ f (k * inner + n)) (go n)
+          ∙ ap (specs.repeated f) (let it : suc (k * inner + n) ≡ k * inner + suc n = omega in it)
+
+-- Moving along an axis that is kept. If it has one cell, its only place is zero.
+kept-step : (own k : ℕ) (rest : List ℕ) → k < own → k * specs.step own rest ≡ k * shape_specs.cells rest
+kept-step own k rest less =
+    let cases : (own ≡ 1) ⊎ (¬ (own ≡ 1)) = omega in
+    elim cases [
+    | inl one ↦
+        let first : k ≡ 0 = omega only (less, one) in
+        ap (λ it. it * specs.step own rest) first ∙ (let it : 0 * specs.step own rest ≡ 0 * shape_specs.cells rest = omega in it)
+          ∙ ap (λ it. it * shape_specs.cells rest) (sym first)
+    | inr more ↦ ap (λ it. k * it) (step-more own rest more)
+    ]
+
+still : (own k : ℕ) (rest : List ℕ) → own ≡ 1 → k * specs.step own rest ≡ 0
+still own k rest one = ap (λ it. k * it) (step-one own rest one) ∙ (let it : k * 0 ≡ 0 = omega in it)
+
+-- Two kept axes are one.
+merge-kept : (values : List Float) (a x : ℕ) (from to : List ℕ) (base : ℕ)
+    → specs.stretched values (a * x ∷ from) (a * x ∷ to) base ≡ specs.stretched values (a ∷ x ∷ from) (a ∷ x ∷ to) base
+merge-kept values a x from to base =
+    let part : ℕ → List Float = λ i. specs.stretched values from to (base + i * specs.step (a * x) from) in
+    sym (flat part a x)
+      ∙ repeated-same (λ k. specs.repeated (λ j. part (k * x + j)) x)
+          (λ k. specs.stretched values (x ∷ from) (x ∷ to) (base + k * specs.step a (x ∷ from))) a
+          (λ k in-a. repeated-same (λ j. part (k * x + j))
+              (λ j. specs.stretched values from to (base + k * specs.step a (x ∷ from) + j * specs.step x from)) x
+              (λ j in-x. ap (specs.stretched values from to)
+                (let size = shape_specs.cells from in
+                 let far : (k + 1) * x ≤ a * x = mul-le-mul_right x (let it : k + 1 ≤ a = omega only in-a in it) in
+                 let all = kept-step (a * x) (k * x + j) from (omega only (far, in-x)) in
+                 let outer = kept-step a k (x ∷ from) in-a ∙ ap (λ it. k * it) (cells-next x from) ∙ sym (assoc k x size) in
+                 let inner = kept-step x j from in-x in
+                 let both = add-mul (k * x) j size in
+                 omega only (all, outer, inner, both))))
+
+-- Two stretched axes are one.
+merge-wide : (values : List Float) (a x b y : ℕ) (from to : List ℕ) (base : ℕ) → a ≡ 1 → x ≡ 1
+    → specs.stretched values (a * x ∷ from) (b * y ∷ to) base ≡ specs.stretched values (a ∷ x ∷ from) (b ∷ y ∷ to) base
+merge-wide values a x b y from to base one two =
+    let part : ℕ → List Float = λ i. specs.stretched values from to (base + i * specs.step (a * x) from) in
+    let both : a * x ≡ 1 = ap₂ (λ n m. n * m) one two in
+    sym (flat part b y)
+      ∙ repeated-same (λ k. specs.repeated (λ j. part (k * y + j)) y)
+          (λ k. specs.stretched values (x ∷ from) (y ∷ to) (base + k * specs.step a (x ∷ from))) b
+          (λ k _. repeated-same (λ j. part (k * y + j))
+              (λ j. specs.stretched values from to (base + k * specs.step a (x ∷ from) + j * specs.step x from)) y
+              (λ j _. ap (specs.stretched values from to)
+                (let all = still (a * x) (k * y + j) from both in
+                 let outer = still a k (x ∷ from) one in
+                 let inner = still x j from two in
+                 omega only (all, outer, inner))))
+
+-- An axis before two that stretch the same way.
+Same : (one two : List ℕ × List ℕ) → Type 0
+Same one two =
+    specs.Fits one.0 one.1 × (shape_specs.cells one.0 ≡ shape_specs.cells two.0)
+      × ((values : List Float) (base : ℕ) → specs.stretched values one.0 one.1 base ≡ specs.stretched values two.0 two.1 base)
+
+same-under : (a b : ℕ) (one two : List ℕ × List ℕ) → (a ≡ b) ⊎ (a ≡ 1) → Same one two → Same (a ∷ one.0, b ∷ one.1) (a ∷ two.0, b ∷ two.1)
+unfolding Same
+same-under a b one two fit (fits, cells, same) =
+    ( (fit, fits)
+    , cells-next a one.0 ∙ ap (λ it. a * it) cells ∙ sym (cells-next a two.0)
+    , λ values base. repeated-same (λ k. specs.stretched values one.0 one.1 (base + k * specs.step a one.0))
+        (λ k. specs.stretched values two.0 two.1 (base + k * specs.step a two.0)) b
+        (λ k _. same values (base + k * specs.step a one.0)
+          ∙ ap (λ it. specs.stretched values two.0 two.1 (base + k * cond (eqb a 1) 0 it)) cells) )
+
+-- An axis of length one can go.
+same-less : (a : ℕ) (one two : List ℕ × List ℕ) → a ≡ 1 → Same one two → Same one (a ∷ two.0, 1 ∷ two.1)
+unfolding Same
+same-less a one two is (fits, cells, same) =
+    ( fits
+    , cells ∙ (let it : shape_specs.cells two.0 ≡ 1 * shape_specs.cells two.0 = omega in it)
+        ∙ ap (λ it. it * shape_specs.cells two.0) (sym is) ∙ sym (cells-next a two.0)
+    , λ values base. same values base
+        ∙ ap (specs.stretched values two.0 two.1) (let it : base ≡ base + 0 * specs.step a two.0 = omega in it) )
+
+pub before-returns : goal.before-returns-goal
+before-returns known =
+    let made = known.extend_from_slice.ensures.value in
+    made.2 ∙ ap₂ (λ a b. a ++ b) (known.push.ensures.value ∙ ap (λ it. it ++ known.args.first ∷ []) known.with_capacity-out.ensures.value)
+      (all_equal same-number _ _ made.1)
+
+copies-next : (x : Float) (n : ℕ) → replicate n x ++ x ∷ [] ≡ replicate (suc n) x
+unfolding replicate
+copies-next x zero = refl
+copies-next x (suc n) = ap (λ it. x ∷ it) (copies-next x n)
+
+copies : (x : Float) (n : ℕ) → specs.repeated (λ _. x ∷ []) n ≡ replicate n x
+unfolding replicate
+copies x zero = refl
+copies x (suc n) = ap (λ it. it ++ x ∷ []) (copies x n) ∙ copies-next x n
+
+-- Two axes that stretch the same way become one.
+same-merged : (a b x y : ℕ) (r s from to : List ℕ) → ((a ≡ b) × (x ≡ y)) ⊎ ((a ≡ 1) × (x ≡ 1))
+    → Same (x ∷ r, y ∷ s) (from, to) → Same (a * x ∷ r, b * y ∷ s) (a ∷ from, b ∷ to)
+unfolding Same
+same-merged a b x y r s from to kind rest =
+    let fit : (a ≡ b) ⊎ (a ≡ 1) = elim kind [ inl way ↦ inl way.0 | inr way ↦ inr way.0 ] in
+    let whole = same-under a b (x ∷ r, y ∷ s) (from, to) fit rest in
+    let size : shape_specs.cells (a * x ∷ r) ≡ shape_specs.cells (a ∷ x ∷ r) =
+      cells-next (a * x) r ∙ assoc a x (shape_specs.cells r) ∙ ap (λ it. a * it) (sym (cells-next x r)) ∙ sym (cells-next a (x ∷ r)) in
+    ( (elim kind [ inl way ↦ inl (ap₂ (λ n m. n * m) way.0 way.1) | inr way ↦ inr (ap₂ (λ n m. n * m) way.0 way.1) ], rest.0.1)
+    , size ∙ whole.1
+    , λ values base.
+        elim kind [
+        | inl way ↦
+            ap₂ (λ n m. specs.stretched values (a * x ∷ r) (n * m ∷ s) base) (sym way.0) (sym way.1) ∙ merge-kept values a x r s base
+              ∙ ap₂ (λ n m. specs.stretched values (a ∷ x ∷ r) (n ∷ m ∷ s) base) way.0 way.1
+        | inr way ↦ merge-wide values a x b y r s base way.0 way.1
+        ]
+        ∙ whole.2 values base )
+
+front : (list slice new end : List ℕ) (x p : ℕ) → list ≡ slice → get_elem? slice 0 ≡ Some x → end ≡ new → end ≡ set slice 0 p
+    → (list ≡ x ∷ drop 1 list) × (new ≡ p ∷ drop 1 list)
+unfolding set
+front list slice new end x p same at after done =
+    let whole = opened slice x at in
+    ( same ∙ whole ∙ ap (λ it. x ∷ drop 1 it) (sym same)
+    , sym after ∙ done ∙ ap (λ it. set it 0 p) whole ∙ ap (λ it. p ∷ drop 1 it) (sym same) )
+
+-- What the code returns when it merges two axes.
+merged-pair : (from to from-rest to-rest own wide own-slice wide-slice own-old wide-old own-end wide-end own-new wide-new : List ℕ) (a b x y p q : ℕ)
+    → get_elem? from 0 ≡ Some a → get_elem? to 0 ≡ Some b → from-rest ≡ drop 1 from → to-rest ≡ drop 1 to
+    → own ≡ own-slice → wide ≡ wide-slice → get_elem? own-slice 0 ≡ Some x → get_elem? wide-slice 0 ≡ Some y
+    → own ≡ own-old → wide ≡ wide-old
+    → own-end ≡ own-new → own-end ≡ set own-old 0 p → wide-end ≡ wide-new → wide-end ≡ set wide-old 0 q → p ≡ a * x → q ≡ b * y
+    → ((a ≡ b) × (x ≡ y)) ⊎ ((a ≡ 1) × (x ≡ 1)) → Same (own, wide) (from-rest, to-rest) → Same (own-new, wide-new) (from, to)
+merged-pair from to from-rest to-rest own wide own-slice wide-slice own-old wide-old own-end wide-end own-new wide-new a b x y p q
+    at-a at-b rest-a rest-b same-own same-wide at-x at-y old-own old-wide after-own end-own after-wide end-wide is-p is-q kind rest =
+    let one = front own own-old own-new own-end x p old-own (ap (λ it. get_elem? it 0) (sym old-own ∙ same-own) ∙ at-x) after-own end-own in
+    let two = front wide wide-old wide-new wide-end y q old-wide (ap (λ it. get_elem? it 0) (sym old-wide ∙ same-wide) ∙ at-y) after-wide end-wide in
+    let r = drop 1 own in
+    let s = drop 1 wide in
+    let lower : Same (x ∷ r, y ∷ s) (drop 1 from, drop 1 to) =
+      subst (λ it. Same it (drop 1 from, drop 1 to)) (ap₂ (λ n m. (n, m)) one.0 two.0)
+        (subst (Same (own, wide)) (ap₂ (λ n m. (n, m)) rest-a rest-b) rest) in
+    subst (λ it. Same it (from, to)) (ap₂ (λ n m. (n, m)) (sym (one.1 ∙ ap (λ it. it ∷ r) is-p)) (sym (two.1 ∙ ap (λ it. it ∷ s) is-q)))
+      (subst (Same (a * x ∷ r, b * y ∷ s)) (ap₂ (λ n m. (n, m)) (sym (opened from a at-a)) (sym (opened to b at-b)))
+        (same-merged a b x y r s (drop 1 from) (drop 1 to) kind lower))
+
+-- What it returns when it keeps them apart.
+merged-apart : (from to from-rest to-rest own wide own-slice wide-slice own-new wide-new : List ℕ) (a b : ℕ)
+    → specs.Fits from to → get_elem? from 0 ≡ Some a → get_elem? to 0 ≡ Some b → from-rest ≡ drop 1 from → to-rest ≡ drop 1 to
+    → own ≡ own-slice → wide ≡ wide-slice → own-new ≡ a ∷ own-slice → wide-new ≡ b ∷ wide-slice
+    → Same (own, wide) (from-rest, to-rest) → Same (own-new, wide-new) (from, to)
+merged-apart from to from-rest to-rest own wide own-slice wide-slice own-new wide-new a b fits at-a at-b rest-a rest-b same-own same-wide is-own is-wide rest =
+    let lower : Same (own, wide) (drop 1 from, drop 1 to) = subst (Same (own, wide)) (ap₂ (λ n m. (n, m)) rest-a rest-b) rest in
+    subst (λ it. Same it (from, to))
+      (ap₂ (λ n m. (n, m)) (ap (λ it. a ∷ it) same-own ∙ sym is-own) (ap (λ it. b ∷ it) same-wide ∙ sym is-wide))
+      (subst (Same (a ∷ own, b ∷ wide)) (ap₂ (λ n m. (n, m)) (sym (opened from a at-a)) (sym (opened to b at-b)))
+        (same-under a b (own, wide) (drop 1 from, drop 1 to) (split-fits from to a b at-a at-b fits).0 lower))
+
+pub repeat_each-loop-i-init : goal.repeat_each-loop-i-init-goal
+repeat_each-loop-i-init known = record { inside = omega; filled = sym (append-nil known.args.out.old); }
+
+pub repeat_each-loop-k-init : goal.repeat_each-loop-k-init-goal
+unfolding replicate
+repeat_each-loop-k-init known = record { inside = omega; filled = known.loop-i.invariant.filled ∙ sym (append-nil _); }
+
+pub repeat_each-loop-k-preserved : goal.repeat_each-loop-k-preserved-goal
+repeat_each-loop-k-preserved known =
+    let test = known.loop-k-test.is in
+    let next = known.k.is in
+    let k = known.loop-k.k in
+    let cell = known.element-cells.value in
+    record {
+      inside = omega only (test, next);
+      filled = known.push.ensures.value ∙ ap (λ it. it ++ cell ∷ []) known.loop-k.invariant.filled ∙ joined _ (replicate k cell) (cell ∷ [])
+        ∙ ap (λ it. known.args.out.old
+              ++ specs.repeated (λ i. replicate known.args.times (kernel_specs.item known.args.cells.now i)) known.loop-i.i ++ it)
+            (copies-next cell k ∙ ap (λ it. replicate it cell) (let it : suc k ≡ known.k.result = omega only next in it));
+    }
+
+pub repeat_each-loop-i-preserved : goal.repeat_each-loop-i-preserved-goal
+repeat_each-loop-i-preserved known =
+    let test = known.loop-i-test.is in
+    let long = known.len.ensures.value in
+    let next = known.i.is in
+    let i = known.loop-i.i in
+    let ended = known.loop-k-test.is in
+    let most = known.loop-k.invariant.inside in
+    let part : ℕ → List Float = λ i. replicate known.args.times (kernel_specs.item known.args.cells.now i) in
+    record {
+      inside = omega only (test, next, long);
+      filled = known.loop-k.invariant.filled
+        ∙ ap₂ (λ n x. known.args.out.old ++ specs.repeated part i ++ replicate n x)
+            (let it : known.loop-k.k ≡ known.args.times = omega only (ended, most) in it)
+            (sym (read known.args.cells.now i known.element-cells.value known.element-cells.is))
+        ∙ joined known.args.out.old (specs.repeated part i) (part i)
+        ∙ ap (λ it. known.args.out.old ++ specs.repeated part it) (let it : suc i ≡ known.i.result = omega only next in it);
+    }
+
+pub merged-returns-in-Some-clause-fits : goal.merged-returns-in-Some-clause-fits-goal
+unfolding Same
+merged-returns-in-Some-clause-fits known =
+    let whole = merged-pair known.args.from.now known.args.to.now known.split_at.result.1.now known.split_at-2.result.1.now
+      known.merged-own.result.0 known.merged-own.result.1 known.deref-x.result.now known.deref-y.result.now
+      known.deref_mut.result.old known.deref_mut-in-Some.result.old known.deref_mut.result.new known.deref_mut-in-Some.result.new
+      known.borrow-deref_mut.new known.borrow-deref_mut-in-Some.new
+      known.element-from.value known.element-to.value known.element-value.value known.element-value-2.value known.in-Some.field-0 known.in-Some-checked_mul.field-0
+      known.element-from.is known.element-to.is known.split_at.ensures.rest known.split_at-2.ensures.rest
+      (sym known.deref-x.ensures.value) (sym known.deref-y.ensures.value) known.element-value.is known.element-value-2.is
+      (sym known.deref_mut.ensures.before) (sym known.deref_mut-in-Some.ensures.before)
+      known.deref_mut.ensures.after known.end-value known.deref_mut-in-Some.ensures.after known.end-value-2
+      (let a = known.checked_mul.ensures.value in let b = known.in-Some.is in grind only (a, b))
+      (let a = known.checked_mul-in-Some.ensures.value in let b = known.in-Some-checked_mul.is in grind only (a, b))
+      (elim known.after-if-a-b-then-len-gt0.branch [
+        | inl way ↦ inl (way.if-a-b.is, way.if-x-y.is)
+        | inr way ↦ inr (way.if-a-eq1.is, way.if-x-eq1.is)
+        ])
+      (known.merged-own.ensures.fits, known.merged-own.ensures.cells, known.merged-own.ensures.same) in
+    whole.0
+
+pub merged-returns-in-Some-clause-cells : goal.merged-returns-in-Some-clause-cells-goal
+unfolding Same
+merged-returns-in-Some-clause-cells known =
+    let whole = merged-pair known.args.from.now known.args.to.now known.split_at.result.1.now known.split_at-2.result.1.now
+      known.merged-own.result.0 known.merged-own.result.1 known.deref-x.result.now known.deref-y.result.now
+      known.deref_mut.result.old known.deref_mut-in-Some.result.old known.deref_mut.result.new known.deref_mut-in-Some.result.new
+      known.borrow-deref_mut.new known.borrow-deref_mut-in-Some.new
+      known.element-from.value known.element-to.value known.element-value.value known.element-value-2.value known.in-Some.field-0 known.in-Some-checked_mul.field-0
+      known.element-from.is known.element-to.is known.split_at.ensures.rest known.split_at-2.ensures.rest
+      (sym known.deref-x.ensures.value) (sym known.deref-y.ensures.value) known.element-value.is known.element-value-2.is
+      (sym known.deref_mut.ensures.before) (sym known.deref_mut-in-Some.ensures.before)
+      known.deref_mut.ensures.after known.end-value known.deref_mut-in-Some.ensures.after known.end-value-2
+      (let a = known.checked_mul.ensures.value in let b = known.in-Some.is in grind only (a, b))
+      (let a = known.checked_mul-in-Some.ensures.value in let b = known.in-Some-checked_mul.is in grind only (a, b))
+      (elim known.after-if-a-b-then-len-gt0.branch [
+        | inl way ↦ inl (way.if-a-b.is, way.if-x-y.is)
+        | inr way ↦ inr (way.if-a-eq1.is, way.if-x-eq1.is)
+        ])
+      (known.merged-own.ensures.fits, known.merged-own.ensures.cells, known.merged-own.ensures.same) in
+    whole.1
+
+pub merged-returns-in-Some-clause-same : goal.merged-returns-in-Some-clause-same-goal
+unfolding Same
+merged-returns-in-Some-clause-same known =
+    let whole = merged-pair known.args.from.now known.args.to.now known.split_at.result.1.now known.split_at-2.result.1.now
+      known.merged-own.result.0 known.merged-own.result.1 known.deref-x.result.now known.deref-y.result.now
+      known.deref_mut.result.old known.deref_mut-in-Some.result.old known.deref_mut.result.new known.deref_mut-in-Some.result.new
+      known.borrow-deref_mut.new known.borrow-deref_mut-in-Some.new
+      known.element-from.value known.element-to.value known.element-value.value known.element-value-2.value known.in-Some.field-0 known.in-Some-checked_mul.field-0
+      known.element-from.is known.element-to.is known.split_at.ensures.rest known.split_at-2.ensures.rest
+      (sym known.deref-x.ensures.value) (sym known.deref-y.ensures.value) known.element-value.is known.element-value-2.is
+      (sym known.deref_mut.ensures.before) (sym known.deref_mut-in-Some.ensures.before)
+      known.deref_mut.ensures.after known.end-value known.deref_mut-in-Some.ensures.after known.end-value-2
+      (let a = known.checked_mul.ensures.value in let b = known.in-Some.is in grind only (a, b))
+      (let a = known.checked_mul-in-Some.ensures.value in let b = known.in-Some-checked_mul.is in grind only (a, b))
+      (elim known.after-if-a-b-then-len-gt0.branch [
+        | inl way ↦ inl (way.if-a-b.is, way.if-x-y.is)
+        | inr way ↦ inr (way.if-a-eq1.is, way.if-x-eq1.is)
+        ])
+      (known.merged-own.ensures.fits, known.merged-own.ensures.cells, known.merged-own.ensures.same) in
+    whole.2
+
+pub merged-returns-clause-fits : goal.merged-returns-clause-fits-goal
+unfolding Same
+merged-returns-clause-fits known =
+    let whole = merged-apart known.args.from.now known.args.to.now known.split_at.result.1.now known.split_at-2.result.1.now
+      known.merged-own.result.0 known.merged-own.result.1 known.deref.result.now known.deref-2.result.now known.before-2.result known.before-2-2.result
+      known.element-from.value known.element-to.value known.requires.fits known.element-from.is known.element-to.is
+      known.split_at.ensures.rest known.split_at-2.ensures.rest (sym known.deref.ensures.value) (sym known.deref-2.ensures.value)
+      known.before-2.ensures.value known.before-2-2.ensures.value
+      (known.merged-own.ensures.fits, known.merged-own.ensures.cells, known.merged-own.ensures.same) in
+    whole.0
+
+pub merged-returns-clause-cells : goal.merged-returns-clause-cells-goal
+unfolding Same
+merged-returns-clause-cells known =
+    let whole = merged-apart known.args.from.now known.args.to.now known.split_at.result.1.now known.split_at-2.result.1.now
+      known.merged-own.result.0 known.merged-own.result.1 known.deref.result.now known.deref-2.result.now known.before-2.result known.before-2-2.result
+      known.element-from.value known.element-to.value known.requires.fits known.element-from.is known.element-to.is
+      known.split_at.ensures.rest known.split_at-2.ensures.rest (sym known.deref.ensures.value) (sym known.deref-2.ensures.value)
+      known.before-2.ensures.value known.before-2-2.ensures.value
+      (known.merged-own.ensures.fits, known.merged-own.ensures.cells, known.merged-own.ensures.same) in
+    whole.1
+
+pub merged-returns-clause-same : goal.merged-returns-clause-same-goal
+unfolding Same
+merged-returns-clause-same known =
+    let whole = merged-apart known.args.from.now known.args.to.now known.split_at.result.1.now known.split_at-2.result.1.now
+      known.merged-own.result.0 known.merged-own.result.1 known.deref.result.now known.deref-2.result.now known.before-2.result known.before-2-2.result
+      known.element-from.value known.element-to.value known.requires.fits known.element-from.is known.element-to.is
+      known.split_at.ensures.rest known.split_at-2.ensures.rest (sym known.deref.ensures.value) (sym known.deref-2.ensures.value)
+      known.before-2.ensures.value known.before-2-2.ensures.value
+      (known.merged-own.ensures.fits, known.merged-own.ensures.cells, known.merged-own.ensures.same) in
+    whole.2
+
+-- Kept cells that are each repeated along the last axis.
+rows-repeated : (values : List Float) (from to : List ℕ) (own count times base : ℕ) → specs.Fits (own ∷ from) (count ∷ to) → own ≡ count
+    → length to ≡ 1 → get_elem? to 0 ≡ Some times → shape_specs.cells from ≡ 1 → base + count ≤ length values
+    → specs.stretched values (own ∷ from) (count ∷ to) base
+      ≡ specs.repeated (λ i. replicate times (kernel_specs.item (take count (drop base values)) i)) count
+rows-repeated values [] [] own count times base fits same one at cells inside = absurd (let no : ⊥ = omega only one in no)
+rows-repeated values [] (_ ∷ _) own count times base fits same one at cells inside = absurd fits.1
+rows-repeated values (_ ∷ _) [] own count times base fits same one at cells inside = absurd fits.1
+rows-repeated values (f ∷ from) (t ∷ to) own count times base fits same one at cells inside =
+    let no-to : to ≡ [] = is_nil to (omega only one) in
+    let same-long = fits-long from to fits.1.1 in
+    let none-long : length to ≡ 0 = omega only one in
+    let no-from : from ≡ [] = is_nil from (omega only (same-long, none-long)) in
+    let single : f ≡ 1 = (let it : f ≡ f * 1 = omega in it) ∙ sym (cells-next f from ∙ ap (λ it. f * shape_specs.cells it) no-from) ∙ cells in
+    let same-times : t ≡ times = grind only at in
+    let part : ℕ → List Float = λ k. specs.stretched values (f ∷ from) (t ∷ to) (base + k * specs.step own (f ∷ from)) in
+    let few = take count (drop base values) in
+    repeated-same part (λ i. replicate times (kernel_specs.item few i)) count
+      (λ k less.
+        let at-k : base + k * specs.step own (f ∷ from) ≡ base + k =
+          (let there = kept-step own k (f ∷ from) (omega only (less, same)) in
+           let ones : k * shape_specs.cells (f ∷ from) ≡ k * 1 = ap (λ it. k * it) cells in
+           omega only (there, ones)) in
+        let cell : kernel_specs.item values (base + k) ≡ kernel_specs.item few k =
+          sym (get_or-take count (drop base values) k kernel_specs.none less ∙ get_or-drop base values k kernel_specs.none) in
+        ap (specs.stretched values (f ∷ from) (t ∷ to)) at-k
+          ∙ repeated-same (λ j. specs.stretched values from to (base + k + j * specs.step f from)) (λ _. kernel_specs.item few k ∷ []) t
+              (λ j _.
+                ap₂ (λ x y. specs.stretched values x y (base + k + j * specs.step f from)) no-from no-to
+                  ∙ ap (λ it. kernel_specs.item values it ∷ [])
+                      (let stays = still f j from single in let it : base + k + j * specs.step f from ≡ base + k = omega only stays in it)
+                  ∙ ap (λ it. it ∷ []) cell)
+          ∙ copies (kernel_specs.item few k) t
+          ∙ ap (λ it. replicate it (kernel_specs.item few k)) same-times)
+
+pub fill-returns-then-inner-eq1 : goal.fill-returns-then-inner-eq1-goal
+fill-returns-then-inner-eq1 known =
+    let values = known.args.values.now in
+    let from = known.args.from.now in
+    let to = known.args.to.now in
+    let base = known.args.base in
+    let own = known.element-from.value in
+    let count = known.element-to.value in
+    let times = known.element-to_rest.value in
+    let same = known.if-own-count-then-len-eq1.is in
+    let inner-is : known.inner.result ≡ shape_specs.cells (drop 1 from) =
+      block from to own count known.args.size known.inner.result known.element-from.is known.element-to.is known.requires.fits
+        known.if-count-eq0.is known.requires.size known.inner.is in
+    let one : shape_specs.cells (drop 1 from) ≡ 1 = sym inner-is ∙ known.if-inner-eq1.is in
+    let size : known.args.size ≡ own * 1 =
+      known.requires.size ∙ ap shape_specs.cells (opened from own known.element-from.is) ∙ cells-next own (drop 1 from) ∙ ap (λ it. own * it) one in
+    let inside = known.requires.inside in
+    let room : base + count ≤ length values = omega only (inside, size, same) in
+    let few = take count (drop base values) in
+    let taken : known.split_at-then-inner-eq1-2.result.0.now ≡ few =
+      known.split_at-then-inner-eq1-2.ensures.front ∙ ap (take count) known.split_at-then-inner-eq1.ensures.rest in
+    let long : length few ≡ count =
+      (let left = length-drop base values in length-take_of_le count (drop base values) (omega only (left, room))) in
+    let rest-is = known.split_at-to_rest.ensures.rest in
+    let whole = rows-repeated values (drop 1 from) (drop 1 to) own count times base
+      (subst (λ it. specs.Fits (own ∷ drop 1 from) it) (opened to count known.element-to.is)
+        (subst (λ it. specs.Fits it to) (opened from own known.element-from.is) known.requires.fits))
+      same (sym (ap length rest-is) ∙ sym known.len.ensures.value ∙ known.if-len-eq1.is)
+      (ap (λ it. get_elem? it 0) (sym rest-is) ∙ known.element-to_rest.is) one room in
+    known.repeat_each.ensures.value
+      ∙ ap (λ it. known.args.out.old ++ it)
+          (ap (λ it. specs.repeated (λ i. replicate times (kernel_specs.item it i)) (length it)) taken
+            ∙ ap (specs.repeated (λ i. replicate times (kernel_specs.item few i))) long
+            ∙ sym whole
+            ∙ ap₂ (λ x y. specs.stretched values x y base) (sym (opened from own known.element-from.is)) (sym (opened to count known.element-to.is)))
 
 -- ---- Ones before a shape
 

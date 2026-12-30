@@ -15,12 +15,12 @@ ghost { use Rattle.tensors.specs as specs };
 ghost { use Rattle.tensors.types as types };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌ };
 ghost { from RattleIeee.Convert use of_int };
-ghost { from RattleIeee.Float use binary64 };
+ghost { from RattleIeee.Float use Float, binary64 };
 ghost { from RattleIntegers.Integer use pos };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from native.List use get_elem?, length, set };
 ghost { from std.Bool use false, true };
-ghost { from std.List use [], ◌∷◌ };
+ghost { from std.List use List, [], ◌∷◌ };
 ghost { from std.Path use ◌≡◌ };
 
 #[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
@@ -234,6 +234,36 @@ impl Tensor {
         if other.shape[0] != inner { return Err(Error::Mismatch); }
         if !product_fits(1, rows, cols) { return Err(Error::Shape); }
         let values = workers::matmul(&self.values, &other.values, rows, inner, cols, threads);
+        let mut shape = Vec::new();
+        shape.push(rows);
+        shape.push(cols);
+        Ok(Self { shape, values })
+    }
+
+    /// The matrix product of this matrix, with its axes exchanged, and `other`. It
+    /// gives the same as `swap_axes(0, 1)` and then `matmul_on`, without a copy of
+    /// the matrix.
+    pub fn turned_matmul_on(&self, other: &Tensor, threads: usize) -> Result<Self, Error>
+        ensures product {
+            (it : _) → result ≡ Ok it
+              → (turned : List ℕ) × (cells : List Float) × specs.Swapped 0 1 self.now.shape self.now.values turned cells
+                × (rows : ℕ) × (inner : ℕ) × (cols : ℕ)
+                × (turned ≡ rows ∷ inner ∷ []) × (other.now.shape ≡ inner ∷ cols ∷ []) × (it.shape ≡ rows ∷ cols ∷ [])
+                × kernel_specs.Product rows inner cols cells other.now.values it.values
+        }
+        ensures told {
+            specs.Told (specs.After (specs.Unswapped 0 1 self.now.shape) (specs.Unmultiplied (shape_specs.swap self.now.shape 0 1) other.now.shape)) result
+        }
+    {
+        if self.shape.len() < 2 { return Err(Error::Mismatch); }
+        if shapes::strides(&self.shape).is_none() { return Err(Error::Shape); }
+        if self.shape.len() != 2 || other.shape.len() != 2 { return Err(Error::Mismatch); }
+        let inner = self.shape[0];
+        let rows = self.shape[1];
+        let cols = other.shape[1];
+        if other.shape[0] != inner { return Err(Error::Mismatch); }
+        if !product_fits(1, rows, cols) { return Err(Error::Shape); }
+        let values = workers::turned_matmul(&self.values, &other.values, rows, inner, cols, threads);
         let mut shape = Vec::new();
         shape.push(rows);
         shape.push(cols);

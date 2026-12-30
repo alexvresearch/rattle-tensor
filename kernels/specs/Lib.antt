@@ -31,15 +31,22 @@ none = fin false 0 (pos 0)
 abbrev pub item : List Float → ℕ → Float
 item list i = get_or list i none
 
--- The first `n` products `a k * b k`, added in order. Each step multiplies and
--- adds with one rounding.
+-- The first `n` products `a k * b k`, added in order to `start`. Each step
+-- multiplies and adds with one rounding.
+abbrev pub chain_from : (start : Float) (a b : ℕ → Float) → ℕ → Float
+chain_from start a b zero = start
+chain_from start a b (suc k) = mul_add binary64 (number (a k)) (number (b k)) (chain_from start a b k)
+
 abbrev pub chain : (a b : ℕ → Float) → ℕ → Float
-chain a b zero = none
-chain a b (suc k) = mul_add binary64 (number (a k)) (number (b k)) (chain a b k)
+chain = chain_from none
 
 -- Row `i` of the left table times column `j` of the right one.
 abbrev pub dot : (inner cols : ℕ) (left right : List Float) (i j : ℕ) → ℕ → Float
 dot inner cols left right i j = chain (λ k. item left (i * inner + k)) (λ k. item right (k * cols + j))
+
+-- The same, added to `start`.
+abbrev pub dot_from : (start : Float) (inner cols : ℕ) (left right : List Float) (i j : ℕ) → ℕ → Float
+dot_from start inner cols left right i j = chain_from start (λ k. item left (i * inner + k)) (λ k. item right (k * cols + j))
 
 abbrev pub Product : (rows inner cols : ℕ) (left right out : List Float) → Type 0
 Product rows inner cols left right out =
@@ -51,24 +58,45 @@ abbrev pub Packed : (size inner cols from wide : ℕ) (right panel : List Float)
 Packed size inner cols from wide right panel =
     (k c : ℕ) → k < inner → c < wide → item panel (k * size + c) ≡ item right (k * cols + (from + c))
 
--- `size` sums over the first `n` cells of a row and the columns of a panel.
-abbrev pub Sums : (size : ℕ) (row panel : List Float) → ℕ → List Float → Type 0
-Sums size row panel n sums =
-    (c : ℕ) → c < size → number (item sums c) ≡ chain (item row) (λ k. item panel (k * size + c)) n
+-- `size` sums over the first `n` cells of a row and the columns of a panel, added
+-- to the cells of `start`.
+abbrev pub Sums : (size : ℕ) (start row panel : List Float) → ℕ → List Float → Type 0
+Sums size start row panel n sums =
+    (c : ℕ) → c < size → number (item sums c) ≡ chain_from (number (item start c)) (item row) (λ k. item panel (k * size + c)) n
 
 abbrev pub twelve : Twelve → List Float
 twelve it = it.low ++ (it.mid ++ it.high)
 
--- The cells that are done hold their row times their column.
-abbrev pub Filled : (done : ℕ → ℕ → Type 0) (rows inner cols : ℕ) (left right out : List Float) → Type 0
-Filled done rows inner cols left right out =
+-- The cells that are done hold what they had plus their row times their column,
+-- and the ones that wait still have it.
+abbrev pub Filled : (done waits : ℕ → ℕ → Type 0) (rows inner cols : ℕ) (left right old out : List Float) → Type 0
+Filled done waits rows inner cols left right old out =
     (length out ≡ rows * cols)
       × ((r c : ℕ) → r < rows → c < cols → done r c
-          → number (item out (r * cols + c)) ≡ dot inner cols left right r c inner)
+          → number (item out (r * cols + c)) ≡ dot_from (number (item old (r * cols + c))) inner cols left right r c inner)
+      × ((r c : ℕ) → r < rows → c < cols → waits r c → item out (r * cols + c) ≡ item old (r * cols + c))
 
--- The columns before `j`, and `wide` more in the rows before `i`.
+-- `wide` columns from `j` on, in the rows before `i`.
 abbrev pub Until : (j wide i : ℕ) → ℕ → ℕ → Type 0
-Until j wide i r c = (c < j) ⊎ ((c < j + wide) × (r < i))
+Until j wide i r c = (j ≤ c) × (c < j + wide) × (r < i)
+
+abbrev pub Beyond : (j wide i : ℕ) → ℕ → ℕ → Type 0
+Beyond j wide i r c = (c < j) ⊎ ((j + wide ≤ c) ⊎ (i ≤ r))
+
+-- Each cell gets its row times its column added to it.
+abbrev pub Added : (rows inner cols : ℕ) (left right old out : List Float) → Type 0
+Added rows inner cols left right old out =
+    (length out ≡ rows * cols)
+      × ((r c : ℕ) → r < rows → c < cols
+          → number (item out (r * cols + c)) ≡ dot_from (number (item old (r * cols + c))) inner cols left right r c inner)
+
+-- Rows `first` to `first + few` of the product of the left table with its axes
+-- exchanged and the right one.
+abbrev pub TurnedRows : (rows inner cols first few : ℕ) (left right out : List Float) → Type 0
+TurnedRows rows inner cols first few left right out =
+    (length out ≡ few * cols)
+      × ((r c : ℕ) → r < few → c < cols
+          → number (item out (r * cols + c)) ≡ chain (λ k. item left (k * rows + (first + r))) (λ k. item right (k * cols + c)) inner)
 
 -- The spans follow one another from `from` to `cols`. Each is one that a panel
 -- can hold.

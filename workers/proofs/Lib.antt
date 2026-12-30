@@ -8,6 +8,7 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Traits.Clone use all_equal, same as same-number
 from Rattle.pieces.specs use Every, Paired, chunk
 from Rattle.kernels.specs.Sums use same-chain
+from Rattle.workers.specs.Turned use turned-at
 from Rattle.kernels.types use product-Panel as Panel
 from RattleIeee.Float use Float
 from native.List use
@@ -115,6 +116,56 @@ some_rows-returns known few long inside =
         ])
     ]
 
+-- Rows of the turned product, as a part of the product with the turned table.
+turned-part : (rows inner cols first few : ℕ) (left right out : List Float) → first + few ≤ rows
+    → specs.TurnedRows rows inner cols first few left right out
+    → specs.Product few inner cols (stack_specs.some inner first few (stack_specs.turned rows inner left)) right out
+turned-part rows inner cols first few left right out inside made =
+    ( made.0
+    , λ r j in-few in-cols. made.1 r j in-few in-cols
+        ∙ same-chain (λ k. specs.item left (k * rows + (first + r))) (λ k. specs.item right (k * cols + j))
+            (λ k. specs.item (stack_specs.some inner first few (stack_specs.turned rows inner left)) (r * inner + k)) (λ k. specs.item right (k * cols + j)) inner
+            (λ k small.
+              let table = stack_specs.turned rows inner left in
+              sym (get_or-take (few * inner) (drop (first * inner) table) (r * inner + k) specs.none (before-row inner r few k in-few small)
+                ∙ get_or-drop (first * inner) table (r * inner + k) specs.none
+                ∙ ap (specs.item table) (let it : first * inner + (r * inner + k) ≡ (first + r) * inner + k = omega in it)
+                ∙ turned-at rows inner left (first + r) k (before-row inner (first + r) rows k (omega only (in-few, inside)) small) small))
+            (λ _ _. refl) )
+
+pub some_turned_rows-returns : goal.some_turned_rows-returns-goal
+some_turned_rows-returns known few long inside =
+    let rows = known.args.rows in
+    let inner = known.args.inner in
+    let cols = known.args.cols in
+    let left = known.args.left.now in
+    let right = known.args.right.now in
+    let start = known.args.index * known.args.height in
+    let few-is : known.few.result ≡ few =
+      known.few.is ∙ ap (λ it. it / cols) (known.len.ensures.value ∙ long) ∙ mul-div_cancel few known.requires.cols in
+    let first-is : known.saturating_mul-first.result ≡ start =
+      (let top = known.saturating_mul-first.ensures.value in
+       let width = known.target-width in
+       let small = known.ranges.rows in
+       grind) in
+    let whole : known.few.result * cols ≡ known.len-2.result =
+      ap (λ it. it * cols) few-is ∙ sym long ∙ sym known.len-2.ensures.value in
+    elim known.after-if-few-len.branch [
+    | inl way ↦
+        let made = turned-part rows inner cols known.saturating_mul-first.result known.few.result left right way.borrow-turned_rows.new
+          (omega only (first-is, few-is, inside)) way.turned_rows.ensures.value in
+        subst (specs.Product few inner cols (stack_specs.some inner start few (stack_specs.turned rows inner left)) right)
+          (sym (known.end-part ∙ way.part-is))
+          (subst (λ it. specs.Product few inner cols (stack_specs.some inner it few (stack_specs.turned rows inner left)) right way.borrow-turned_rows.new) first-is
+            (subst (λ n. specs.Product n inner cols (stack_specs.some inner known.saturating_mul-first.result n (stack_specs.turned rows inner left)) right way.borrow-turned_rows.new)
+              few-is made))
+    | inr way ↦ absurd (elim way.not-then-few-len.branch [
+        | inl gap ↦ gap.if-few-len.is whole
+        | inr (inl gap) ↦ let late = gap.if-first-rows.is in omega only (late, first-is, inside)
+        | inr (inr gap) ↦ let late = gap.if-few-rows.is in omega only (late, first-is, few-is, inside)
+        ])
+    ]
+
 -- The part that row `i` is in, and its place there.
 part-of : (height i : ℕ) → 0 < height → (q : ℕ) × (r : ℕ) × (q * height + r ≡ i) × (r < height)
 part-of height zero some = (0, 0, omega, some)
@@ -194,15 +245,38 @@ matmul-returns known =
     let height = known.min-height.result in
     let enough = known.saturating_add.ensures.bounds.1 in
     let low = known.min-height.ensures.value in
+    let most = known.min.ensures.value in
     let many = known.if-rows-lt8.is in
     let some = known.if-cols-eq0.is in
     let each = known.each_chunk.ensures.value in
     let made = known.vec!from_zero-out.ensures.len in
     subst (specs.Product rows known.args.inner cols known.args.left.now known.args.right.now) known.deref_mut.ensures.after
       (gathered rows height known.args.inner cols known.args.left.now known.args.right.now known.deref_mut.result.old known.deref_mut.result.new
-        (omega only (enough, low, many)) (omega only some)
+        (omega only (enough, low, most, many)) (omega only some)
         (ap length known.deref_mut.ensures.before ∙ made) known.deref_mut.range-last_length
         (λ index it. subst (λ n. stack_specs.Part rows height known.args.inner cols known.args.left.now known.args.right.now n
+            (chunk (height * cols) index known.deref_mut.result.old) (chunk (height * cols) index known.deref_mut.result.new))
+          (let same : 0 + index ≡ index = omega in same) (each index it).lower))
+
+pub turned_matmul-returns : goal.turned_matmul-returns-goal
+turned_matmul-returns known =
+    let rows = known.args.rows in
+    let inner = known.args.inner in
+    let cols = known.args.cols in
+    let right = known.args.right.now in
+    let table = stack_specs.turned rows inner known.args.left.now in
+    let height = known.min-height.result in
+    let enough = known.saturating_add.ensures.bounds.1 in
+    let low = known.min-height.ensures.value in
+    let some-rows = known.if-rows-eq0.is in
+    let some = known.if-cols-eq0.is in
+    let each = known.each_chunk.ensures.value in
+    let made = known.vec!from_zero-out.ensures.len in
+    subst (specs.Product rows inner cols table right) known.deref_mut.ensures.after
+      (gathered rows height inner cols table right known.deref_mut.result.old known.deref_mut.result.new
+        (omega only (enough, low, some-rows)) (omega only some)
+        (ap length known.deref_mut.ensures.before ∙ made) known.deref_mut.range-last_length
+        (λ index it. subst (λ n. stack_specs.Part rows height inner cols table right n
             (chunk (height * cols) index known.deref_mut.result.old) (chunk (height * cols) index known.deref_mut.result.new))
           (let same : 0 + index ≡ index = omega in same) (each index it).lower))
 

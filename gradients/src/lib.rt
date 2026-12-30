@@ -100,10 +100,7 @@ pub fn through_columns(a: &Tensor, g: &Tensor, threads: usize) -> Result<Tensor,
     }
     ensures told { tensor_specs.Told (specs.UnpassedColumns a.now.shape g.now.shape) result }
 {
-    match a.swap_axes(0, 1) {
-        Ok(turned) => turned.matmul_on(g, threads),
-        Err(error) => Err(error),
-    }
+    a.turned_matmul_on(g, threads)
 }
 
 /// Pass `g` back through a sum along an axis of `x`: each cell that was added

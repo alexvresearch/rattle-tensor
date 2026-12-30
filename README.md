@@ -31,7 +31,7 @@ or check [which errors leave state unchanged](docs/errors.md).
 | Sum or pad [rows of unequal length](examples/ragged.rt) | [`RaggedBatch`](API.md#ragged-batches-main) (main) |
 | Keep the cells and change the shape | `reshape` |
 | Multiply [sparse orders by a dense catalog](examples/coordinates.rt) | [`Coordinates::matmul`](API.md#sparse-coordinates-main) (optional crate on main) |
-| Multiply two matrices | `matmul`, `matmul_on` |
+| Multiply two matrices | `matmul`, `matmul_on`, and `turned_matmul_on` for a transposed left matrix (main) |
 | Train with broadcast matrix products | [`matmul_broadcast_on_tape`](examples/batch_training.rt) and `Tape::broadcast_to` (main) |
 | Multiply stacks of matrices | `matmul_each` for matched stacks, [`matmul_shared`](examples/shared.rt) for one weight matrix and [`matmul_broadcast`](examples/batches.rt) for broadcast batches (both on main) |
 | Add, subtract, multiply or divide two arrays, with broadcasting | `combine` |
@@ -353,19 +353,20 @@ written by hand for this network, without a tape:
 
 Convolution with 3 x 3 filters and pooling over 2 x 2 windows, on one thread, for
 8 images of 3 x 32 x 32 with 16 filters and 16 images of 16 x 32 x 32 with 32
-filters. NumPy's side is written by hand for each case, without a tape. NumPy is
-still faster at most of these, above all at the gradient of mean pooling. Unlike
+filters. NumPy's side is written by hand for each case, without a tape. Max pooling
+is faster here, mean pooling takes the same time, and NumPy is still faster at
+convolution and at the gradient of mean pooling. Unlike
 the other tables, this one comes from an Apple M4 Pro, where both sides run as
 x86-64 programs under translation. Don't compare its times with the others:
 
 | Operation | 8 images | NumPy | 16 images | NumPy |
 | --- | ---: | ---: | ---: | ---: |
-| `conv2d` | 1.07 ms | 0.78 ms | 13.0 ms | 10.0 ms |
-| `conv2d` and its gradients | 4.03 ms | 1.92 ms | 50.2 ms | 28.9 ms |
-| `max_pool2d` | 0.27 ms | 0.32 ms | 2.57 ms | 3.40 ms |
-| `max_pool2d` and its gradient | 0.91 ms | 0.57 ms | 9.23 ms | 6.04 ms |
-| `mean_pool2d` | 0.37 ms | 0.17 ms | 3.71 ms | 1.72 ms |
-| `mean_pool2d` and its gradient | 1.09 ms | 0.21 ms | 11.2 ms | 2.03 ms |
+| `conv2d` | 1.06 ms | 0.78 ms | 12.9 ms | 10.0 ms |
+| `conv2d` and its gradients | 3.74 ms | 1.92 ms | 44.0 ms | 28.9 ms |
+| `max_pool2d` | 0.25 ms | 0.32 ms | 2.58 ms | 3.40 ms |
+| `max_pool2d` and its gradient | 0.47 ms | 0.57 ms | 4.98 ms | 6.04 ms |
+| `mean_pool2d` | 0.17 ms | 0.17 ms | 1.70 ms | 1.72 ms |
+| `mean_pool2d` and its gradient | 0.30 ms | 0.21 ms | 3.15 ms | 2.03 ms |
 
 One step of each optimizer, on one thread:
 

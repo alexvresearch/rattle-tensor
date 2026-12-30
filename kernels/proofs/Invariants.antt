@@ -13,12 +13,12 @@ abbrev pub product-by_twelve : goal.product-by_twelve-given {0}
 product-by_twelve = record {
   loop-rows = λ now. record {
     inside : now.i ≤ now.rows;
-    filled : specs.Filled (specs.Until now.j 12 now.i) now.rows now.inner now.cols now.left.now now.right.now now.out.old;
+    filled : specs.Filled (specs.Until now.j 12 now.i) (specs.Beyond now.j 12 now.i) now.rows now.inner now.cols now.left.now now.right.now now.args.out.old now.out.old;
   };
   loop-rows-measure = λ now. now.rows - now.i;
   loop-i = λ now. record {
     inside : now.i ≤ now.rows;
-    filled : specs.Filled (specs.Until now.j 12 now.i) now.rows now.inner now.cols now.left.now now.right.now now.out.old;
+    filled : specs.Filled (specs.Until now.j 12 now.i) (specs.Beyond now.j 12 now.i) now.rows now.inner now.cols now.left.now now.right.now now.args.out.old now.out.old;
   };
   loop-i-measure = λ now. now.rows - now.i;
 }
@@ -27,12 +27,12 @@ abbrev pub product-by_eight : goal.product-by_eight-given {0}
 product-by_eight = record {
   loop-rows = λ now. record {
     inside : now.i ≤ now.rows;
-    filled : specs.Filled (specs.Until now.j now.wide now.i) now.rows now.inner now.cols now.left.now now.right.now now.out.old;
+    filled : specs.Filled (specs.Until now.j now.wide now.i) (specs.Beyond now.j now.wide now.i) now.rows now.inner now.cols now.left.now now.right.now now.args.out.old now.out.old;
   };
   loop-rows-measure = λ now. now.rows - now.i;
   loop-i = λ now. record {
     inside : now.i ≤ now.rows;
-    filled : specs.Filled (specs.Until now.j now.wide now.i) now.rows now.inner now.cols now.left.now now.right.now now.out.old;
+    filled : specs.Filled (specs.Until now.j now.wide now.i) (specs.Beyond now.j now.wide now.i) now.rows now.inner now.cols now.left.now now.right.now now.args.out.old now.out.old;
   };
   loop-i-measure = λ now. now.rows - now.i;
 }
@@ -52,29 +52,80 @@ product-cuts = record {
   loop-j-measure = λ now. now.cols - now.j;
 }
 
+abbrev pub product-clear : goal.product-clear-given {0}
+product-clear = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.out.old;
+    long : length now.out.old ≡ length now.args.out.old;
+    cells : (k : ℕ) → k < now.i → specs.item now.out.old k ≡ specs.none;
+  };
+  loop-i-measure = λ now. length now.args.out - now.i;
+}
+
 abbrev pub product-fill : goal.product-fill-given {0}
 product-fill = record {
   loop-rest = λ now. record {
     inside : now.j ≤ now.cols;
     packs : specs.Packs now.inner now.cols now.right.now now.j now.rest.now;
-    filled : specs.Filled (λ r c. c < now.j) now.rows now.inner now.cols now.left.now now.right.now now.out.old;
+    long : length now.out.old ≡ now.rows * now.cols;
+    filled : (zeros : List Float) → length zeros ≡ now.rows * now.cols → ((i : ℕ) → i < length zeros → specs.item zeros i ≡ specs.none)
+      → specs.Filled (λ r c. c < now.j) (λ r c. now.j ≤ c) now.rows now.inner now.cols now.left.now now.right.now zeros now.out.old;
   };
   loop-rest-measure = λ now. length now.rest;
 }
 
-abbrev pub product-matmul : goal.product-matmul-given {0}
-product-matmul = record {
+abbrev pub product-add_product : goal.product-add_product-given {0}
+product-add_product = record {
   loop-last = λ now. record {
     bound : now.last ≤ now.cols;
     inside : now.j ≤ now.last;
-    filled : specs.Filled (λ r c. c < now.j) now.rows now.inner now.cols now.left.now now.right.now now.out;
+    filled : specs.Filled (λ r c. c < now.j) (λ r c. now.j ≤ c) now.rows now.inner now.cols now.left.now now.right.now now.args.out.old now.out.old;
   };
   loop-last-measure = λ now. now.cols - now.j;
   loop-j = λ now. record {
     inside : now.j ≤ now.cols;
-    filled : specs.Filled (λ r c. c < now.j) now.rows now.inner now.cols now.left.now now.right.now now.out;
+    filled : specs.Filled (λ r c. c < now.j) (λ r c. now.j ≤ c) now.rows now.inner now.cols now.left.now now.right.now now.args.out.old now.out.old;
   };
   loop-j-measure = λ now. now.cols - now.j;
+}
+
+abbrev pub product-turned_rows : goal.product-turned_rows-given {0}
+product-turned_rows = record {
+  loop-from = λ now. record {
+    inside : now.from ≤ now.inner;
+    long : length now.out.old ≡ now.few * now.cols;
+    sums : (r c : ℕ) → r < now.few → c < now.cols
+      → specs.number (specs.item now.out.old (r * now.cols + c))
+        ≡ specs.chain (λ k. specs.item now.left.now (k * now.rows + (now.first + r))) (λ k. specs.item now.right.now (k * now.cols + c)) now.from;
+  };
+  loop-from-measure = λ now. now.inner - now.from;
+}
+
+abbrev pub product-turn : goal.product-turn-given {0}
+product-turn = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ now.few;
+    long : length now.out.old ≡ now.i * now.rows;
+    cells : (i k : ℕ) → i < now.i → k < now.rows → specs.item now.out.old (i * now.rows + k) ≡ specs.item now.table.now (k * now.cols + (now.first + i));
+  };
+  loop-i-measure = λ now. now.few - now.i;
+  loop-k = λ now. record {
+    inside : now.k ≤ now.rows;
+    long : length now.out.old ≡ now.i * now.rows + now.k;
+    cells : (i k : ℕ) → i < now.i → k < now.rows → specs.item now.out.old (i * now.rows + k) ≡ specs.item now.table.now (k * now.cols + (now.first + i));
+    more : (k : ℕ) → k < now.k → specs.item now.out.old (now.i * now.rows + k) ≡ specs.item now.table.now (k * now.cols + (now.first + now.i));
+  };
+  loop-k-measure = λ now. now.rows - now.k;
+}
+
+abbrev pub product-eight_at : goal.product-eight_at-given {0}
+product-eight_at = record {
+  loop-c = λ now. record {
+    inside : now.c ≤ now.wide;
+    long : length now.cells ≡ 8;
+    cells : (c : ℕ) → c < now.c → specs.item now.cells c ≡ specs.item now.rest.now c;
+  };
+  loop-c-measure = λ now. now.wide - now.c;
 }
 
 abbrev pub product-pack : goal.product-pack-given {0}
@@ -99,10 +150,10 @@ abbrev pub product-four : goal.product-four-given {0}
 product-four = record {
   loop-k = λ now. record {
     inside : now.k ≤ length now.a.now;
-    a : specs.Sums 8 now.a.now now.panel.now now.k now.in_a;
-    b : specs.Sums 8 now.b.now now.panel.now now.k now.in_b;
-    c : specs.Sums 8 now.c.now now.panel.now now.k now.in_c;
-    d : specs.Sums 8 now.d.now now.panel.now now.k now.in_d;
+    a : specs.Sums 8 now.start.0 now.a.now now.panel.now now.k now.in_a;
+    b : specs.Sums 8 now.start.1 now.b.now now.panel.now now.k now.in_b;
+    c : specs.Sums 8 now.start.2 now.c.now now.panel.now now.k now.in_c;
+    d : specs.Sums 8 now.start.3 now.d.now now.panel.now now.k now.in_d;
   };
   loop-k-measure = λ now. length now.a - now.k;
 }
@@ -111,7 +162,7 @@ abbrev pub product-one : goal.product-one-given {0}
 product-one = record {
   loop-k = λ now. record {
     inside : now.k ≤ length now.a.now;
-    sums : specs.Sums 8 now.a.now now.panel.now now.k now.sums;
+    sums : specs.Sums 8 now.start now.a.now now.panel.now now.k now.sums;
   };
   loop-k-measure = λ now. length now.a - now.k;
 }
@@ -120,10 +171,10 @@ abbrev pub product-four_by_twelve : goal.product-four_by_twelve-given {0}
 product-four_by_twelve = record {
   loop-k = λ now. record {
     inside : now.k ≤ length now.a.now;
-    a : specs.Sums 12 now.a.now now.panel.now now.k (specs.twelve now.in_a);
-    b : specs.Sums 12 now.b.now now.panel.now now.k (specs.twelve now.in_b);
-    c : specs.Sums 12 now.c.now now.panel.now now.k (specs.twelve now.in_c);
-    d : specs.Sums 12 now.d.now now.panel.now now.k (specs.twelve now.in_d);
+    a : specs.Sums 12 (specs.twelve now.start.0) now.a.now now.panel.now now.k (specs.twelve now.in_a);
+    b : specs.Sums 12 (specs.twelve now.start.1) now.b.now now.panel.now now.k (specs.twelve now.in_b);
+    c : specs.Sums 12 (specs.twelve now.start.2) now.c.now now.panel.now now.k (specs.twelve now.in_c);
+    d : specs.Sums 12 (specs.twelve now.start.3) now.d.now now.panel.now now.k (specs.twelve now.in_d);
   };
   loop-k-measure = λ now. length now.a - now.k;
 }
@@ -132,7 +183,7 @@ abbrev pub product-one_by_twelve : goal.product-one_by_twelve-given {0}
 product-one_by_twelve = record {
   loop-k = λ now. record {
     inside : now.k ≤ length now.a.now;
-    sums : specs.Sums 12 now.a.now now.panel.now now.k (specs.twelve now.sums);
+    sums : specs.Sums 12 (specs.twelve now.start) now.a.now now.panel.now now.k (specs.twelve now.sums);
   };
   loop-k-measure = λ now. length now.a - now.k;
 }

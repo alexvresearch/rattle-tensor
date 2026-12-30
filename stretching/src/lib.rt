@@ -12,7 +12,8 @@ ghost { from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^�
 ghost { from RattleGenerated.Prelude use None, Some };
 ghost { from native.List use get_or, length, replicate };
 ghost { from std.Bool use false, true };
-ghost { from std.List use ◌++◌ };
+ghost { from std.List use List, [], ◌∷◌, ◌++◌ };
+ghost { from RattleIeee.Float use Float };
 ghost { from std.Path use ◌≡◌ };
 
 /// The shape with ones put before it, up to `rank` axes.
@@ -70,9 +71,67 @@ fn stretch(values: &[f64], from: &[usize], to: &[usize]) -> Vec<f64>
             ≡ kernel_specs.item values.now (shape_specs.place from.now (specs.held from.now index))
     }
 {
-    let mut out = Vec::with_capacity(shapes::count(to).unwrap_or(0));
-    fill(values, from, to, 0, values.len(), &mut out);
+    let count = shapes::count(to);
+    if let Some(0) = count { return Vec::new(); }
+    let mut out = Vec::with_capacity(count.unwrap_or(0));
+    let (from, to) = merged(from, to);
+    fill(values, &from, &to, 0, values.len(), &mut out);
     out
+}
+
+/// Two shapes with fewer axes that stretch the same way. Neighbors that are both
+/// kept, or both stretched, become one axis, and axes of length one are left out.
+fn merged(from: &[usize], to: &[usize]) -> (Vec<usize>, Vec<usize>)
+    requires fits { specs.Fits from.now to.now }
+    ensures fits { specs.Fits result.0 result.1 }
+    ensures cells { shape_specs.cells result.0 ≡ shape_specs.cells from.now }
+    ensures same { (values : List Float) (base : ℕ) → specs.stretched values result.0 result.1 base ≡ specs.stretched values from.now to.now base }
+{
+    if to.is_empty() { return (Vec::new(), Vec::new()); }
+    let a = from[0];
+    let b = to[0];
+    let (mut own, mut wide) = merged(from.split_at(1).1, to.split_at(1).1);
+    if b == 1 { return (own, wide); }
+    if own.len() > 0 && wide.len() > 0 {
+        let x = own[0];
+        let y = wide[0];
+        if (a == b && x == y) || (a == 1 && x == 1) {
+            if let Some(p) = a.checked_mul(x) {
+                if let Some(q) = b.checked_mul(y) {
+                    own[0] = p;
+                    wide[0] = q;
+                    return (own, wide);
+                }
+            }
+        }
+    }
+    (before(a, &own), before(b, &wide))
+}
+
+/// A list with one more number at the front.
+fn before(first: usize, rest: &[usize]) -> Vec<usize>
+    ensures { result ≡ first ∷ rest.now }
+{
+    let mut out = Vec::with_capacity(rest.len().saturating_add(1));
+    out.push(first);
+    out.extend_from_slice(rest);
+    out
+}
+
+/// Append each cell `times` times.
+fn repeat_each(cells: &[f64], times: usize, out: &mut Vec<f64>)
+    ensures { out.new ≡ out.old ++ specs.repeated (λ i. replicate times (kernel_specs.item cells.now i)) (length cells.now) }
+{
+    let mut i = 0usize;
+    while i < cells.len() {
+        let cell = cells[i];
+        let mut k = 0usize;
+        while k < times {
+            out.push(cell);
+            k += 1;
+        }
+        i += 1;
+    }
 }
 
 /// Append the stretched cells of the block of `size` cells at `base`.
@@ -104,6 +163,10 @@ fn fill(values: &[f64], from: &[usize], to: &[usize], base: usize, size: usize, 
             out.push(cell);
             k += 1;
         }
+        return;
+    }
+    if to_rest.len() == 1 && own == count && inner == 1 {
+        repeat_each(values.split_at(base).1.split_at(count).0, to_rest[0], out);
         return;
     }
     let mut k = 0usize;

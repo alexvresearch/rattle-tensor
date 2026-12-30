@@ -214,7 +214,103 @@ fn pools() {
     }
 }
 
+/// Small whole numbers, so that sums are exact and many cells tie.
+fn whole(shape: Vec<usize>, by: usize) -> Tensor {
+    let count = shape.iter().product::<usize>();
+    Tensor::new(shape, (0..count).map(|i| (i * by % 7 % 4) as f64 - 1.0).collect()).unwrap()
+}
+
+/// The gradients of the sum of squares of a convolution, beside a slow version that
+/// goes back one cell at a time. Many of these windows overlap, leave gaps between
+/// them or stop before the last row and column.
+fn convolution_gradients() {
+    let (images, channels, filters) = (2, 3, 4);
+    for (high, wide) in [(5, 6), (7, 4)] {
+        for (rows, columns) in [(1, 1), (3, 2), (2, 3), (4, 4)] {
+            for (step, edge) in [(1, 0), (2, 0), (2, 1), (3, 0), (3, 2), (5, 1)] {
+                let x = whole(vec![images, channels, high, wide], 5);
+                let w = whole(vec![filters, channels, rows, columns], 3);
+                let b = whole(vec![filters, 1, 1], 2);
+                let (down, along) = ((high + 2 * edge - rows) / step + 1, (wide + 2 * edge - columns) / step + 1);
+                for threads in [1, 3] {
+                    let mut tape = Tape::new();
+                    let at = [&x, &w, &b].map(|it| tape.input(it.clone()));
+                    let out = conv2d(&mut tape, at[0], at[1], at[2], step, edge, threads).unwrap();
+                    let total = squares(&mut tape, out);
+                    let grads = tape.backward(total, threads).unwrap();
+                    let made = tape.value(out).unwrap().data();
+                    let mut want = [vec![0.0; x.data().len()], vec![0.0; w.data().len()], vec![0.0; filters]];
+                    for image in 0..images {
+                        for f in 0..filters {
+                            for r in 0..down {
+                                for c in 0..along {
+                                    let g = 2.0 * made[((image * filters + f) * down + r) * along + c];
+                                    want[2][f] += g;
+                                    for channel in 0..channels {
+                                        for i in 0..rows {
+                                            for j in 0..columns {
+                                                let (y, z) = (r * step + i, c * step + j);
+                                                if y < edge || z < edge || y >= edge + high || z >= edge + wide { continue; }
+                                                let cell = ((image * channels + channel) * high + y - edge) * wide + z - edge;
+                                                let weight = ((f * channels + channel) * rows + i) * columns + j;
+                                                want[0][cell] += g * w.data()[weight];
+                                                want[1][weight] += g * x.data()[cell];
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    for k in 0..3 { assert_eq!(grads[at[k]].as_ref().unwrap().data(), want[k], "input {k}, step {step}, edge {edge}"); }
+                }
+            }
+        }
+    }
+}
+
+/// The same for pooling. Where the largest cells tie, the rows of the window that
+/// hold one share the change first, and then the cells in each of those rows.
+fn pool_gradients() {
+    let (planes, high, wide) = (6, 7, 5);
+    let x = whole(vec![2, 3, high, wide], 5);
+    for size in 1..=5 {
+        for step in 1..=6 {
+            let (down, along) = ((high - size) / step + 1, (wide - size) / step + 1);
+            let mut tape = Tape::new();
+            let at = tape.input(x.clone());
+            let top = max_pool2d(&mut tape, at, size, step).unwrap();
+            let mean = mean_pool2d(&mut tape, at, size, step).unwrap();
+            for (out, largest) in [(top, true), (mean, false)] {
+                let total = squares(&mut tape, out);
+                let grads = tape.backward(total, 1).unwrap();
+                let made = tape.value(out).unwrap().data();
+                let mut want = vec![0.0; x.data().len()];
+                for plane in 0..planes {
+                    for r in 0..down {
+                        for c in 0..along {
+                            let value = made[(plane * down + r) * along + c];
+                            let place = |i: usize, j: usize| (plane * high + r * step + i) * wide + c * step + j;
+                            let ties = |i: usize| (0..size).filter(|j| x.data()[place(i, *j)] == value).count();
+                            let lines = (0..size).filter(|i| ties(*i) > 0).count();
+                            for i in 0..size {
+                                for j in 0..size {
+                                    if !largest { want[place(i, j)] += 2.0 * value / (size * size) as f64; }
+                                    else if x.data()[place(i, j)] == value { want[place(i, j)] += 2.0 * value / lines as f64 / ties(i) as f64; }
+                                }
+                            }
+                        }
+                    }
+                }
+                near(grads[at].as_ref().unwrap().data(), &want, 1e-13);
+            }
+        }
+    }
+}
+
 fn main() {
+    convolution_gradients();
+    pool_gradients();
     adam_restart();
     saved_checkpoints();
     parameters();

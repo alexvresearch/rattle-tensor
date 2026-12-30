@@ -4,7 +4,10 @@
 
 - [Matrix tiles](tiles/README.md) can share a Threads pool between callers.
   The optional module accepts a row count per tile and checks output sizes.
-
+- Training with images takes [less time on one thread](README.md#speed). For 16 images of 16 x 32 x 32,
+  convolution with its gradients takes 16% less, max pooling 48% and mean pooling 72%. The results
+  are the same.
+- `turned_matmul_on` multiplies a matrix with its axes exchanged by another, without a copy.
 - Dense matrix products reject outputs of 2⁶⁰ or more cells before
   starting a worker. This includes all matrices in a stack.
 - The [CPU error guide](docs/errors.md) explains how to retry a failed
