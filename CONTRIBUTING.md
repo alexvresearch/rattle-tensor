@@ -10,6 +10,7 @@ set [`RATTLE_SOURCE`](docs/install.md#use-a-compiler-that-you-built).
 | --- | --- |
 | `./run` | Run the quick start example |
 | `./run test` | Run the main module’s test programs |
+| `./run test-optimized` | The same programs built with `-O3` |
 | `./run prove` | Build the library and check the AnTT proofs |
 | `./run check` | Run these main module checks |
 | `sh tiles/test.sh ../rattle-threads` | Compare the optional [tile adapter](tiles/README.md) with the serial kernel |

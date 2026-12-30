@@ -19,7 +19,7 @@ compile() {
             mode=$2
             set -- build --unproved --crate-name app --output "$PWD/app" \
                 --library-crates core,os,access,heap,global,alloc,std
-            if test "$mode" = release; then set -- "$@" -O3; fi
+            if test "$mode" = release || test "$mode" = test-optimized; then set -- "$@" -O3; fi
             for dep in core os access heap global alloc std; do
                 set -- "$@" "$dep=$RATTLE_HOME/lib/std/$dep/$dep.rti"
             done
@@ -42,10 +42,10 @@ case "${1-example}" in
         compile "benches/${2-matmul}.rt" release |
             with_rattle sh -c 'cat >"$PWD/app"; chmod +x "$PWD/app"; exec "$PWD/app"'
         ;;
-    test)
-        for name in $names; do compile "$name/tests/main.rt"; done
-        compile kernels/tests/backends.rt
-        for name in consumer/main backends singles mixed failure views batch_training batches ragged coordinates shared gradients fit restore resume save_file training_loop export network solve slogdet determinant_gradient spectrum eigenvector_gradient left_singular_vector_gradient observation_direction right_singular_vector_gradient wide_directions svd_loss; do compile "examples/$name.rt"; done
+    test|test-optimized)
+        for name in $names; do compile "$name/tests/main.rt" "$1"; done
+        compile kernels/tests/backends.rt "$1"
+        for name in consumer/main backends singles mixed failure views batch_training batches ragged coordinates shared gradients fit restore resume save_file training_loop export network solve slogdet determinant_gradient spectrum eigenvector_gradient left_singular_vector_gradient observation_direction right_singular_vector_gradient wide_directions svd_loss; do compile "examples/$name.rt" "$1"; done
         ;;
     prove)
         fetch_packages
@@ -85,5 +85,5 @@ case "${1-example}" in
         ;;
     check) ./run test; ./run example; exec ./run prove ;;
     *.rt) compile "$1" ;;
-    *) echo "usage: ./run [example|test|build-workload|bench [matmul|solving|elementwise|functions|axes|moves|in_place|stacks|gradients|images|optimizers]|prove|check|examples/file.rt]" >&2; exit 2 ;;
+    *) echo "usage: ./run [example|test|test-optimized|build-workload|bench [matmul|solving|elementwise|functions|axes|moves|in_place|stacks|gradients|images|optimizers]|prove|check|examples/file.rt]" >&2; exit 2 ;;
 esac
