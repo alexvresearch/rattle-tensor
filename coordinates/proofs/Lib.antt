@@ -1,0 +1,146 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.coordinates.crate.needs {𝓁} as goal
+use Rattle.coordinates.specs as specs
+use Rattle.kernels.specs as kernels
+from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌-◌, ◌*◌, ◌<◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Traits.Clone use Equal, IsEquality, all_equal, or_itself, same as same-number
+from RattleGenerated.Prelude use Some
+from RattleIeee.Arithmetic use add, mul
+from RattleIeee.Float use Float, binary64
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, length, length-append, length-set, set
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, ap₂, refl, subst, sym
+
+pub ruleset default_tactic = (auto, length-set, length-append)
+
+-- Reading an existing position never takes the logical default.
+at : {A : Type 0} (list : List A) (k : ℕ) (value fallback : A)
+    → get_elem? list k ≡ Some value → value ≡ get_or list k fallback
+at list k value fallback is =
+    let same = get_elem?-eq-get_or list fallback (at_bound list k is) in grind only (same, is)
+
+pub entry-returns : goal.entry-returns-goal
+entry-returns known =
+    at known.args.entries.now known.args.k known.element-entries.value (0, 0, kernels.none) known.element-entries.is
+
+pub read-returns : goal.read-returns-goal
+read-returns known =
+    at known.args.values.now known.args.i known.element-values.value kernels.none known.element-values.is
+
+pub valid-loop-k-preserved : goal.valid-loop-k-preserved-goal
+valid-loop-k-preserved known =
+    let args = known.args in
+    let k = known.loop-k.k in
+    let next = known.k.is in
+    let good = known.good.ensures.yes known.if-not-good.is in
+    let here = subst (specs.Inside args.rows args.cols) known.entry-e.ensures.value good in
+    record {
+      inside = grind default_tactic;
+      done = λ i less. let cases : (i < k) ⊎ (i ≡ k) = omega only (less, next) in elim cases [
+        | inl before ↦ known.loop-k.invariant.done i before
+        | inr same ↦ subst (λ j. specs.Inside args.rows args.cols (specs.entry args.entries.now j)) (sym same) here
+        ];
+    }
+
+pub valid-returns-then-not-good-clause-no : goal.valid-returns-then-not-good-clause-no-goal
+valid-returns-then-not-good-clause-no known _ every =
+    let args = known.args in
+    let good = every known.loop-k.k (grind default_tactic) in
+    known.good.ensures.no known.if-not-good.is
+      (subst (specs.Inside args.rows args.cols) (sym known.entry-e.ensures.value) good)
+
+or-same : IsEquality (or_itself (Equal {A = Float}))
+or-same x y given = elim given [
+    | inl is ↦ is
+    | inr is ↦ same-number x y is
+    ]
+
+pub zeros-returns-clause-blank : goal.zeros-returns-clause-blank-goal
+zeros-returns-clause-blank known =
+    known.vec!from_zero-out.ensures.elements
+
+-- The witness for one more column is the actual old output slice. set
+-- accounts for all untouched positions, even if other rows are empty.
+pub place-loop-j-preserved : goal.place-loop-j-preserved-goal
+place-loop-j-preserved known =
+    let args = known.args in
+    let j = known.loop-j.j in
+    let old = known.loop-j.out in
+    let pos = known.pos.result in
+    let value = known.plus-value.result in
+    let next : known.j.result ≡ suc j = omega only known.j.is in
+    let cell = known.read-old.ensures.value ∙ ap (kernels.item old) known.pos.is in
+    let change = known.plus-value.ensures.value
+      ∙ ap₂ (λ a b. specs.plus a args.e.2 b) cell known.read-weight.ensures.value in
+    record {
+      inside = omega only (known.loop-j-test.is, next);
+      long = length-set old pos value ∙ known.loop-j.invariant.long;
+      done = subst (λ it. specs.Placed args.e args.w.now args.width args.out.old it (set old pos value)) (sym next)
+        (old, value, known.loop-j.invariant.done, change, ap (λ i. set old i value) known.pos.is);
+    }
+
+-- Exactly one full scatter is appended to the prefix. There is no
+-- permutation, coalescing, or iteration over unstored positions.
+pub apply-loop-k-preserved : goal.apply-loop-k-preserved-goal
+apply-loop-k-preserved known =
+    let args = known.args in
+    let old = known.loop-k.out in
+    let next : known.k.result ≡ suc known.loop-k.k = omega only known.k.is in
+    let step = subst (λ e. specs.Placed e args.w.now args.width old args.width known.borrow-place.new)
+      known.entry-e.ensures.value known.place.ensures.step in
+    record {
+      inside = grind default_tactic;
+      long = known.place.ensures.long ∙ known.loop-k.invariant.long;
+      done = subst (λ it. specs.Applied args.entries.now args.w.now args.width args.out.old it known.borrow-place.new)
+        (sym next) (old, known.loop-k.invariant.done, step);
+    }
+
+pub dot-loop-j-preserved : goal.dot-loop-j-preserved-goal
+dot-loop-j-preserved known =
+    let args = known.args in
+    let next : known.j.result ≡ suc known.loop-j.j = omega only known.j.is in
+    let g = known.new.ensures.value ∙ ap kernels.number known.read-change.ensures.value in
+    let w = known.new-2.ensures.value ∙ ap kernels.number known.read-weight.ensures.value in
+    record {
+      inside = omega only (known.loop-j-test.is, next);
+      done = known.sum.is ∙ ap₂ (add binary64) known.loop-j.invariant.done (ap₂ (mul binary64) g w)
+        ∙ sym (ap (specs.dot args.e args.w.now args.g.now args.width) next);
+    }
+
+-- Extending the gradient keeps all earlier occurrences, including
+-- duplicates that happen to have the same derivative.
+last-item : (list : List Float) (x : Float) (i : ℕ) → i ≡ length list → kernels.item (list ++ [ x ]) i ≡ x
+last-item list x i is =
+    get_or-append_right list [ x ] kernels.none i (omega only is)
+      ∙ ap (λ it. get_or [ x ] it kernels.none) (let it : i - length list ≡ 0 = omega only is in it)
+
+each-next : (gives : ℕ → Float) (i : ℕ) (out : List Float) (x : Float)
+    → kernels.Each gives i out → kernels.number x ≡ gives i → kernels.Each gives (i + 1) (out ++ [ x ])
+each-next gives i out x before now =
+    let long = before.0 in
+    ( length-append out [ x ] ∙ ap (λ it. it + 1) long
+    , λ k less.
+        let cases : (k < i) ⊎ (k ≡ i) = omega only less in
+        elim cases [
+          | inl old ↦ ap kernels.number (get_or-append out [ x ] kernels.none k (omega only (old, long))) ∙ before.1 k old
+          | inr new ↦ ap kernels.number (last-item out x k (omega only (new, long))) ∙ now ∙ ap gives (sym new)
+          ] )
+
+pub back-loop-k-preserved : goal.back-loop-k-preserved-goal
+back-loop-k-preserved known =
+    let args = known.args in
+    let k = known.loop-k.k in
+    let gives = specs.derivative args.entries.now args.w.now args.g.now args.width in
+    let cell : kernels.number known.dot.result ≡ gives k =
+      known.dot.ensures.value ∙ ap (λ e. specs.dot e args.w.now args.g.now args.width args.width)
+        known.entry-e.ensures.value in
+    record {
+      inside = grind default_tactic;
+      done = subst (λ n. kernels.Each gives n known.borrow-push.new) (sym known.k.is)
+        (subst (kernels.Each gives (k + 1)) (sym known.push.ensures.value)
+          (each-next gives k known.loop-k.out known.dot.result known.loop-k.invariant.done cell));
+    }

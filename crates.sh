@@ -15,11 +15,14 @@ saves shapes,tensors
 optimizers kernels,saves,shapes,stretching,tensors,workers
 layers gradients,kernels,optimizers,saves,shapes,slopes,stretching,tapes,tensors,workers
 exports kernels,saves,shapes,tapes,tensors
-training exports,kernels,layers,saves,shapes,tapes,tensors'
+training exports,kernels,layers,saves,shapes,tapes,tensors
+coordinates kernels,shapes,tensors'
 
 names=$(echo "$crates" | cut -d' ' -f1)
 sources=$(for name in $names; do echo "$name/src"; done)
 all=$(echo $names | tr ' ' ,)
+# The examples can select the optional adapter. The public crate stays independent.
+required=$(echo $names | tr ' ' '\n' | grep -vx coordinates | paste -sd, -)
 
 # Print the compiler's argument for each crate, and for the public one.
 links() {
@@ -31,5 +34,5 @@ links() {
     echo "$crates" | while read -r name uses; do
         echo "$name=$PWD/$name/src/lib.rt,core,os,std${uses:+,$uses}"
     done
-    echo "tensor=$PWD/src/lib.rt,core,os,std,$all"
+    echo "tensor=$PWD/src/lib.rt,core,os,std,$required"
 }

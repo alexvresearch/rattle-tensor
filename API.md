@@ -72,6 +72,33 @@ unrepresentable allocation size, a wrong input length and an inconsistent
 mask. Size is checked before width, then input length, then mask.
 These gradient operations are explicit. They do not add tape entries.
 
+## Sparse coordinates (main)
+
+For an [order table](examples/coordinates.rt) in which most orders
+use only a few products, store just the lines. Add the optional Bazel
+dependency `"@rattle_tensor//coordinates:coordinates"` alongside
+`"@rattle_tensor//:tensor"` in a checkout containing this change.
+Use `coordinates::Coordinates` and `tensor::Tensor`. The root library
+has no dependency on this adapter or on Sparse Matrices.
+
+| Call | Result |
+| --- | --- |
+| `Coordinates::new(rows, cols, entries)` | A two-axis table from `(row, column, value)` triples. Indices start at zero. An invalid coordinate returns `Error::Shape` |
+| `matmul(&weights)` | Each entry `(i, j, v)` contributes `v * weights[j, k]` to output cell `[i, k]`. Weights have shape `[cols, width]` and the output has shape `[rows, width]` |
+| `value_grad(&weights, &upstream)` | For each stored entry, dot the corresponding row of weights with the output gradient for its row. Returns one value per input entry in the original order |
+
+Contributions accumulate in storage order with separate multiplication
+and addition. Duplicate coordinates remain separate. Empty rows give
+zero. Missing entries skip arithmetic, including when the corresponding
+weight is infinite. An explicitly stored zero still multiplies the weight.
+
+Wrong rank or incompatible axes give `Error::Mismatch`. The forward
+pass refuses a result of 2⁶⁰ or more cells with `Error::Shape` before
+allocating. Smaller arrays still require enough free memory. It never builds
+a dense `rows × cols` input. The backward call takes an upstream tensor
+with the same shape as the forward result. It computes gradients for
+stored values only, outside the tape.
+
 ## Read-only views (main)
 
 Use `tensor::View` to inspect a batch or transpose a matrix without copying

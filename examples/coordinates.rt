@@ -1,0 +1,22 @@
+use coordinates::Coordinates;
+use tensor::Tensor;
+
+fn main() {
+    // Each entry records an order, a product and the quantity sold.
+    // Order 1 is empty. Order 0 includes a return of product 1.
+    let lines = Coordinates::new(3, 3, vec![
+        (0, 1, 2.0), (0, 0, 1.0), (2, 2, 4.0), (0, 1, -1.0),
+    ]).unwrap();
+
+    // Product rows give price and shipping weight.
+    let catalog = Tensor::new(vec![3, 2], vec![10.0, 1.0, 3.0, 2.0, 2.0, 0.5]).unwrap();
+    let totals = lines.matmul(&catalog).unwrap();
+    assert_eq!(totals.shape(), &[3, 2]);
+    assert_eq!(totals.data(), &[13.0, 3.0, 0.0, 0.0, 8.0, 2.0]);
+
+    // Differentiate an order score with respect to each stored quantity.
+    let upstream = Tensor::new(vec![3, 2], vec![1.0, -1.0, 0.0, 0.0, 2.0, 1.0]).unwrap();
+    let gradient = lines.value_grad(&catalog, &upstream).unwrap();
+    assert_eq!(gradient, vec![1.0, 9.0, 4.5, 1.0]);
+    println!("Order totals {:?}", totals.data());
+}

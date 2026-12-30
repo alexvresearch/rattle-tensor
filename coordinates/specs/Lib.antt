@@ -1,0 +1,71 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌*◌, ◌<◌
+from Rattle.kernels.specs use item, none, number
+from Rattle.tensors.specs use Counts, Passes, Unless
+from Rattle.tensors.types use Error, Mismatch, Shape
+from RattleGenerated.Prelude use Option
+from RattleIeee.Float use Float, binary64
+from RattleIeee.Arithmetic use add, mul
+from native.List use get_or, length, set
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub Entry : Type 0
+Entry = ℕ × ℕ × Float
+
+abbrev pub entry : List Entry → ℕ → Entry
+entry entries k = get_or entries k (0, 0, none)
+
+abbrev pub Inside : ℕ → ℕ → Entry → Type 0
+Inside rows cols e = (e.0 < rows) × (e.1 < cols)
+
+abbrev pub Valid : ℕ → ℕ → List Entry → ℕ → Type 0
+Valid rows cols entries n = (k : ℕ) → k < n → Inside rows cols (entry entries k)
+
+abbrev pub Fits : ℕ → List ℕ → Type 0
+Fits rows shape = (length shape ≡ 2) × (get_or shape 0 0 ≡ rows)
+
+abbrev pub width : List ℕ → ℕ
+width shape = get_or shape 1 0
+
+abbrev pub ForwardFault : ℕ → ℕ → List ℕ → Option Error → Type 0
+ForwardFault rows cols w =
+    Unless (Fits cols w) Mismatch
+        (Unless (Counts (rows ∷ width w ∷ [])) Shape
+            (Unless (rows * width w < 1152921504606846976) Shape Passes))
+
+abbrev pub BackFault : ℕ → ℕ → List ℕ → List ℕ → Option Error → Type 0
+BackFault rows cols w g =
+    Unless (Fits cols w × Fits rows g × (width g ≡ width w)) Mismatch Passes
+
+-- The old destination plus one stored product. Round the multiplication
+-- before addition. Only the NaN payload of the new cell is unspecified.
+abbrev pub plus : Float → Float → Float → Float
+plus old x w = add binary64 (number old) (mul binary64 (number x) (number w))
+
+-- Write precisely the first j columns for one entry, leaving every other
+-- cell unchanged. The source and destination use different row indices.
+abbrev pub Placed : Entry → List Float → ℕ → List Float → ℕ → List Float → Type 0
+Placed e w width start zero out = out ≡ start
+Placed e w width start (suc j) out =
+    let pos = e.0 * width + j in
+    (before : List Float) × (value : Float) × Placed e w width start j before
+      × (number value ≡ plus (item before pos) e.2 (item w (e.1 * width + j)))
+      × (out ≡ set before pos value)
+
+-- A prefix in storage order. Duplicates are separate steps. An absent
+-- coordinate causes no read of a weight and no floating-point operation.
+abbrev pub Applied : List Entry → List Float → ℕ → List Float → ℕ → List Float → Type 0
+Applied entries w width start zero out = out ≡ start
+Applied entries w width start (suc k) out =
+    (before : List Float) × Applied entries w width start k before
+      × Placed (entry entries k) w width before width out
+
+-- A separate derivative for each occurrence, in increasing feature order.
+abbrev pub dot : Entry → List Float → List Float → ℕ → ℕ → Float
+dot e w g width zero = none
+dot e w g width (suc j) =
+    add binary64 (dot e w g width j)
+      (mul binary64 (number (item g (e.0 * width + j))) (number (item w (e.1 * width + j))))
+
+abbrev pub derivative : List Entry → List Float → List Float → ℕ → ℕ → Float
+derivative entries w g width k = dot (entry entries k) w g width width

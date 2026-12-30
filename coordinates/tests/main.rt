@@ -1,0 +1,76 @@
+use coordinates::Coordinates;
+use tensors::{Error, Tensor};
+
+fn table(rows: usize, cols: usize, values: Vec<f64>) -> Tensor {
+    Tensor::new(vec![rows, cols], values).unwrap()
+}
+
+fn main() {
+    // Unsorted, interleaved duplicates. The empty row skips even NaN and infinity.
+    let a = Coordinates::new(3, 4, vec![(2, 1, 3.), (0, 2, 2.), (2, 1, -1.), (0, 0, 4.)]).unwrap();
+    let w = table(4, 2, vec![1., 2., 3., 4., 5., 6., f64::NAN, f64::INFINITY]);
+    let y = a.matmul(&w).unwrap();
+    assert_eq!(y.shape(), &[3, 2]);
+    assert_eq!(y.data(), &[14., 20., 0., 0., 6., 8.]);
+    let g = table(3, 2, vec![2., -1., f64::NAN, f64::INFINITY, 1., 3.]);
+    assert_eq!(a.value_grad(&w, &g).unwrap(), vec![15., 4., 15., 0.]);
+
+    // A stored zero does participate, including in its value derivative.
+    let z = Coordinates::new(2, 1, vec![(0, 0, 0.)]).unwrap();
+    let nonfinite = z.matmul(&table(1, 1, vec![f64::INFINITY])).unwrap();
+    assert!(nonfinite.data()[0].is_nan());
+    assert_eq!(nonfinite.data()[1].to_bits(), 0.0f64.to_bits());
+    assert_eq!(z.value_grad(&table(1, 1, vec![7.]), &table(2, 1, vec![3., 5.])).unwrap(), vec![21.]);
+
+    // Coalescing the first and last entry, or sorting by column, would give 1.
+    let order = Coordinates::new(1, 2, vec![(0, 0, 1e16), (0, 1, 1.), (0, 0, -1e16)]).unwrap();
+    assert_eq!(order.matmul(&table(2, 1, vec![1., 1.])).unwrap().data(), &[0.]);
+    let dot = table(2, 3, vec![1e16, 1., -1e16, 1., 2., 3.]);
+    assert_eq!(order.value_grad(&dot, &table(1, 3, vec![1., 1., 1.])).unwrap(), vec![0., 6., 0.]);
+
+    // (1 + d)(1 - d) rounds to 1 before adding -1. A fused step gives -d².
+    let d = 1.0f64 / 134217728.0;
+    let pair = Coordinates::new(1, 2, vec![(0, 0, -1.), (0, 1, 1. + d)]).unwrap();
+    let weights = table(2, 1, vec![1., 1. - d]);
+    assert_eq!(pair.matmul(&weights).unwrap().data()[0].to_bits(), 0.0f64.to_bits());
+    let right = table(1, 2, vec![1., 1. - d]);
+    let change = table(2, 2, vec![-1., 1. + d, 0., 0.]);
+    assert_eq!(z.value_grad(&right, &change).unwrap()[0].to_bits(), 0.0f64.to_bits());
+
+    assert_eq!(Coordinates::new(2, 1, vec![(0, 0, 2.), (2, 0, 1.)]).unwrap_err(), Error::Shape);
+    assert_eq!(Coordinates::new(1, 2, vec![(0, 2, 1.)]).unwrap_err(), Error::Shape);
+    assert_eq!(Coordinates::new(0, 0, vec![(0, 0, 0.)]).unwrap_err(), Error::Shape);
+    let flat = Tensor::new(vec![4], vec![1.; 4]).unwrap();
+    assert_eq!(a.matmul(&flat).unwrap_err(), Error::Mismatch);
+    assert_eq!(a.matmul(&g).unwrap_err(), Error::Mismatch);
+    assert_eq!(a.value_grad(&flat, &g).unwrap_err(), Error::Mismatch);
+    assert_eq!(a.value_grad(&g, &g).unwrap_err(), Error::Mismatch);
+    assert_eq!(a.value_grad(&w, &flat).unwrap_err(), Error::Mismatch);
+    assert_eq!(a.value_grad(&w, &w).unwrap_err(), Error::Mismatch);
+    assert_eq!(a.value_grad(&w, &table(3, 1, vec![1.; 3])).unwrap_err(), Error::Mismatch);
+
+    let empty = Coordinates::new(2, 0, vec![]).unwrap();
+    let thin = table(0, 3, vec![]);
+    let zeros = empty.matmul(&thin).unwrap();
+    assert_eq!(zeros.shape(), &[2, 3]);
+    assert_eq!(zeros.data(), &[0.; 6]);
+    assert!(empty.value_grad(&thin, &zeros).unwrap().is_empty());
+    let none = Coordinates::new(0, 4, vec![]).unwrap();
+    assert_eq!(none.matmul(&w).unwrap().shape(), &[0, 2]);
+
+    // Neither the logical sparse area nor either axis may require allocation.
+    let n = usize::MAX;
+    let huge = Coordinates::new(n, n, vec![(n - 1, n - 1, 3.)]).unwrap();
+    let narrow = table(n, 0, vec![]);
+    assert_eq!(huge.matmul(&narrow).unwrap().shape(), &[n, 0]);
+    assert_eq!(huge.value_grad(&narrow, &narrow).unwrap(), vec![0.]);
+    // The cell count fits usize but its f64 bytes cannot fit isize.
+    let oversized = Coordinates::new(1152921504606846976usize, 0, vec![]).unwrap();
+    let column = table(0, 1, vec![]);
+    assert_eq!(oversized.matmul(&column).unwrap_err(), Error::Shape);
+    assert_eq!(oversized.matmul(&w).unwrap_err(), Error::Mismatch);
+    let tall = Coordinates::new(n, 4, vec![]).unwrap();
+    assert_eq!(tall.matmul(&w).unwrap_err(), Error::Shape);
+    assert_eq!(tall.matmul(&g).unwrap_err(), Error::Mismatch);
+    println!("coordinate products and stored-value gradients passed");
+}

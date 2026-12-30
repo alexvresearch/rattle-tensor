@@ -1,0 +1,207 @@
+//! Two-axis coordinate tensors. Entries stay in storage order, including
+//! duplicates and explicit zeros. Missing coordinates do no arithmetic.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use std::num::MaybeNan;
+use tensors::{Error, Tensor};
+
+ghost { use Rattle.kernels.specs as kernel_specs };
+ghost { use Rattle.tensors.specs as tensor_specs };
+ghost { from Rattle.tensors.types use Shape };
+ghost { from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌ };
+ghost { from RattleGenerated.Prelude use None, Ok, Some };
+ghost { from native.List use length, replicate };
+ghost { from std.Bool use false, true };
+ghost { from std.List use [], ◌∷◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// A list of (row, column, value) triples with zero-based indices.
+#[derive(Debug, Drop)]
+pub struct Coordinates {
+    rows: usize,
+    cols: usize,
+    entries: Vec<(usize, usize, f64)>,
+    ghost valid: { specs.Valid rows cols entries (length entries) },
+}
+
+fn entry(entries: &[(usize, usize, f64)], k: usize) -> (usize, usize, f64)
+    requires inside { k < length entries.now }
+    ensures { result ≡ specs.entry entries.now k }
+{ entries[k] }
+
+fn good(e: (usize, usize, f64), rows: usize, cols: usize) -> bool
+    ensures yes { result ≡ true → specs.Inside rows cols e }
+    ensures no { result ≡ false → specs.Inside rows cols e → ⊥ }
+{ e.0 < rows && e.1 < cols }
+
+fn valid(rows: usize, cols: usize, entries: &[(usize, usize, f64)]) -> bool
+    ensures yes { result ≡ true → specs.Valid rows cols entries.now (length entries.now) }
+    ensures no { result ≡ false → specs.Valid rows cols entries.now (length entries.now) → ⊥ }
+{
+    let mut k = 0usize;
+    while k < entries.len() {
+        let e = entry(entries, k);
+        if !good(e, rows, cols) { return false; }
+        k += 1;
+    }
+    true
+}
+
+fn width(t: &Tensor, rows: usize) -> Option<usize>
+    ensures value {
+        (n : ℕ) → result ≡ Some n → (n ≡ specs.width t.now.shape) × (length t.now.values ≡ rows * n)
+    }
+    ensures told { elim result [ None ↦ (specs.Fits rows t.now.shape → ⊥) | Some _ ↦ specs.Fits rows t.now.shape ] }
+{
+    let shape = t.shape();
+    if shape.len() != 2 || shape[0] != rows { return None; }
+    Some(shape[1])
+}
+
+fn plain(x: MaybeNan<f64>) -> f64
+    ensures { kernel_specs.number result ≡ x }
+{ f64::from_bits(x.to_bits()) }
+
+fn read(values: &[f64], i: usize) -> f64
+    requires inside { i < length values.now }
+    ensures { result ≡ kernel_specs.item values.now i }
+{ values[i] }
+
+fn plus(old: f64, x: f64, w: f64) -> f64
+    ensures { kernel_specs.number result ≡ specs.plus old x w }
+{ plain(MaybeNan::new(old) + MaybeNan::new(x) * MaybeNan::new(w)) }
+
+fn place(e: (usize, usize, f64), w: &[f64], width: usize, rows: usize, cols: usize, out: &mut [f64])
+    requires inside { specs.Inside rows cols e }
+    requires weights { length w.now ≡ cols * width }
+    requires full { length out.old ≡ rows * width }
+    ensures long { length out.new ≡ length out.old }
+    ensures step { specs.Placed e w.now width out.old width out.new }
+{
+    let mut j = 0usize;
+    while j < width {
+        let pos = e.0 * width + j;
+        let old = read(out, pos);
+        let weight = read(w, e.1 * width + j);
+        let value = plus(old, e.2, weight);
+        out[pos] = value;
+        j += 1;
+    }
+}
+
+fn apply(entries: &[(usize, usize, f64)], w: &[f64], width: usize, rows: usize, cols: usize, out: &mut [f64])
+    requires valid { specs.Valid rows cols entries.now (length entries.now) }
+    requires weights { length w.now ≡ cols * width }
+    requires full { length out.old ≡ rows * width }
+    ensures long { length out.new ≡ length out.old }
+    ensures done { specs.Applied entries.now w.now width out.old (length entries.now) out.new }
+{
+    let mut k = 0usize;
+    while k < entries.len() {
+        let e = entry(entries, k);
+        place(e, w, width, rows, cols, out);
+        k += 1;
+    }
+}
+
+fn dot(e: (usize, usize, f64), w: &[f64], g: &[f64], width: usize, rows: usize, cols: usize) -> f64
+    requires inside { specs.Inside rows cols e }
+    requires weights { length w.now ≡ cols * width }
+    requires gradient { length g.now ≡ rows * width }
+    ensures { kernel_specs.number result ≡ specs.dot e w.now g.now width width }
+{
+    let mut sum = MaybeNan::new(0.0);
+    let mut j = 0usize;
+    while j < width {
+        let change = read(g, e.0 * width + j);
+        let weight = read(w, e.1 * width + j);
+        sum = sum + MaybeNan::new(change) * MaybeNan::new(weight);
+        j += 1;
+    }
+    plain(sum)
+}
+
+fn back(entries: &[(usize, usize, f64)], w: &[f64], g: &[f64], width: usize, rows: usize, cols: usize) -> Vec<f64>
+    requires valid { specs.Valid rows cols entries.now (length entries.now) }
+    requires weights { length w.now ≡ cols * width }
+    requires gradient { length g.now ≡ rows * width }
+    ensures { kernel_specs.Each (specs.derivative entries.now w.now g.now width) (length entries.now) result }
+{
+    let mut out = Vec::with_capacity(entries.len());
+    let mut k = 0usize;
+    while k < entries.len() {
+        let e = entry(entries, k);
+        out.push(dot(e, w, g, width, rows, cols));
+        k += 1;
+    }
+    out
+}
+
+fn zeros(count: usize) -> Vec<f64>
+    ensures long { length result ≡ count }
+    ensures blank { result ≡ replicate count kernel_specs.none }
+{
+    let out = vec![0.0; count];
+    out
+}
+
+impl Coordinates {
+    /// Reject a row or column outside the stated axes with Error::Shape.
+    /// Neither the logical area nor an axis-sized index is allocated.
+    pub fn new(rows: usize, cols: usize, entries: Vec<(usize, usize, f64)>) -> Result<Self, Error>
+        ensures kept {
+            (it : _) → result ≡ Ok it → (it.rows ≡ «rows») × (it.cols ≡ «cols») × (it.entries ≡ «entries»)
+        }
+        ensures told {
+            tensor_specs.Told (tensor_specs.Unless (specs.Valid «rows» «cols» «entries» (length «entries»))
+              Shape tensor_specs.Passes) result
+        }
+    {
+        if !valid(rows, cols, &entries) { return Err(Error::Shape); }
+        Ok(Self { rows, cols, entries })
+    }
+
+    /// Multiply by [cols, width] weights, producing [rows, width].
+    /// Each stored product rounds before addition, starting at positive zero.
+    /// A rank or axis mismatch precedes checking the output cell count.
+    pub fn matmul(&self, weights: &Tensor) -> Result<Tensor, Error>
+        ensures product {
+            (it : _) → result ≡ Ok it →
+              (it.shape ≡ self.now.rows ∷ specs.width weights.now.shape ∷ [])
+              × specs.Applied self.now.entries weights.now.values (specs.width weights.now.shape)
+                (replicate (self.now.rows * specs.width weights.now.shape) kernel_specs.none)
+                (length self.now.entries) it.values
+        }
+        ensures told { tensor_specs.Told (specs.ForwardFault self.now.rows self.now.cols weights.now.shape) result }
+    {
+        let Some(n) = width(weights, self.cols) else { return Err(Error::Mismatch); };
+        let mut shape = Vec::new();
+        shape.push(self.rows);
+        shape.push(n);
+        let Some(count) = shapes::count(&shape) else { return Err(Error::Shape); };
+        // A contiguous f64 result must fit the signed byte offset range.
+        if count >= 1152921504606846976usize { return Err(Error::Shape); }
+        let mut values = zeros(count);
+        apply(&self.entries, weights.data(), n, self.rows, self.cols, &mut values);
+        let Ok(y) = Tensor::new(shape, values) else { unreachable!() };
+        Ok(y)
+    }
+
+    /// Given [rows, width] output sensitivities, differentiate with respect
+    /// to the stored values. Each duplicate gets its own dot product.
+    pub fn value_grad(&self, weights: &Tensor, upstream: &Tensor) -> Result<Vec<f64>, Error>
+        ensures passed {
+            (it : _) → result ≡ Ok it →
+              kernel_specs.Each (specs.derivative self.now.entries weights.now.values upstream.now.values
+                (specs.width weights.now.shape)) (length self.now.entries) it
+        }
+        ensures told { tensor_specs.Told (specs.BackFault self.now.rows self.now.cols weights.now.shape upstream.now.shape) result }
+    {
+        let Some(n) = width(weights, self.cols) else { return Err(Error::Mismatch); };
+        let Some(m) = width(upstream, self.rows) else { return Err(Error::Mismatch); };
+        if m != n { return Err(Error::Mismatch); }
+        Ok(back(&self.entries, weights.data(), upstream.data(), n, self.rows, self.cols))
+    }
+}

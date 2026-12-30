@@ -7,6 +7,8 @@ proofs.
 
 [Ragged batches](API.md#ragged-batches-main) on main support one variable axis, masked padding and explicit gradients. The [sales example](examples/ragged.rt) includes an empty row.
 
+The [optional sparse adapter](API.md#sparse-coordinates-main) on main reads coordinate triples, multiplies them by dense weights and gives one gradient per stored value. Compressed matrices remain in [Sparse Matrices](https://github.com/alexvresearch/rattle-sparse-matrices).
+
 1. Faster gradients of convolution and pooling.
 2. Proofs that the slopes of the functions are their true derivatives.
 3. Avoid storing both expanded stacks for [broadcast matrix products](API.md#broadcast-matrix-products-main). The tape now records both expansions and sums repeated gradients back to each input shape.
