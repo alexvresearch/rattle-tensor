@@ -1,0 +1,39 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.single_optimizers.crate.given {𝓁} as goal
+use Rattle.single_optimizers.specs as specs
+use Rattle.single_kernels.specs as kernel_specs
+from Prim.Native.Nat use ◌≤◌
+from native.List use length
+
+abbrev pub descend_in : goal.descend_in-given {0}
+descend_in = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.w.old;
+    over : kernel_specs.Over (specs.each_descend now.args.w.old now.g.now now.rate) now.args.w.old now.i now.w.old;
+  };
+}
+
+abbrev pub blend_in : goal.blend_in-given {0}
+blend_in = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.old.old;
+    over : kernel_specs.Over (specs.each_blend now.args.old.old now.g.now now.keep now.part) now.args.old.old now.i now.old.old;
+  };
+}
+
+abbrev pub blend_squares_in : goal.blend_squares_in-given {0}
+blend_squares_in = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.old.old;
+    over : kernel_specs.Over (specs.each_blend_squares now.args.old.old now.g.now now.keep now.part) now.args.old.old now.i now.old.old;
+  };
+}
+
+abbrev pub adapt_in : goal.adapt_in-given {0}
+adapt_in = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.w.old;
+    over : kernel_specs.Over (specs.each_adapt now.args.w.old now.m.now now.s.now now.rate now.scale now.small) now.args.w.old now.i now.w.old;
+  };
+}

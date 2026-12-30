@@ -1,0 +1,73 @@
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from Rattle.single_kernels.specs use Each, item, number, one
+from Rattle.single_optimizers.types use Adam
+from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
+from RattleIeee.Bits use of_bits
+from RattleIeee.Float use Float, binary32
+from native.List use length
+from std.Bool use Bool, ◌&&◌
+from std.List use List
+from std.Path use ◌≡◌
+
+-- A cell `w` less `rate` times its gradient. Each step is rounded once.
+abbrev pub descend : (w g rate : Float) → Float
+descend w g rate = sub binary32 (number w) (mul binary32 (number rate) (number g))
+
+abbrev pub blend : (old g keep part : Float) → Float
+blend old g keep part = add binary32 (mul binary32 (number keep) (number old)) (mul binary32 (number part) (number g))
+
+abbrev pub blend_squares : (old g keep part : Float) → Float
+blend_squares old g keep part =
+    add binary32 (mul binary32 (number keep) (number old)) (mul binary32 (number part) (mul binary32 (number g) (number g)))
+
+abbrev pub adapt : (w m s rate scale small : Float) → Float
+adapt w m s rate scale small =
+    sub binary32 (number w)
+      (div binary32 (mul binary32 (number rate) (number m)) (add binary32 (div binary32 (sqrt binary32 (number s)) (number scale)) (number small)))
+
+abbrev pub each_descend : (w g : List Float) (rate : Float) → ℕ → Float
+each_descend w g rate i = descend (item w i) (item g i) rate
+
+abbrev pub each_blend : (old g : List Float) (keep part : Float) → ℕ → Float
+each_blend old g keep part i = blend (item old i) (item g i) keep part
+
+abbrev pub each_blend_squares : (old g : List Float) (keep part : Float) → ℕ → Float
+each_blend_squares old g keep part i = blend_squares (item old i) (item g i) keep part
+
+abbrev pub each_adapt : (w m s : List Float) (rate scale small : Float) → ℕ → Float
+each_adapt w m s rate scale small i = adapt (item w i) (item m i) (item s i) rate scale small
+
+-- The floats nearest to 0.9, 0.999 and 0.00000001.
+abbrev pub keep : Float
+keep = of_bits binary32 1063675494
+
+abbrev pub keep-squares : Float
+keep-squares = of_bits binary32 1065336439
+
+abbrev pub small : Float
+small = of_bits binary32 841731191
+
+-- What Adam keeps after a gradient, and the rate and the scale of that step.
+abbrev pub Learned : (gradient : List Float) (old new : Adam) (rate scale : Float) → Type 0
+Learned gradient old new rate scale =
+    (part : Float) × (part-squares : Float)
+      × (new.rate ≡ old.rate)
+      × (number new.kept ≡ mul binary32 (number old.kept) (number keep))
+      × (number new.kept_squares ≡ mul binary32 (number old.kept_squares) (number keep-squares))
+      × (number part ≡ sub binary32 one (number keep))
+      × (number part-squares ≡ sub binary32 one (number keep-squares))
+      × (number rate ≡ div binary32 (number old.rate) (sub binary32 one (number new.kept)))
+      × (number scale ≡ sqrt binary32 (sub binary32 one (number new.kept_squares)))
+      × Each (each_blend old.means gradient keep part) (length old.means) new.means
+      × Each (each_blend_squares old.squares gradient keep-squares part-squares) (length old.squares) new.squares
+
+-- One step of Adam, from the state `old` to `new`.
+abbrev pub Adapted : (weights gradient : List Float) (old new : Adam) (out : List Float) → Type 0
+Adapted weights gradient old new out =
+    (rate : Float) × (scale : Float)
+      × Learned gradient old new rate scale
+      × Each (each_adapt weights new.means new.squares rate scale small) (length weights) out
+
+abbrev pub fits : Adam → ℕ → Bool
+fits it count = eqb (length it.means) count && eqb (length it.squares) count

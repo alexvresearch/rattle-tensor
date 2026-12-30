@@ -1,0 +1,16 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.halves.crate.given {𝓁} as goal
+from Prim.Native.Nat use ◌*◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from std.Path use ◌≡◌
+
+abbrev pub leading_fields : goal.leading_fields-given {0}
+leading_fields = record {
+  loop-leading = λ now. record {
+    moved : now.leading ≡ now.digits * 2 ^ now.shift;
+    few : now.shift ≤ 10;
+    short : now.leading < 2048;
+    grown : 2 ^ now.shift ≤ now.leading;
+  };
+  loop-leading-measure = λ now. 2048 - now.leading;
+}

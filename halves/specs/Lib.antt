@@ -1,0 +1,41 @@
+-- 16-bit floats: 11 binary digits, and exponents up to 15. IEEE 754 calls the format binary16.
+
+pub mod Facts
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleIeee.Float use Float, canonical_nan, down, fin, inf, nan, up
+from RattleIeee.Round use odd
+from RattleSep.Proofs.Ieee.Kept use drop, kept
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond
+from std.Path use ◌≡◌
+
+-- q * 2 ^ k steps of the smallest 16-bit float, 2 ^ -24, or an infinity from 2 ^ 16 on.
+abbrev pub steps : Bool → ℕ → ℕ → Float
+steps s q k = cond (ltb (q * 2 ^ k) (2 ^ 40)) (odd 12 s q k 24) (inf s)
+
+-- The 16-bit float nearest to num / den, or the even one of two.
+abbrev pub nearest_half : Bool → ℕ → ℕ → Float
+nearest_half s num den =
+    steps s (kept 11 (num * 2 ^ 24) den) (drop 11 (num * 2 ^ 24) den)
+
+abbrev pub halved : Float → Float
+halved (nan _ _ _) = canonical_nan
+halved (inf s) = inf s
+halved (fin s m e) = nearest_half s (m * up e) (down e)
+
+-- The number that the exponent's field x and the ten digits t stand for.
+abbrev pub half_fields : Bool → ℕ → ℕ → Float
+half_fields s zero t = odd 11 s t 0 24
+half_fields s (suc x) t =
+    cond (eqb (suc x) 31) (cond (eqb t 0) (inf s) canonical_nan) (odd 11 s (1024 + t) x 24)
+
+-- The number that 16 stored bits stand for.
+abbrev pub half : ℕ → Float
+half b = half_fields (leb 32768 b) (b % 32768 / 1024) (b % 1024)
+
+-- `size` has the digits t moved up by i places to a leading one, and an exponent less by i.
+abbrev pub Shifted : ℕ → ℕ → Type 0
+Shifted t size =
+    (i : ℕ) × (i ≤ 10) × (1024 ≤ t * 2 ^ i) × (t * 2 ^ i < 2048)
+      × (size ≡ (113 - i) * 2 ^ 23 + (t * 2 ^ i - 1024) * 2 ^ 13)

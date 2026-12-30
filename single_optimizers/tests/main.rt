@@ -1,0 +1,119 @@
+use single_optimizers::{descent, descent_in_place, Adam, Momentum};
+use singles::Single;
+use tensors::Error;
+
+fn array(values: Vec<f32>) -> Single {
+    Single::new(vec![values.len()], values).unwrap()
+}
+
+/// The gradient of the squared distance to 1, 2 and so on, with axes of
+/// different steepness.
+fn slope(at: &Single) -> Single {
+    array(at.data().iter().enumerate().map(|(i, x)| 2.0 * (i + 1) as f32 * (x - (i + 1) as f32)).collect())
+}
+
+fn near(got: &Single, want: &[f32], by: f32) {
+    assert_eq!(got.data().len(), want.len());
+    for (a, b) in got.data().iter().zip(want) {
+        assert!((a - b).abs() <= by, "{a} against {b}");
+    }
+}
+
+fn same(a: &[f32], b: &[f32]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()))
+}
+
+/// Writing over the weights gives the same bits as making new ones, for several
+/// steps, on any number of threads.
+fn in_place() {
+    let hard = [1.5, -0.0, 0.0, f32::INFINITY, -2.5, 1e38, f32::NAN, 1e-41, -7.0, 0.1, 3.0];
+    // The last two are large enough to use several threads.
+    for n in [0usize, 1, 13, 100_003, 300_007] {
+        let start = array((0..n).map(|i| hard[i % 11]).collect());
+        let gradients = [7usize, 121].map(|by| array((0..n).map(|i| hard[i / by % 11] * 0.5).collect()));
+        for threads in [0usize, 1, 2, 7, 300] {
+            let (mut a, mut b) = (start.clone(), start.clone());
+            let (mut c, mut d) = (Momentum::new(&start, 0.02, 0.9), Momentum::new(&start, 0.02, 0.9));
+            let (mut e, mut f) = (start.clone(), start.clone());
+            let (mut g, mut h) = (Adam::new(&start, 0.05), Adam::new(&start, 0.05));
+            let (mut p, mut q) = (start.clone(), start.clone());
+            for gradient in &gradients {
+                a = descent(&a, gradient, 0.1).unwrap();
+                assert_eq!(descent_in_place(&mut b, gradient, 0.1, threads), Ok(()));
+                e = c.step(&e, gradient).unwrap();
+                assert_eq!(d.step_in_place(&mut f, gradient, threads), Ok(()));
+                p = g.step(&p, gradient).unwrap();
+                assert_eq!(h.step_in_place(&mut q, gradient, threads), Ok(()));
+                assert!(same(a.data(), b.data()) && same(e.data(), f.data()) && same(p.data(), q.data()));
+            }
+        }
+    }
+    // Nothing changes if the lengths differ, and the next step is as before.
+    let (start, short) = (array(vec![1.0, 2.0]), array(vec![1.0]));
+    let mut at = start.clone();
+    let (mut momentum, mut adam) = (Momentum::new(&start, 0.1, 0.9), Adam::new(&start, 0.1));
+    assert_eq!(descent_in_place(&mut at, &short, 0.1, 4), Err(Error::Mismatch));
+    assert_eq!(momentum.step_in_place(&mut at, &short, 4), Err(Error::Mismatch));
+    assert_eq!(adam.step_in_place(&mut at, &short, 4), Err(Error::Mismatch));
+    assert_eq!(at.data(), start.data());
+    let mut other = short.clone();
+    assert_eq!(momentum.step_in_place(&mut other, &short, 4), Err(Error::Mismatch));
+    assert_eq!(adam.step_in_place(&mut other, &short, 4), Err(Error::Mismatch));
+    assert_eq!(other.data(), short.data());
+    assert_eq!(momentum.step(&start, &start), Momentum::new(&start, 0.1, 0.9).step(&start, &start));
+    assert_eq!(adam.step(&start, &start), Adam::new(&start, 0.1).step(&start, &start));
+}
+
+fn main() {
+    in_place();
+    let start = array(vec![5.0, -3.0, 0.5]);
+    let goal = [1.0, 2.0, 3.0];
+
+    let once = descent(&start, &slope(&start), 0.1).unwrap();
+    near(&once, &[4.2, -1.0, 2.0], 1e-6);
+    let mut at = start.clone();
+    for _ in 0..200 { at = descent(&at, &slope(&at), 0.1).unwrap(); }
+    near(&at, &goal, 1e-5);
+
+    // Momentum, beside the same steps on plain numbers.
+    let mut momentum = Momentum::new(&start, 0.02, 0.9);
+    let (mut at, mut plain, mut speed) = (start.clone(), start.data().to_vec(), vec![0.0; 3]);
+    for _ in 0..500 {
+        let gradient = slope(&at);
+        at = momentum.step(&at, &gradient).unwrap();
+        for i in 0..3 {
+            speed[i] = 0.9 * speed[i] + gradient.data()[i];
+            plain[i] -= 0.02 * speed[i];
+        }
+        near(&at, &plain, 1e-5);
+    }
+    near(&at, &goal, 1e-4);
+
+    // Adam. The first step is the rate, whatever the size of the gradient.
+    let mut adam = Adam::new(&start, 0.05);
+    let once = adam.step(&start, &array(vec![1000.0, -0.001, 3.0])).unwrap();
+    near(&once, &[4.95, -2.95, 0.45], 1e-5);
+    let mut adam = Adam::new(&start, 0.05);
+    let (mut at, mut plain) = (start.clone(), start.data().to_vec());
+    let (mut means, mut squares) = (vec![0.0f64; 3], vec![0.0f64; 3]);
+    for t in 1..2000 {
+        let gradient = slope(&at);
+        at = adam.step(&at, &gradient).unwrap();
+        for i in 0..3 {
+            let g = f64::from(gradient.data()[i]);
+            means[i] = 0.9 * means[i] + 0.1 * g;
+            squares[i] = 0.999 * squares[i] + 0.001 * g * g;
+            let mean = means[i] / (1.0 - 0.9f64.powi(t));
+            let square = squares[i] / (1.0 - 0.999f64.powi(t));
+            plain[i] -= (0.05 * mean / (square.sqrt() + 1e-8)) as f32;
+        }
+        near(&at, &plain, 1e-3);
+    }
+    near(&at, &goal, 1e-4);
+
+    let short = array(vec![1.0]);
+    assert_eq!(descent(&start, &short, 0.1), Err(Error::Mismatch));
+    assert_eq!(momentum.step(&start, &short), Err(Error::Mismatch));
+    assert_eq!(adam.step(&short, &short), Err(Error::Mismatch));
+    println!("single_optimizers ok");
+}

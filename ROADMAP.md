@@ -12,7 +12,8 @@ The [optional sparse adapter](API.md#sparse-coordinates-main) on main reads coor
 The [CPU error table](docs/errors.md) and [downstream orders project](docs/install.md#compile-a-separate-project-from-main) cover the current f64 interface. Matrix products check the complete output size before dispatch.
 
 [32-bit floats](API.md#32-bit-floats-main) on main have all array operations of `Tensor`. The tape, training, solving
-and saved files still use 64 bits.
+and saved files still use 64 bits. [16-bit storage](API.md#16-bit-storage-main) has products in 32 bits, loss scaling
+and 32-bit optimizers, with gradients that you write yourself.
 
 The optional [Threads adapter](tiles/README.md) on main shares forward
 matrix products across row tiles. Convolution and pooling don't use it.

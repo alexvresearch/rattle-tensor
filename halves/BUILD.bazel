@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "halves",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//single_kernels:single_kernels",
+        "@rattle//library/std",
+    ],
+)

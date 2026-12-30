@@ -14,6 +14,8 @@ pub use shapes::broadcast;
 pub use solving::{
     determinant, determinant_gradient, eigen, eigenvector_gradient, inverse, left_singular_vector_gradient, least_squares, pseudo_inverse, rank, right_singular_vector_gradient, slogdet, solve, svd,
 };
+pub use mixed::{Half, Scaler};
+pub use single_optimizers::{descent as single_descent, descent_in_place as single_descent_in_place, Adam as SingleAdam, Momentum as SingleMomentum};
 pub use singles::{Single, View as SingleView};
 pub use tapes::Tape;
 pub use tensors::{Backend, Binary, Error, Fold, Tensor, Unary, View};

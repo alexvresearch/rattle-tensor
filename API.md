@@ -41,6 +41,47 @@ M-series processor under translation:
 | `fold_all` with `Sum` | 0.1 | 0.1 | 1.8 | 2.0 | 30 | 34 |
 | `map` with `Exp` | 5.3 | 6.3 | 85 | 101 | 1,387 | 1,642 |
 
+## 16-bit storage (main)
+
+`Half` holds 16-bit floats, in the layout that IEEE 754 calls binary16. It only stores them. Every calculation
+has 32 bits, so a sum of many cells doesn't lose what 16 bits can't hold.
+
+| Call | Result |
+| --- | --- |
+| `Half::from_single(&single)` | Each cell rounded once to the nearest 16-bit float, or the even one of two that are equally near. From 65520 on it becomes infinite |
+| `to_single()` | The same numbers in 32 bits. `Error::Shape` only if the axes before a zero multiply past `usize` |
+| `matmul(&other, threads)` | A `Single`, with 16-bit cells and 32-bit products and sums. The errors are those of [`Tensor::matmul`](#tensor) |
+| `shape()`, `bits()` | The shape, and the 16 bits of each cell as a `u16` |
+
+A gradient often is too small or too large for 16 bits. `Scaler` handles both. You multiply the loss by its
+scale, and `step` divides the gradient by it again:
+
+| Call | Result |
+| --- | --- |
+| `Scaler::new(power, every)` | A scale of `2 ^ power`, at most 2¹²⁵. Usual values are 16 and 2000 |
+| `scale()` | The number to multiply the loss by |
+| `enlarge(&single)` | Each cell times the scale in 32 bits, and then rounded to 16 |
+| `step(&mut adam, &mut weights, &gradient, threads)` | `Ok(true)` after a step of `SingleAdam` on 32-bit weights |
+| | `Ok(false)` if a cell of the gradient is infinite or NaN. The weights and Adam's moments keep every bit, and the scale halves |
+| | `Error::Mismatch` if the lengths differ. Nothing changes |
+| `restore(&gradient)` | The gradient over the scale, for another optimizer, or `None` if a cell is infinite or NaN |
+
+After `every` good steps in a row the scale doubles. Dividing by it is exact, which is
+[proved](mixed/specs/Exact.antt) for every finite 16-bit float.
+
+`SingleAdam`, `SingleMomentum`, `single_descent` and `single_descent_in_place` are the [optimizers](#optimizers)
+for `Single`. The [tape](#tape) works with 64 bits and doesn't record a `Half`, so you write the backward products
+yourself, as the [example](examples/mixed.rt) does.
+
+Times in microseconds, [measured](benches/mixed.rt) on one thread of an Apple M-series processor under translation:
+
+| | 32 x 32 | 128 x 128 | 512 x 512 |
+| --- | ---: | ---: | ---: |
+| `matmul` of 16-bit cells | 3.7 | 139 | 7,469 |
+| `matmul` of 32-bit cells | 2.1 | 115 | 7,081 |
+| `Half::from_single` | 1.2 | 18 | 301 |
+| `to_single` | 0.8 | 13 | 204 |
+
 ## Backends (main)
 
 `Backend` picks the kernels for one call of `matmul_with` or `fold_with`.

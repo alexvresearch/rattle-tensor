@@ -45,7 +45,7 @@ case "${1-example}" in
     test)
         for name in $names; do compile "$name/tests/main.rt"; done
         compile kernels/tests/backends.rt
-        for name in consumer/main backends singles failure views batch_training batches ragged coordinates shared gradients fit restore resume save_file training_loop export network solve slogdet determinant_gradient spectrum eigenvector_gradient left_singular_vector_gradient observation_direction right_singular_vector_gradient wide_directions svd_loss; do compile "examples/$name.rt"; done
+        for name in consumer/main backends singles mixed failure views batch_training batches ragged coordinates shared gradients fit restore resume save_file training_loop export network solve slogdet determinant_gradient spectrum eigenvector_gradient left_singular_vector_gradient observation_direction right_singular_vector_gradient wide_directions svd_loss; do compile "examples/$name.rt"; done
         ;;
     prove)
         fetch_packages

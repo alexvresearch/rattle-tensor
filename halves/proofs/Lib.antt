@@ -1,0 +1,122 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.halves.crate.needs {𝓁} as goal
+use Rattle.halves.specs as specs
+from Prim.Native.Nat use ℕ, suc, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.halves.specs.Facts use
+    read, rounded-huge, rounded-inf, rounded-nan, rounded-normal, rounded-small, rounded-tiny, signed,
+    widened-normal, widened-small, widened-top
+from RattleIeee.Arithmetic use closest
+from RattleIeee.Bits use of_fields
+from RattleIeee.Float use binary32, canonicalize
+from RattleSep.Proofs.Ieee.Numbers use pow_mono, pow_pos
+from native.Bool use leb
+from native.Nat use mod-eq_of_lt, mod-lt
+from std.Bool use Bool, false, true
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+-- 2 ^ places fits a word.
+unit-is : (places unit : ℕ) → places < 31 → unit ≡ 1 * 2 ^ places % 2 ^ 32 → unit ≡ 2 ^ places
+unit-is places unit few is =
+    let short : 2 ^ places ≤ 2 ^ 31 = pow_mono {i = places} {j = 31} (omega only few) in omega only (is, short)
+
+pub closest-nonzero_div-whole : goal.closest-nonzero_div-whole-goal
+closest-nonzero_div-whole known =
+    omega only (unit-is known.args.places known.unit.result known.requires.1 known.unit.is, pow_pos known.args.places)
+
+pub closest-nonzero_rem-twice : goal.closest-nonzero_rem-twice-goal
+closest-nonzero_rem-twice known =
+    omega only (unit-is known.args.places known.unit.result known.requires.1 known.unit.is, pow_pos known.args.places)
+
+pub closest-overflow_mul-twice : goal.closest-overflow_mul-twice-goal
+closest-overflow_mul-twice known =
+    let same = unit-is known.args.places known.unit.result known.requires.1 known.unit.is in
+    let positive : 0 < known.unit.result = omega only (same, pow_pos known.args.places) in
+    let short : 2 ^ known.args.places ≤ 2 ^ 30 = pow_mono {i = known.args.places} {j = 30} (omega only known.requires.1) in
+    omega only (same, short, mod-lt known.args.x positive)
+
+pub closest-returns-then-whole-eq1 : goal.closest-returns-then-whole-eq1-goal
+closest-returns-then-whole-eq1 known =
+    let same = unit-is known.args.places known.unit.result known.requires.1 known.unit.is in
+    let up : known.whole.result + 1 ≡ closest known.args.x known.unit.result =
+      grind_qf only (known.whole.is, known.twice.is, known.after-if-twice-unit-2.branch) in
+    up ∙ ap (closest known.args.x) same
+
+pub closest-returns : goal.closest-returns-goal
+closest-returns known =
+    let same = unit-is known.args.places known.unit.result known.requires.1 known.unit.is in
+    let down : known.whole.result ≡ closest known.args.x known.unit.result =
+      grind_qf only (known.whole.is, known.twice.is, known.if-twice-unit.is, known.not-then-twice-unit.branch) in
+    down ∙ ap (closest known.args.x) same
+
+pub rounded_fields-returns-then-exponent-ge143-clause-fields : goal.rounded_fields-returns-then-exponent-ge143-clause-fields-goal
+rounded_fields-returns-then-exponent-ge143-clause-fields known = λ s.
+    rounded-huge s known.args.exponent known.args.digits known.if-exponent-ge143.is known.requires.0 known.requires.1
+
+pub rounded_fields-returns-then-exponent-ge113-clause-fields : goal.rounded_fields-returns-then-exponent-ge113-clause-fields-goal
+rounded_fields-returns-then-exponent-ge113-clause-fields known = λ s.
+    ap (λ (q : ℕ). let n = (known.args.exponent - 113) * 1024 + q in specs.half_fields s (n / 1024) (n % 1024)) known.closest.ensures.value
+    ∙ (rounded-normal s known.args.exponent known.args.digits known.if-exponent-ge113.is known.if-exponent-ge143.is known.requires.1).1
+
+pub rounded_fields-returns-then-exponent-ge102-clause-small : goal.rounded_fields-returns-then-exponent-ge102-clause-small-goal
+rounded_fields-returns-then-exponent-ge102-clause-small known =
+    omega only (known.closest-then-exponent-ge102.ensures.value,
+      (rounded-small false known.args.exponent known.args.digits known.if-exponent-ge102.is known.if-exponent-ge113.is known.requires.1).0)
+
+pub rounded_fields-returns-then-exponent-ge102-clause-fields : goal.rounded_fields-returns-then-exponent-ge102-clause-fields-goal
+rounded_fields-returns-then-exponent-ge102-clause-fields known = λ s.
+    ap (λ (n : ℕ). specs.half_fields s (n / 1024) (n % 1024)) known.closest-then-exponent-ge102.ensures.value
+    ∙ (rounded-small s known.args.exponent known.args.digits known.if-exponent-ge102.is known.if-exponent-ge113.is known.requires.1).1
+
+pub rounded_fields-returns-clause-fields : goal.rounded_fields-returns-clause-fields-goal
+rounded_fields-returns-clause-fields known = λ s.
+    rounded-tiny s known.args.exponent known.args.digits known.if-exponent-ge102.is known.requires.1
+
+pub widened_fields-returns-then-exponent-ne0-clause-fields : goal.widened_fields-returns-then-exponent-ne0-clause-fields-goal
+widened_fields-returns-then-exponent-ne0-clause-fields known = λ s.
+    let e = known.args.exponent in
+    let t = known.args.digits in
+    let n = (e + 112) * 8388608 + t * 8192 in
+    let place : n / 2 ^ 23 ≡ e + 112 = omega only known.requires.1 in
+    let digits : n % 2 ^ 23 ≡ t * 2 ^ 13 = omega only known.requires.1 in
+    ap₂ (λ (a b : ℕ). canonicalize (of_fields binary32 s a b)) place digits
+    ∙ widened-normal s e t (omega only known.if-exponent-ne0.is) (omega only (known.requires.0, known.if-exponent-eq31.is)) known.requires.1
+
+pub widened_fields-returns-clause-fields : goal.widened_fields-returns-clause-fields-goal
+widened_fields-returns-clause-fields known = λ s.
+    (widened-small s known.args.digits known.leading_fields.result known.requires.1 known.leading_fields.ensures.value).1
+    ∙ ap (λ (e : ℕ). specs.half_fields s e known.args.digits) (sym known.if-exponent-ne0.is)
+
+pub round-returns-then-exponent-eq255 : goal.round-returns-then-exponent-eq255-goal
+round-returns-then-exponent-eq255 known =
+    let b = known.to_bits-bits.result in
+    let s = leb (2 ^ 31) b in
+    let whole = ap specs.halved (read known.args.x b known.ranges.x.0 known.to_bits-bits.ensures.value) in
+    let top : specs.halved (of_fields binary32 s (b % 2 ^ 31 / 2 ^ 23) (b % 2 ^ 23)) ≡ specs.halved (of_fields binary32 s 255 known.digits.result) =
+      ap₂ (λ (e d : ℕ). specs.halved (of_fields binary32 s e d)) (sym known.exponent.is ∙ known.if-exponent-eq255.is) (sym known.digits.is) in
+    elim known.if-digits-eq0.branch [
+      | inl way ↦
+        ap specs.half (way.value-is ∙ ap (λ (v : ℕ). v + 31744) known.sign.is)
+        ∙ signed b 31744 known.to_bits-bits.range omega
+        ∙ sym (rounded-inf s)
+        ∙ ap (λ (d : ℕ). specs.halved (of_fields binary32 s 255 d)) (sym way.if-digits-eq0.is)
+        ∙ sym top ∙ whole
+      | inr way ↦
+        ap specs.half way.value-is
+        ∙ sym (rounded-nan s known.digits.result (omega only way.if-digits-eq0.is))
+        ∙ sym top ∙ whole
+    ]
+
+pub round-returns : goal.round-returns-goal
+round-returns known =
+    let b = known.to_bits-bits.result in
+    let s = leb (2 ^ 31) b in
+    ap (λ (h : ℕ). specs.half (h + known.rounded_fields.result)) known.sign.is
+    ∙ signed b known.rounded_fields.result known.to_bits-bits.range (omega only known.rounded_fields.ensures.small)
+    ∙ known.rounded_fields.ensures.fields s
+    ∙ ap₂ (λ (e d : ℕ). specs.halved (of_fields binary32 s e d)) known.exponent.is known.digits.is
+    ∙ ap specs.halved (read known.args.x b known.ranges.x.0 known.to_bits-bits.ensures.value)

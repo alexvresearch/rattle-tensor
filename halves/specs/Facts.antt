@@ -1,0 +1,327 @@
+-- One number written with different exponents is the same float, and 16-bit rounding of a
+-- 32-bit float is a division of its digits.
+
+from Prim.Native.Nat use compare, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleIeee.Arithmetic use closest
+from Rattle.halves.specs use Shifted, half, half_fields, halved, nearest_half, steps
+from RattleIeee.Bits use of_bits, of_fields, to_bits
+from RattleIeee.Float use Float, binary32, canonical_nan, canonicalize, down, fin, inf, nan, up
+from RattleIeee.Round use count_trailing_zeros, minus, odd, size
+from RattleSep.Proofs.Ieee.Bits use of_bits-to_bits
+from RattleSep.Proofs.Ieee.Class use fits
+from RattleSep.Proofs.Ieee.Digits use odd_after_zeros, size-le, size_exact, zeros_divide
+from RattleSep.Proofs.Ieee.Exact use HasValue, odd_of_shifted, odd_sign
+from RattleSep.Proofs.Ieee.Fits use down_pos
+from RattleSep.Proofs.Ieee.Kept use drop, kept
+from RattleSep.Proofs.Ieee.Nearest use closest_same, div_same, nearest-ge, nearest-le
+from RattleSep.Proofs.Ieee.Numbers use eqb-suc-zero, lt_of_pow-lt, pow-add, pow_mono, pow_pos
+from RattleTriples.Tests use T
+from native.Bool use eqb, eqb-eq-false_iff, leb, leb-eq-false_iff, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.Nat use div-eq_of_lt, eq-or-lt_of_le, mod-eq_of_lt, div-lt_iff_lt-mul, mul-le-mul_right, mul-lt-mul_of_pos_right, mul-pos
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Only the difference of two exponents matters.
+pub minus-same : (a b c d : ℕ) → a + d ≡ c + b → minus a b ≡ minus c d
+minus-same a b c d same = grind_qf (same)
+
+-- q * 2 ^ i with the exponent k is q with the exponent j, if j is larger by i.
+pub odd-same : (d e : ℕ) (s : Bool) (q i k l j m : ℕ)
+    → q < 2 ^ e
+    → q * 2 ^ i < 2 ^ d
+    → k + i + m ≡ j + l
+    → odd d s (q * 2 ^ i) k l ≡ odd e s q j m
+odd-same d e s zero i k l j m _ _ _ = ap (λ (v : ℕ). odd d s v k l) (let none : 0 * 2 ^ i ≡ 0 = omega in none)
+odd-same d e s (suc q) i k l j m few few-shifted level =
+    let t = count_trailing_zeros e (suc q) in
+    let n = suc q / 2 ^ t in
+    let whole : n * 2 ^ t ≡ suc q = zeros_divide e (suc q) in
+    let is_odd : n % 2 ≡ 1 = odd_after_zeros e (suc q) omega few in
+    let some : 1 ≤ n = omega only is_odd in
+    let t-short : t < e =
+      lt_of_pow-lt t e (omega only (whole, few, mul-le-mul_right (2 ^ t) some)) in
+    let sum : n * 2 ^ (t + i) ≡ suc q * 2 ^ i =
+      omega only (ap (n *◌) (pow-add 2 t i), ap (◌* 2 ^ i) whole) in
+    let i-short : t + i < d =
+      lt_of_pow-lt (t + i) d (omega only (sum, few-shifted, mul-le-mul_right (2 ^ (t + i)) some)) in
+    ap (λ (v : ℕ). odd d s v k l) (sym sum)
+    ∙ odd_of_shifted d s n (t + i) k l is_odd i-short
+    ∙ ap (fin s n) (minus-same (k + (t + i)) l (j + t) m (omega only level))
+    ∙ sym (odd_of_shifted e s n t j m is_odd t-short)
+    ∙ ap (λ (v : ℕ). odd e s v j m) whole
+
+-- Equal fractions round alike.
+pub same-drop : (p a b c d : ℕ) → 0 < b → 0 < d → a * d ≡ c * b → drop p a b ≡ drop p c d
+same-drop p a b c d b_pos d_pos same = ap (λ (w : ℕ). size w - p) (div_same a b c d b_pos d_pos same)
+
+pub same-kept : (p a b c d : ℕ) → 0 < b → 0 < d → a * d ≡ c * b → kept p a b ≡ kept p c d
+same-kept p a b c d b_pos d_pos same =
+    let k = drop p c d in
+    ap (λ (j : ℕ). closest a (b * 2 ^ j)) (same-drop p a b c d b_pos d_pos same)
+    ∙ closest_same a (b * 2 ^ k) c (d * 2 ^ k) (mul-pos b_pos (pow_pos k)) (mul-pos d_pos (pow_pos k))
+      (omega only (ap (◌* 2 ^ k) same))
+
+-- A finite float rounds as any fraction equal to it does.
+pub halved-value : (x : Float) (s : Bool) (a c : ℕ) → 0 < c → HasValue x s a c → halved x ≡ nearest_half s a c
+halved-value (nan _ _ _) _ _ _ _ never = absurd never
+halved-value (inf _) _ _ _ _ never = absurd never
+halved-value (fin t m e) s a c c_pos (sign, value) =
+    let level : m * up e * 2 ^ 24 * c ≡ a * 2 ^ 24 * down e = omega only (ap (◌* 2 ^ 24) value) in
+    ap (λ (it : Bool). nearest_half it (m * up e) (down e)) sign
+    ∙ ap₂ (steps s) (same-kept 11 _ _ _ _ (down_pos e) c_pos level) (same-drop 11 _ _ _ _ (down_pos e) c_pos level)
+
+-- M * 2 ^ j / 2 ^ 13 steps, with 24 digits in M: j digits are dropped and 11 kept.
+pub normal : (s : Bool) (m j a c : ℕ) → 2 ^ 23 ≤ m → m < 2 ^ 24 → 0 < c
+    → a * 2 ^ 24 * 2 ^ 13 ≡ m * 2 ^ j * c
+    → nearest_half s a c ≡ steps s (closest m (2 ^ 13)) j
+normal s m j a c large small c_pos level =
+    let n = m * 2 ^ j in
+    let shift : 2 ^ (10 + j) ≡ 1024 * 2 ^ j = pow-add 2 10 j in
+    let shift-2 : 2 ^ suc (10 + j) ≡ 2048 * 2 ^ j = ap (2 ^◌) (let next : suc (10 + j) ≡ 11 + j = omega in next) ∙ pow-add 2 11 j in
+    let j_pos = pow_pos j in
+    let least : 2 ^ (10 + j) ≤ n / 2 ^ 13 = omega only (shift, mul-le-mul_right (2 ^ j) large) in
+    let most : n / 2 ^ 13 < 2 ^ suc (10 + j) = omega only (shift-2, mul-lt-mul_of_pos_right small j_pos) in
+    let digits : drop 11 n (2 ^ 13) ≡ j = omega only (size_exact (n / 2 ^ 13) (10 + j) least most) in
+    ap₂ (steps s) (same-kept 11 _ _ _ _ c_pos omega level) (same-drop 11 _ _ _ _ c_pos omega level)
+    ∙ ap₂ (steps s)
+        (ap (λ (k : ℕ). closest n (2 ^ 13 * 2 ^ k)) digits
+          ∙ closest_same n (2 ^ 13 * 2 ^ j) m (2 ^ 13) (mul-pos omega j_pos) omega omega)
+        digits
+
+-- Fewer than 2 ^ 10 steps: no digit before the point is dropped.
+pub small : (s : Bool) (m u a c : ℕ) → m < 1024 * u → 0 < u → 0 < c
+    → a * 2 ^ 24 * u ≡ m * c
+    → nearest_half s a c ≡ steps s (closest m u) 0
+small s m u a c short u_pos c_pos level =
+    let few : m / u < 2 ^ 10 = (div-lt_iff_lt-mul u_pos).1 short in
+    let digits : drop 11 m u ≡ 0 = omega only (size-le (m / u) 10 few) in
+    ap₂ (steps s) (same-kept 11 _ _ _ _ c_pos u_pos level) (same-drop 11 _ _ _ _ c_pos u_pos level)
+    ∙ ap₂ (steps s) (ap (λ (k : ℕ). closest m (u * 2 ^ k)) digits ∙ ap (closest m) omega) digits
+
+choose-no : (b : Bool) (x y : Float) → b ≡ false → cond b x y ≡ y
+choose-no b x y fails = ap (λ (it : Bool). cond it x y) fails
+
+choose-yes : (b : Bool) (x y : Float) → b ≡ true → cond b x y ≡ x
+choose-yes b x y passes = ap (λ (it : Bool). cond it x y) passes
+
+-- What the packed fields say, one case at a time.
+fields-at : (s : Bool) (x t : ℕ) → suc x < 31 → half_fields s (suc x) t ≡ odd 11 s (1024 + t) x 24
+fields-at s x t finite = choose-no (eqb (suc x) 31) (cond (eqb t 0) (inf s) canonical_nan) (odd 11 s (1024 + t) x 24) ((eqb-eq-false_iff (suc x) 31).1 (λ same. omega only (same, finite)))
+
+steps-in : (s : Bool) (q j : ℕ) → q * 2 ^ j < 2 ^ 40 → steps s q j ≡ odd 12 s q j 24
+steps-in s q j below = choose-yes (ltb (q * 2 ^ j) (2 ^ 40)) (odd 12 s q j 24) (inf s) ((ltb-eq-true_iff _ _).1 below)
+
+pub steps-out : (s : Bool) (q j : ℕ) → 2 ^ 40 ≤ q * 2 ^ j → steps s q j ≡ inf s
+steps-out s q j above = choose-no (ltb (q * 2 ^ j) (2 ^ 40)) (odd 12 s q j 24) (inf s) ((ltb-eq-false_iff _ _).1 above)
+
+-- Carrying from the digits into the exponent's field is still the right number.
+pub packed : (s : Bool) (q j : ℕ) → q ≤ 2048 → j ≤ 29 → ((1024 ≤ q) ⊎ (j ≡ 0))
+    → half_fields s ((j * 1024 + q) / 1024) ((j * 1024 + q) % 1024) ≡ steps s q j
+packed s q j small-q small-j place =
+    let power : 2 ^ j ≤ 2 ^ 29 = pow_mono small-j in
+    let j_pos = pow_pos j in
+    elim (split q) [
+      | inl low ↦
+        let none : j ≡ 0 = (elim place [ | inl big ↦ absurd (omega only (low, big)) | inr it ↦ it ]) in
+        ap₂ (half_fields s) (let it : (j * 1024 + q) / 1024 ≡ 0 = omega only (none, low) in it) (let it : (j * 1024 + q) % 1024 ≡ q = omega only (none, low) in it)
+        ∙ ap (λ (v : ℕ). odd 11 s v 0 24) (let it : q ≡ q * 2 ^ 0 = omega in it)
+        ∙ odd-same 11 12 s q 0 0 24 0 24 (omega only low) (omega only low) omega
+        ∙ sym (steps-in s q 0 (omega only low))
+        ∙ ap (steps s q) (sym none)
+      | inr (inl (enough, short)) ↦
+        let below : q * 2 ^ j < 2 ^ 40 = omega only (mul-lt-mul_of_pos_right short j_pos, power) in
+        ap₂ (half_fields s) (let it : (j * 1024 + q) / 1024 ≡ suc j = omega only (enough, short) in it) (let it : (j * 1024 + q) % 1024 ≡ q - 1024 = omega only (enough, short) in it)
+        ∙ fields-at s j (q - 1024) (omega only small-j)
+        ∙ ap (λ (v : ℕ). odd 11 s v j 24) (let it : 1024 + (q - 1024) ≡ q * 2 ^ 0 = omega only enough in it)
+        ∙ odd-same 11 12 s q 0 j 24 j 24 (omega only short) (omega only short) omega
+        ∙ sym (steps-in s q j below)
+      | inr (inr full) ↦
+        ap₂ (half_fields s) (let it : (j * 1024 + q) / 1024 ≡ suc (suc j) = omega only (full, small-q) in it) (let it : (j * 1024 + q) % 1024 ≡ 0 = omega only (full, small-q) in it)
+        ∙ carried full (eq-or-lt_of_le small-j)
+    ]
+  where
+    split : (q : ℕ) → (q < 1024) ⊎ (((1024 ≤ q) × (q < 2048)) ⊎ (2048 ≤ q))
+    split q = omega
+
+    carried : 2048 ≤ q → (j ≡ 29) ⊎ (j < 29) → half_fields s (suc (suc j)) 0 ≡ steps s q j
+    carried full (inl last) =
+      let whole : q ≡ 2048 = omega only (full, small-q) in
+      ap (λ (v : ℕ). half_fields s (suc (suc v)) 0) last
+      ∙ sym (steps-out s 2048 29 omega)
+      ∙ ap₂ (steps s) (sym whole) (sym last)
+    carried full (inr before) =
+      let whole : q ≡ 2048 = omega only (full, small-q) in
+      let power-2 : 2 ^ j ≤ 2 ^ 28 = pow_mono {i = j} {j = 28} (omega only before) in
+      let below : 2048 * 2 ^ j < 2 ^ 40 = omega only power-2 in
+      fields-at s (suc j) 0 (omega only before)
+      ∙ sym (odd-same 12 11 s 1024 1 j 24 (suc j) 24 omega omega omega)
+      ∙ sym (steps-in s 2048 j below)
+      ∙ ap (λ (v : ℕ). steps s v j) (sym whole)
+
+-- The digits of a 32-bit float that isn't infinite or a NaN.
+wide-value : (s : Bool) (x d : ℕ) → suc x < 255 → HasValue (of_fields binary32 s (suc x) d) s ((2 ^ 23 + d) * 2 ^ x) (2 ^ 149)
+wide-value s x d finite =
+    subst (λ v. HasValue v s ((2 ^ 23 + d) * 2 ^ x) (2 ^ 149))
+      (sym (choose-no (eqb (suc x) 255) (cond (eqb d 0) (inf s) (nan s (leb (2 ^ 22) d) (d % 2 ^ 22))) (odd 24 s (2 ^ 23 + d) x 149) ((eqb-eq-false_iff (suc x) 255).1 (λ same. omega only (same, finite)))))
+      (odd_sign 24 s (2 ^ 23 + d) x 149)
+
+-- From 2 ^ -14 on: the exponent goes over and 13 digits are rounded away.
+pub round-normal : (s : Bool) (j d : ℕ) → j < 142 → d < 2 ^ 23
+    → halved (of_fields binary32 s (suc (112 + j)) d) ≡ steps s (closest (2 ^ 23 + d) (2 ^ 13)) j
+round-normal s j d finite short =
+    let split : 2 ^ (112 + j) ≡ 2 ^ 112 * 2 ^ j = pow-add 2 112 j in
+    halved-value _ s ((2 ^ 23 + d) * 2 ^ (112 + j)) (2 ^ 149) (pow_pos 149) (wide-value s (112 + j) d (omega only finite))
+    ∙ normal s (2 ^ 23 + d) j ((2 ^ 23 + d) * 2 ^ (112 + j)) (2 ^ 149) omega (omega only short) (pow_pos 149)
+        (omega only (ap ((2 ^ 23 + d) *◌) split))
+
+-- Below it: the digits are shifted down to steps of 2 ^ -24.
+pub round-small : (s : Bool) (x k d : ℕ) → x + k ≡ 125 → 14 ≤ k → d < 2 ^ 23
+    → halved (of_fields binary32 s (suc x) d) ≡ steps s (closest (2 ^ 23 + d) (2 ^ k)) 0
+round-small s x k d level enough short =
+    let sum : 2 ^ x * 2 ^ k ≡ 2 ^ 125 = sym (pow-add 2 x k) ∙ ap (2 ^◌) level in
+    let large : 2 ^ 14 ≤ 2 ^ k = pow_mono enough in
+    halved-value _ s ((2 ^ 23 + d) * 2 ^ x) (2 ^ 149) (pow_pos 149) (wide-value s x d (omega only (level, enough)))
+    ∙ small s (2 ^ 23 + d) (2 ^ k) ((2 ^ 23 + d) * 2 ^ x) (2 ^ 149) (omega only (large, short)) (pow_pos k) (pow_pos 149)
+        (omega only (ap ((2 ^ 23 + d) *◌) sum))
+
+-- Below half a step it is zero.
+pub closest-none : (m u : ℕ) → m * 2 < u → closest m u ≡ 0
+closest-none m u below = grind_qf only (below, (let it : m / u ≡ 0 = div-eq_of_lt (omega only below) in it), (let it : m % u ≡ m = mod-eq_of_lt (omega only below) in it))
+
+pub round-zero : (s : Bool) (d : ℕ) → d < 2 ^ 23 → halved (of_fields binary32 s 0 d) ≡ steps s 0 0
+round-zero s d short =
+    halved-value _ s (d * 2 ^ 0) (2 ^ 149) (pow_pos 149) (odd_sign 24 s d 0 149)
+    ∙ small s d (2 ^ 125) (d * 2 ^ 0) (2 ^ 149) (omega only short) (pow_pos 125) (pow_pos 149) omega
+    ∙ ap (λ (v : ℕ). steps s v 0) (closest-none d (2 ^ 125) (omega only short))
+
+-- What `rounded_fields` gives in each range.
+pub rounded-huge : (s : Bool) (e d : ℕ) → 143 ≤ e → e < 255 → d < 2 ^ 23
+    → half_fields s 31 0 ≡ halved (of_fields binary32 s e d)
+rounded-huge s e d huge finite short =
+    let j = e - 113 in
+    let same : e ≡ suc (112 + j) = omega only huge in
+    let q = closest (2 ^ 23 + d) (2 ^ 13) in
+    let least : 1024 ≤ q = omega only (nearest-ge ((2 ^ 23 + d) / 2 ^ 13) (compare ((2 ^ 23 + d) % 2 ^ 13 * 2) (2 ^ 13))) in
+    let power : 2 ^ 30 ≤ 2 ^ j = pow_mono {i = 30} {j = j} (omega only huge) in
+    let above : 2 ^ 40 ≤ q * 2 ^ j = omega only (power, mul-le-mul_right (2 ^ j) least) in
+    sym (ap (λ (v : ℕ). halved (of_fields binary32 s v d)) same
+      ∙ round-normal s j d (omega only (huge, finite)) short
+      ∙ steps-out s q j above)
+
+pub rounded-normal : (s : Bool) (e d : ℕ) → 113 ≤ e → e < 143 → d < 2 ^ 23
+    → let n = (e - 113) * 1024 + closest (2 ^ 23 + d) (2 ^ 13) in
+      (n ≤ 31744) × (half_fields s (n / 1024) (n % 1024) ≡ halved (of_fields binary32 s e d))
+rounded-normal s e d enough finite short =
+    let j = e - 113 in
+    let same : e ≡ suc (112 + j) = omega only enough in
+    let q = closest (2 ^ 23 + d) (2 ^ 13) in
+    let order = compare ((2 ^ 23 + d) % 2 ^ 13 * 2) (2 ^ 13) in
+    let least : 1024 ≤ q = omega only (nearest-ge ((2 ^ 23 + d) / 2 ^ 13) order) in
+    let most : q ≤ 2048 = omega only (nearest-le ((2 ^ 23 + d) / 2 ^ 13) order, short) in
+    (omega only (enough, finite, most),
+      packed s q j most (omega only (enough, finite)) (inl least)
+      ∙ sym (ap (λ (v : ℕ). halved (of_fields binary32 s v d)) same ∙ round-normal s j d (omega only (enough, finite)) short))
+
+pub rounded-small : (s : Bool) (e d : ℕ) → 102 ≤ e → e < 113 → d < 2 ^ 23
+    → let n = closest (2 ^ 23 + d) (2 ^ (126 - e)) in
+      (n ≤ 31744) × (half_fields s (n / 1024) (n % 1024) ≡ halved (of_fields binary32 s e d))
+rounded-small s e d enough finite short =
+    let k = 126 - e in
+    let same : e ≡ suc (e - 1) = omega only enough in
+    let q = closest (2 ^ 23 + d) (2 ^ k) in
+    let large : 2 ^ 14 ≤ 2 ^ k = pow_mono {i = 14} {j = k} (omega only (enough, finite)) in
+    let whole : (2 ^ 23 + d) / 2 ^ k < 1024 = (div-lt_iff_lt-mul (pow_pos k)).1 (omega only (large, short)) in
+    let most : q ≤ 1024 = omega only (nearest-le ((2 ^ 23 + d) / 2 ^ k) (compare ((2 ^ 23 + d) % 2 ^ k * 2) (2 ^ k)), whole) in
+    (omega only most,
+      ap (λ (v : ℕ). half_fields s (v / 1024) (v % 1024)) (let it : q ≡ 0 * 1024 + q = omega in it)
+      ∙ packed s q 0 (omega only most) omega (inr refl)
+      ∙ sym (ap (λ (v : ℕ). halved (of_fields binary32 s v d)) same ∙ round-small s (e - 1) k d (omega only (enough, finite)) (omega only (enough, finite)) short))
+
+pub rounded-tiny : (s : Bool) (e d : ℕ) → e < 102 → d < 2 ^ 23
+    → half_fields s 0 0 ≡ halved (of_fields binary32 s e d)
+rounded-tiny s zero d tiny short = sym (round-zero s d short)
+rounded-tiny s (suc x) d tiny short =
+    let k = 125 - x in
+    let large : 2 ^ 25 ≤ 2 ^ k = pow_mono {i = 25} {j = k} (omega only tiny) in
+    sym (round-small s x k d (omega only tiny) (omega only tiny) short
+      ∙ ap (λ (v : ℕ). steps s v 0) (closest-none (2 ^ 23 + d) (2 ^ k) (omega only (large, short))))
+
+-- A float made of digits is already in the canonical form.
+canonical-odd : (d : ℕ) (s : Bool) (q k l : ℕ) → canonicalize (odd d s q k l) ≡ odd d s q k l
+canonical-odd d s zero k l = refl
+canonical-odd d s (suc q) k l = refl
+
+wide-fields : (s : Bool) (x d : ℕ) → suc x < 255 → of_fields binary32 s (suc x) d ≡ odd 24 s (2 ^ 23 + d) x 149
+wide-fields s x d finite =
+    choose-no (eqb (suc x) 255) (cond (eqb d 0) (inf s) (nan s (leb (2 ^ 22) d) (d % 2 ^ 22))) (odd 24 s (2 ^ 23 + d) x 149)
+      ((eqb-eq-false_iff (suc x) 255).1 (λ same. omega only (same, finite)))
+
+-- What `widened_fields` gives in each range.
+pub widened-normal : (s : Bool) (e t : ℕ) → 1 ≤ e → e < 31 → t < 1024
+    → canonicalize (of_fields binary32 s (e + 112) (t * 2 ^ 13)) ≡ half_fields s e t
+widened-normal s zero t some finite short = absurd (omega only some)
+widened-normal s (suc j) t some finite short =
+    ap (λ (v : ℕ). canonicalize (of_fields binary32 s v (t * 2 ^ 13))) (let it : suc j + 112 ≡ suc (j + 112) = omega in it)
+    ∙ ap canonicalize (wide-fields s (j + 112) (t * 2 ^ 13) (omega only finite))
+    ∙ canonical-odd 24 s (2 ^ 23 + t * 2 ^ 13) (j + 112) 149
+    ∙ ap (λ (v : ℕ). odd 24 s v (j + 112) 149) (let it : 2 ^ 23 + t * 2 ^ 13 ≡ (1024 + t) * 2 ^ 13 = omega in it)
+    ∙ odd-same 24 11 s (1024 + t) 13 (j + 112) 149 j 24 (omega only short) (omega only short) omega
+    ∙ sym (fields-at s j t finite)
+
+pub widened-small : (s : Bool) (t n : ℕ) → t < 1024 → Shifted t n
+    → (n < 2 ^ 31) × (canonicalize (of_fields binary32 s (n / 2 ^ 23) (n % 2 ^ 23)) ≡ half_fields s 0 t)
+widened-small s t n short (i, few, least, most, is) =
+    let digits = (t * 2 ^ i - 1024) * 2 ^ 13 in
+    let split : t * 2 ^ (i + 13) ≡ t * 2 ^ i * 2 ^ 13 = omega only (ap (t *◌) (pow-add 2 i 13)) in
+    (omega only (is, few, least, most),
+      ap₂ (λ (a b : ℕ). canonicalize (of_fields binary32 s a b))
+        (let it : n / 2 ^ 23 ≡ suc (112 - i) = omega only (is, few, least, most) in it)
+        (let it : n % 2 ^ 23 ≡ digits = omega only (is, few, least, most) in it)
+      ∙ ap canonicalize (wide-fields s (112 - i) digits (omega only few))
+      ∙ canonical-odd 24 s (2 ^ 23 + digits) (112 - i) 149
+      ∙ ap (λ (v : ℕ). odd 24 s v (112 - i) 149) (let it : 2 ^ 23 + digits ≡ t * 2 ^ (i + 13) = omega only (split, least) in it)
+      ∙ odd-same 24 11 s t (i + 13) (112 - i) 149 0 24 (omega only short) (omega only (split, most)) (omega only few))
+
+-- An infinity stays one, and a NaN stays a NaN.
+wide-nan : (s : Bool) (n : ℕ) → of_fields binary32 s 255 (suc n) ≡ nan s (leb (2 ^ 22) (suc n)) (suc n % 2 ^ 22)
+wide-nan s n = choose-no (eqb (suc n) 0) (inf s) (nan s (leb (2 ^ 22) (suc n)) (suc n % 2 ^ 22)) (eqb-suc-zero n)
+
+half-nan : (s : Bool) (t : ℕ) → half_fields s 31 (suc t) ≡ canonical_nan
+half-nan s t = choose-no (eqb (suc t) 0) (inf s) canonical_nan (eqb-suc-zero t)
+
+pub widened-top : (s : Bool) (t : ℕ) → canonicalize (of_fields binary32 s 255 (t * 2 ^ 13)) ≡ half_fields s 31 t
+widened-top s zero = refl
+widened-top s (suc t) =
+    ap (λ (v : ℕ). canonicalize (of_fields binary32 s 255 v)) (let it : suc t * 2 ^ 13 ≡ suc (t * 2 ^ 13 + 8191) = omega in it)
+    ∙ ap canonicalize (wide-nan s (t * 2 ^ 13 + 8191))
+    ∙ sym (half-nan s t)
+
+pub rounded-inf : (s : Bool) → halved (of_fields binary32 s 255 0) ≡ half_fields s 31 0
+rounded-inf s = refl
+
+pub rounded-nan : (s : Bool) (d : ℕ) → 1 ≤ d → halved (of_fields binary32 s 255 d) ≡ canonical_nan
+rounded-nan s zero some = absurd (omega only some)
+rounded-nan s (suc d) some = ap halved (wide-nan s d)
+
+-- The sign goes from the top of 32 bits to the top of 16.
+pub signed : (b m : ℕ) → b < 2 ^ 32 → m < 32768 → half (b / 2 ^ 31 * 32768 + m) ≡ half_fields (leb (2 ^ 31) b) (m / 1024) (m % 1024)
+signed b m word short =
+    let r = b / 2 ^ 31 * 32768 + m in
+    let place : r % 32768 / 1024 ≡ m / 1024 = omega only short in
+    let digits : r % 1024 ≡ m % 1024 = omega in
+    ap (λ (s : Bool). half_fields s (r % 32768 / 1024) (r % 1024)) sign ∙ ap₂ (half_fields (leb (2 ^ 31) b)) place digits
+  where
+    cases : (b < 2 ^ 31) ⊎ (2 ^ 31 ≤ b)
+    cases = omega
+
+    sign : leb 32768 (b / 2 ^ 31 * 32768 + m) ≡ leb (2 ^ 31) b
+    sign = elim cases [
+      | inl low ↦ (leb-eq-false_iff _ _).1 (omega only (low, short)) ∙ sym ((leb-eq-false_iff _ _).1 (omega only low))
+      | inr high ↦ (leb-eq-true_iff _ _).1 (omega only (high, word)) ∙ sym ((leb-eq-true_iff _ _).1 high)
+    ]
+
+-- A 32-bit float is what its bits say.
+pub read : (x : Float) (b : ℕ) → T (fits binary32 x) → b ≡ to_bits binary32 x
+    → of_fields binary32 (leb (2 ^ 31) b) (b % 2 ^ 31 / 2 ^ 23) (b % 2 ^ 23) ≡ x
+read x b held is = ap (of_bits binary32) is ∙ of_bits-to_bits binary32 x held

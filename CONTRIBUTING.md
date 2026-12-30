@@ -17,8 +17,8 @@ set [`RATTLE_SOURCE`](docs/install.md#use-a-compiler-that-you-built).
 Write new code in plain Rattle and add its contract in the same change. Put
 an explicit expected result in the crate's `tests/main.rt`.
 
-The crates `single_kernels`, `single_stretching`, `single_workers` and `singles` are the 32-bit
-versions of `kernels`, `stretching`, `workers` and `tensors`. Carry a fix in one over to the other.
+The crates `single_kernels`, `single_stretching`, `single_workers`, `singles` and
+`single_optimizers` are the 32-bit versions of `kernels`, `stretching`, `workers`, `tensors` and `optimizers`. Carry a fix in one over to the other.
 
 ## Proof coverage
 
@@ -26,8 +26,8 @@ versions of `kernels`, `stretching`, `workers` and `tensors`. Carry a fix in one
 The optional [Threads adapter](tiles/README.md#check-the-proofs) has its own
 target. Its contracts cover row partitioning and ordered products on return.
 When a call meets a function's requirements, the library is proved to stay
-inside its slices, not to overflow an integer and not to panic. `shapes`,
-`kernels`, `slopes` and `stretching` use `#![total]`, so they are also proved to
+inside its slices, not to overflow an integer and not to panic. The crates with
+`#![total]` at the top, such as `shapes`, `kernels` and `halves`, are also proved to
 finish. The proofs of `solving` rest on the contracts of the linear algebra library,
 and `./run prove` checks those as well.
 
@@ -40,6 +40,9 @@ and `./run prove` checks those as well.
 | `Single::from_tensor`, `from_finite`, `to_tensor` | The shape is kept. Going to 32 bits rounds each cell once, to the nearest and then to the even one. `from_finite` fails exactly when a rounded cell is infinite or NaN. Going to 64 bits keeps every number. |
 | The other methods of `Single` | The same contracts as for `Tensor`, with each step rounded to 32 bits. |
 | `Array`, `supports` | Two types that differ give `Error::Mismatch`, and a result has the type of its inputs. A refused array leaves the tape as it was. `supports` is the table in the [API](API.md#32-bit-floats-main). |
+| `Half::from_single`, `to_single`, `Half::matmul` | The [16-bit format](halves/specs/Lib.antt) is defined with 11 digits and exponents up to 15. Rounding gives its nearest float, or the even one of two, for every 32-bit float. Going back keeps every number. A product is that of the 32-bit cells, with each step in 32 bits. |
+| `Scaler::enlarge`, `restore` | One product or quotient in 32 bits for each cell. For finite cells the quotient is [exact](mixed/specs/Exact.antt). `restore` gives `None` exactly when a cell is infinite or NaN. |
+| `Scaler::step` | A step of Adam along the gradient over the scale. If a cell is infinite or NaN, the weights and moments are unchanged and the scale halves. After an error nothing has changed. |
 | `Tape::broadcast_to` | Record a copy at the requested shape. During the reverse walk, `sum_to` reduces the incoming change to the original shape, skipping constant inputs. |
 | `matmul_broadcast_on_tape` | The tape records an expansion of each input to the common batch axes and then a matched product. The reverse walk multiplies by the transposed matrices before reducing each change. |
 | `matmul_broadcast` | Only the leading axes broadcast. Both stacks repeat their source cells at the broadcast indices, then `matmul_each` gives the ordered products. The output and both expanded counts are checked before copying. |

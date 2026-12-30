@@ -1,0 +1,75 @@
+-- Dividing a 16-bit float by the scale loses nothing: the quotient fits in 32 bits.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.halves.specs use half, half_fields
+from Rattle.mixed.specs use scale
+from RattleIeee.Arithmetic use div, unlike
+from RattleIeee.Float use Float, binary32, canonical_nan, down, fin, inf, nan, up
+from RattleIeee.Round use odd
+from RattleIntegers.Integer use pos
+from RattleSep.Proofs.Ieee.Exact use HasValue, odd_sign, round_exact
+from RattleSep.Proofs.Ieee.Fits use down_pos
+from RattleSep.Proofs.Ieee.Numbers use pow-add, pow_mono, pow_pos
+from native.Bool use eqb, eqb-eq-false_iff, leb
+from native.Nat use mod-lt, mul-le-mul_right, mul-pos
+from std.Bool use Bool, cond, false, false≢true, not, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A finite 16-bit float is at most 11 digits, moved up by at most 29 places from 2 ^ -24.
+abbrev Digits : Float → Bool → Type 0
+Digits x s = (q : ℕ) × (j : ℕ) × (q < 2048) × (j ≤ 29) × HasValue x s (q * 2 ^ j) (2 ^ 24)
+
+digits : (s : Bool) (x t : ℕ) → x < 32 → t < 1024 → is_finite (half_fields s x t) ≡ true → Digits (half_fields s x t) s
+digits s zero t _ short _ = (t, 0, omega only short, omega, odd_sign 11 s t 0 24)
+digits s (suc x) t small short finite = by-top (eqb (suc x) 31) (λ is. top is) refl
+  where
+    never : (b : Bool) → is_finite (cond b (inf s) canonical_nan) ≡ true → ⊥
+    never true is = false≢true is
+    never false is = false≢true is
+    top : eqb (suc x) 31 ≡ true → ⊥
+    top is = never (eqb t 0) (sym (ap (λ (it : Bool). is_finite (cond it (cond (eqb t 0) (inf s) canonical_nan) (odd 11 s (1024 + t) x 24))) is) ∙ finite)
+    by-top : (b : Bool) → (eqb (suc x) 31 ≡ true → ⊥) → eqb (suc x) 31 ≡ b → Digits (half_fields s (suc x) t) s
+    by-top true not_top is = absurd (not_top is)
+    by-top false not_top is =
+      let other : ¬ (suc x ≡ 31) = (eqb-eq-false_iff (suc x) 31).0 is in
+      (1024 + t, x, omega only short, omega only (small, other),
+        subst (λ v. HasValue v s ((1024 + t) * 2 ^ x) (2 ^ 24))
+          (sym (ap (λ (it : Bool). cond it (cond (eqb t 0) (inf s) canonical_nan) (odd 11 s (1024 + t) x 24)) is))
+          (odd_sign 11 s (1024 + t) x 24))
+
+-- The quotient has the same sign, and its magnitude is a / (c * 2 ^ p).
+quotient : (x : Float) (s : Bool) (p : ℕ) → p ≤ 125 → Digits x s
+    → (a : ℕ) × (c : ℕ) × (0 < c) × HasValue x s a c × HasValue (div binary32 x (fin false 1 (pos p))) s a (c * 2 ^ p)
+quotient (nan _ _ _) _ _ _ (_, _, _, _, never) = absurd never
+quotient (inf _) _ _ _ (_, _, _, _, never) = absurd never
+quotient (fin t m e) s p small (q, j, few, low, (sign, value)) =
+    let k = 125 - p in
+    let den = 1 * 2 ^ p * down e in
+    let both : 2 ^ k * 2 ^ p ≡ 2 ^ 125 = sym (pow-add 2 k p) ∙ ap (2 ^◌) (let it : k + p ≡ 125 = omega only small in it) in
+    let split : 2 ^ (j + k) ≡ 2 ^ j * 2 ^ k = pow-add 2 j k in
+    let high : 2 ^ (j + k) ≤ 2 ^ 154 = pow_mono {i = j + k} {j = 154} (omega only (low, small)) in
+    let exact : m * up e * 1 * 2 ^ 149 ≡ q * 2 ^ (j + k) * den =
+      omega only (ap (◌* 2 ^ 125) value, ap (λ (v : ℕ). q * v * 2 ^ p * down e) split, ap (λ (v : ℕ). q * 2 ^ j * v * down e) both) in
+    let done = round_exact binary32 (unlike t false) (m * up e * 1) den q (j + k) (mul-pos (omega only (pow_pos p)) (down_pos e))
+      (omega only few) (omega only (high, mul-le-mul_right (2 ^ (j + k)) few)) exact in
+    (m * up e, down e, down_pos e, (sign, refl), moved _ (same-sign t ∙ sign) done)
+  where
+    same-sign : (t : Bool) → unlike t false ≡ t
+    same-sign true = refl
+    same-sign false = refl
+    moved : (y : Float) → unlike t false ≡ s → HasValue y (unlike t false) (m * up e * 1) (1 * 2 ^ p * down e)
+      → HasValue y s (m * up e) (down e * 2 ^ p)
+    moved (nan _ _ _) _ never = never
+    moved (inf _) _ never = never
+    moved (fin u n d) is (sign, value) = (sign ∙ is, omega only value)
+
+pub exact : (b power : ℕ) → is_finite (half b) ≡ true
+    → (s : Bool) × (a : ℕ) × (c : ℕ) × (0 < c) × HasValue (half b) s a c
+      × HasValue (div binary32 (half b) (scale power)) s a (c * 2 ^ min power 125)
+exact b power finite =
+    let (a, c, some, before, after) =
+      quotient (half b) (leb 32768 b) (min power 125) omega
+        (digits (leb 32768 b) (b % 32768 / 1024) (b % 1024) omega omega finite) in
+    (leb 32768 b, a, c, some, before, after)

@@ -1,0 +1,24 @@
+//! Fit a line with 16-bit data and gradients, and 32-bit weights.
+use tensor::{Binary, Error, Half, Scaler, Single, SingleAdam};
+
+fn main() -> Result<(), Error> {
+    let x = Single::new(vec![4, 2], vec![0.0, 1.0, 1.0, 1.0, 2.0, 1.0, 3.0, 1.0])?;
+    let y = Single::new(vec![4, 1], vec![1.0, 3.0, 5.0, 7.0])?;
+    let (rows, turned) = (Half::from_single(&x), Half::from_single(&x.swap_axes(0, 1)?));
+
+    let mut weights = Single::new(vec![2, 1], vec![0.0, 0.0])?;
+    let mut adam = SingleAdam::new(&weights, 0.05);
+    let mut scaler = Scaler::new(16, 200);
+    let mut skipped = 0;
+    for _ in 0..600 {
+        // Products of 16-bit cells add up in 32 bits.
+        let guess = rows.matmul(&Half::from_single(&weights), 1)?;
+        let off = scaler.enlarge(&guess.combine(Binary::Sub, &y)?);
+        let gradient = Half::from_single(&turned.matmul(&off, 1)?);
+        // Too large for 16 bits? The step is skipped and the scale halves.
+        if !scaler.step(&mut adam, &mut weights, &gradient, 1)? { skipped += 1; }
+    }
+    println!("slope {:.2}, start {:.2}", weights.data()[0], weights.data()[1]);
+    println!("skipped {} steps, scale {}", skipped, scaler.scale());
+    Ok(())
+}

@@ -18,6 +18,9 @@ tapes gradients,kernels,shapes,slopes,solving,stretching,tensors,workers
 saves shapes,tensors
 optimizers kernels,saves,shapes,stretching,tensors,workers
 arrays kernels,single_kernels,singles,tapes,tensors
+halves single_kernels
+single_optimizers kernels,single_kernels,single_workers,tensors,singles
+mixed halves,single_kernels,single_optimizers,singles,tensors
 layers gradients,kernels,optimizers,saves,shapes,slopes,stretching,tapes,tensors,workers
 exports kernels,saves,shapes,tapes,tensors
 training exports,kernels,layers,saves,shapes,tapes,tensors

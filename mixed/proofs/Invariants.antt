@@ -1,0 +1,57 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.mixed.crate.given {𝓁} as goal
+use Rattle.halves.specs as halves
+use Rattle.mixed.specs as specs
+use Rattle.single_kernels.specs as kernel_specs
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from RattleIeee.Arithmetic use div, mul
+from RattleIeee.Float use binary32
+from native.List use length
+from std.Bool use true
+from std.Path use ◌≡◌
+
+abbrev pub impl-Half-from_single : goal.impl-Half-from_single-given {0}
+impl-Half-from_single = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.cells.now;
+    long : length now.values ≡ now.i;
+    each : (k : ℕ) → k < now.i → halves.half (specs.word now.values k) ≡ halves.halved (kernel_specs.item now.cells.now k);
+  };
+}
+
+abbrev pub impl-Half-to_single : goal.impl-Half-to_single-given {0}
+impl-Half-to_single = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.self.now.values;
+    long : length now.values ≡ now.i;
+    each : (k : ℕ) → k < now.i → kernel_specs.number (kernel_specs.item now.values k) ≡ halves.half (specs.word now.self.now.values k);
+  };
+}
+
+abbrev pub impl-Scaler-enlarge : goal.impl-Scaler-enlarge-given {0}
+impl-Scaler-enlarge = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.cells.now;
+    long : length now.values ≡ now.i;
+    each : (k : ℕ) → k < now.i → halves.half (specs.word now.values k)
+      ≡ halves.halved (mul binary32 (kernel_specs.number (kernel_specs.item now.cells.now k)) (kernel_specs.number now.scale));
+  };
+}
+
+abbrev pub all_finite : goal.all_finite-given {0}
+all_finite = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.cells.now;
+    finite : (k : ℕ) → k < now.i → is_finite (halves.half (specs.word now.cells.now k)) ≡ true;
+  };
+}
+
+abbrev pub divide : goal.divide-given {0}
+divide = record {
+  loop-i = λ now. record {
+    inside : now.i ≤ length now.out.old;
+    over : kernel_specs.Over (λ k. div binary32 (halves.half (specs.word now.from.now k)) (kernel_specs.number now.scale)) now.args.out.old now.i now.out.old;
+  };
+}

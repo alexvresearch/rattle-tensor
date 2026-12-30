@@ -1,0 +1,104 @@
+//! Prints 16-bit products, scaled gradients and a whole training run for `oracle.py`,
+//! which works out every step again with fractions.
+
+use mixed::{Half, Scaler};
+use single_optimizers::Adam;
+use singles::Single;
+use tensors::Error;
+
+fn next(word: &mut u32) -> u32 {
+    *word ^= *word << 13;
+    *word ^= *word >> 17;
+    *word ^= *word << 5;
+    *word
+}
+
+/// A number with a random size between 2^-low and 2^(span - low).
+fn number(word: &mut u32, low: u32, span: u32) -> f32 {
+    let sign = next(word) % 2 * 2147483648;
+    let exponent = 127 - low + next(word) % span;
+    f32::from_bits(sign + exponent * 8388608 + next(word) % 8388608)
+}
+
+fn single(shape: Vec<usize>, word: &mut u32, low: u32, span: u32) -> Single {
+    let mut count = 1usize;
+    for size in shape.iter() { count *= *size; }
+    let mut values = Vec::new();
+    for _ in 0..count { values.push(number(word, low, span)); }
+    Single::new(shape, values).unwrap()
+}
+
+fn show(name: &str, cells: &[f32]) {
+    print!("{}", name);
+    for cell in cells { print!(" {}", cell.to_bits()); }
+    println!();
+}
+
+fn show_half(name: &str, cells: &[u16]) {
+    print!("{}", name);
+    for cell in cells { print!(" {}", cell); }
+    println!();
+}
+
+fn main() {
+    let mut word = 0x9e3779b9u32;
+    for power in 0..130u32 {
+        println!("scale {} {}", power, Scaler::new(power, 1).scale().to_bits());
+    }
+    for (rows, inner, cols) in [(1usize, 1usize, 1usize), (2, 3, 4), (5, 7, 25), (9, 17, 49), (3, 40, 2), (0, 3, 2), (2, 0, 3)] {
+        let left = Half::from_single(&single(vec![rows, inner], &mut word, 10, 18));
+        let right = Half::from_single(&single(vec![inner, cols], &mut word, 10, 18));
+        println!("matmul {} {} {}", rows, inner, cols);
+        show_half("left", left.bits());
+        show_half("right", right.bits());
+        for threads in [1usize, 3] {
+            show("product", left.matmul(&right, threads).unwrap().data());
+        }
+        assert_eq!(left.matmul(&left, 1).is_ok(), rows == inner);
+    }
+    // Gradients that fit at several scales, down to those that vanish, and then
+    // some that are too large.
+    for (power, more) in [(0u32, 0u32), (1, 0), (8, 0), (16, 0), (40, 0), (80, 0), (99, 0), (125, 0), (200, 0), (0, 4), (16, 9), (125, 4)] {
+        let used = if power < 125 { power } else { 125 };
+        let low = if used < 99 { used + 27 } else { 126 };
+        let from = single(vec![4, 50], &mut word, low, low + 15 - used + more);
+        let mut scaler = Scaler::new(power, 2);
+        let large = scaler.enlarge(&from);
+        println!("enlarge {}", power);
+        show("from", from.data());
+        show_half("large", large.bits());
+        match scaler.restore(&large).unwrap() {
+            Some(back) => {
+                assert_eq!(back.shape(), &[4, 50][..]);
+                show("back", back.data());
+            }
+            None => println!("back none"),
+        }
+        println!("after {}", scaler.scale().to_bits());
+    }
+    // Train with a gradient that is sometimes too large, infinite or NaN.
+    let mut weights = single(vec![3, 5], &mut word, 4, 5);
+    let mut adam = Adam::new(&weights, 0.01);
+    let mut scaler = Scaler::new(14, 3);
+    show("start", weights.data());
+    for step in 0..60u32 {
+        let mut change = single(vec![3, 5], &mut word, 12, 15);
+        if step % 11 == 7 { change.data_mut()[4] = f32::NAN; }
+        if step % 13 == 5 { change.data_mut()[14] = f32::NEG_INFINITY; }
+        let large = scaler.enlarge(&change);
+        println!("step {} {}", step, scaler.scale().to_bits());
+        show("change", change.data());
+        let moved = scaler.step(&mut adam, &mut weights, &large, 1 + step as usize % 3).unwrap();
+        println!("moved {}", moved);
+        show("weights", weights.data());
+    }
+    // An error leaves everything alone.
+    let before = (weights.data().to_vec(), scaler.scale());
+    let short = Half::from_single(&single(vec![5], &mut word, 1, 2));
+    assert_eq!(scaler.step(&mut adam, &mut weights, &short, 1), Err(Error::Mismatch));
+    let mut other = Adam::new(&single(vec![2], &mut word, 1, 2), 0.01);
+    let fits = Half::from_single(&weights);
+    assert_eq!(scaler.step(&mut other, &mut weights, &fits, 1), Err(Error::Mismatch));
+    assert_eq!((weights.data().to_vec(), scaler.scale()), before);
+    println!("mixed checks passed");
+}

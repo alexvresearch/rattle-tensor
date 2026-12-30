@@ -1,0 +1,151 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.mixed.crate.needs {𝓁} as goal
+use Rattle.halves.specs as halves
+use Rattle.mixed.specs as specs
+use Rattle.single_kernels.specs as kernel_specs
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from RattleGenerated.Prelude use Some
+from RattleIeee.Arithmetic use div, mul
+from RattleIeee.Float use Float, binary32, fin, inf, nan
+from native.List use
+    get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-set-ne, get_or-set_same,
+    length, length-append, length-set, set
+from std.Bool use false≢true, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌, ◌∙◌, ap, refl, subst, sym
+
+pub ruleset default_tactic = (auto)
+
+read : {A : Type 0} (list : List A) (i : ℕ) (x other : A) → get_elem? list i ≡ Some x → get_or list i other ≡ x
+read list i x other at =
+    let same = get_elem?-eq-get_or list other (at_bound list i at) in grind only (same, at)
+
+-- One more cell of a list that is written from the front. `says` is what a cell stands for.
+one-more : {A : Type 0} (other : A) (says : A → Float) (gives : ℕ → Float) (i next : ℕ) (out new : List A) (x : A)
+    → new ≡ out ++ x ∷ [] → next ≡ i + 1 → length out ≡ i → says x ≡ gives i
+    → ((k : ℕ) → k < i → says (get_or out k other) ≡ gives k)
+    → (length new ≡ next) × ((k : ℕ) → k < next → says (get_or new k other) ≡ gives k)
+one-more other says gives i next out new x made is long now before =
+    let grown = ap length made ∙ length-append out (x ∷ []) in
+    let single : length (x ∷ []) ≡ 1 = refl in
+    (omega only (grown, single, long, is),
+      λ k less.
+        let cases : (k < i) ⊎ (k ≡ i) = omega only (less, is) in
+        ap (λ it. says (get_or it k other)) made ∙ elim cases [
+          | inl old ↦ ap says (get_or-append out (x ∷ []) other k (omega only (old, long))) ∙ before k old
+          | inr new ↦ ap says (get_or-append_right out (x ∷ []) other k (omega only (new, long))
+                ∙ ap (λ it. get_or (x ∷ []) it other) (let it : k - length out ≡ 0 = omega only (new, long) in it))
+              ∙ now ∙ ap gives (sym new)
+          ])
+
+-- Rounding doesn't tell one NaN from another.
+halved-number : (x : Float) → halves.halved (kernel_specs.number x) ≡ halves.halved x
+halved-number (nan _ _ _) = refl
+halved-number (inf _) = refl
+halved-number (fin _ _ _) = refl
+
+pub impl-Half-from_single-loop-i-preserved : goal.impl-Half-from_single-loop-i-preserved-goal
+impl-Half-from_single-loop-i-preserved known =
+    let cells = known.data-cells.result.now in
+    let i = known.loop-i.i in
+    let more = one-more 0 halves.half (λ k. halves.halved (kernel_specs.item cells k)) i known.i.result known.loop-i.values known.borrow-push.new
+      known.round.result known.push.ensures.value known.i.is known.loop-i.invariant.long
+      (known.round.ensures.value ∙ ap halves.halved (sym (read cells i known.element-cells.value kernel_specs.none known.element-cells.is)))
+      known.loop-i.invariant.each in
+    record { inside = omega only (known.loop-i-test.is, known.len-2.ensures.value, known.i.is); long = more.0; each = more.1; }
+
+pub impl-Half-to_single-loop-i-preserved : goal.impl-Half-to_single-loop-i-preserved-goal
+impl-Half-to_single-loop-i-preserved known =
+    let cells = known.args.self.now.values in
+    let i = known.loop-i.i in
+    let x = known.element-value.value in
+    let more = one-more kernel_specs.none kernel_specs.number (λ k. halves.half (specs.word cells k)) i known.i.result known.loop-i.values known.borrow-push.new
+      known.widen.result known.push.ensures.value known.i.is known.loop-i.invariant.long
+      (known.widen.ensures.value ∙ ap halves.half (sym (ap (λ it. specs.word it i) (sym known.deref.ensures.value) ∙ read known.deref.result.now i x 0 known.element-value.is)))
+      known.loop-i.invariant.each in
+    record { inside = omega only (known.loop-i-test.is, known.len-2.ensures.value, known.i.is); long = more.0; each = more.1; }
+
+pub impl-Scaler-enlarge-loop-i-preserved : goal.impl-Scaler-enlarge-loop-i-preserved-goal
+impl-Scaler-enlarge-loop-i-preserved known =
+    let cells = known.data-cells.result.now in
+    let i = known.loop-i.i in
+    let by = kernel_specs.number known.scale-scale.result in
+    let gives : ℕ → Float = λ k. halves.halved (mul binary32 (kernel_specs.number (kernel_specs.item cells k)) by) in
+    let more = one-more 0 halves.half gives i known.i.result known.loop-i.values known.borrow-push.new
+      known.round.result known.push.ensures.value known.i.is known.loop-i.invariant.long
+      (known.round.ensures.value ∙ sym (halved-number known.product.result) ∙ ap halves.halved known.product.ensures.value
+        ∙ ap (λ it. halves.halved (mul binary32 (kernel_specs.number it) by)) (sym (read cells i known.element-cells.value kernel_specs.none known.element-cells.is)))
+      known.loop-i.invariant.each in
+    record { inside = omega only (known.loop-i-test.is, known.len-2.ensures.value, known.i.is); long = more.0; each = more.1; }
+
+pub all_finite-loop-i-preserved : goal.all_finite-loop-i-preserved-goal
+all_finite-loop-i-preserved known =
+    let cells = known.args.cells.now in
+    let i = known.loop-i.i in
+    record {
+      inside = omega only (known.loop-i-test.is, known.len.ensures.value, known.i.is);
+      finite = λ k less.
+        let cases : (k < i) ⊎ (k ≡ i) = omega only (less, known.i.is) in
+        elim cases [
+          | inl old ↦ known.loop-i.invariant.finite k old
+          | inr new ↦ ap (λ it. is_finite (halves.half (specs.word cells it))) new
+              ∙ ap (λ it. is_finite (halves.half it)) (read cells i known.element-cells.value 0 known.element-cells.is)
+              ∙ sym known.is_finite.ensures.value ∙ known.if-not-is_finite.is
+          ];
+    }
+
+pub all_finite-returns-then-not-is_finite-clause-no : goal.all_finite-returns-then-not-is_finite-clause-no-goal
+all_finite-returns-then-not-is_finite-clause-no known _ finite =
+    let cells = known.args.cells.now in
+    let i = known.loop-i.i in
+    false≢true (sym known.if-not-is_finite.is ∙ known.is_finite.ensures.value
+      ∙ ap (λ it. is_finite (halves.half it)) (sym (read cells i known.element-cells.value 0 known.element-cells.is))
+      ∙ finite i (omega only (known.loop-i-test.is, known.len.ensures.value)))
+
+over-start : (gives : ℕ → Float) (start : List Float) → kernel_specs.Over gives start 0 start
+over-start gives start = (refl, (λ k less. absurd (let no : ⊥ = omega only less in no)), λ k _. refl)
+
+over-next : (gives : ℕ → Float) (start old : List Float) (i next : ℕ) (x : Float)
+    → kernel_specs.Over gives start i old → i < length old → next ≡ i + 1 → kernel_specs.number x ≡ gives i
+    → kernel_specs.Over gives start next (set old i x)
+over-next gives start old i next x (long, done, left) inside is here =
+    ( length-set old i x ∙ long
+    , (λ k less.
+        let cases : (k < i) ⊎ (k ≡ i) = omega only (less, is) in
+        elim cases [
+          | inl was ↦
+              let other : ¬ (i ≡ k) = omega only was in
+              ap kernel_specs.number (get_or-set-ne old i k x kernel_specs.none other) ∙ done k was
+          | inr same ↦
+              subst (λ it. kernel_specs.number (kernel_specs.item (set old i x) it) ≡ gives it) (sym same)
+                (ap kernel_specs.number (get_or-set_same old i x kernel_specs.none inside) ∙ here)
+          ])
+    , λ k past.
+        let other : ¬ (i ≡ k) = omega only (past, is) in
+        get_or-set-ne old i k x kernel_specs.none other ∙ left k (omega only (past, is)) )
+
+over-end : (gives : ℕ → Float) (start now : List Float) (i : ℕ) → kernel_specs.Over gives start i now → length now ≤ i → kernel_specs.Each gives (length start) now
+over-end gives start now i (long, done, _) all = (long, λ k less. done k (omega only (less, long, all)))
+
+
+pub divide-loop-i-preserved : goal.divide-loop-i-preserved-goal
+divide-loop-i-preserved known =
+    let from = known.args.from.now in
+    let by = kernel_specs.number known.args.scale in
+    let gives : ℕ → Float = λ k. div binary32 (halves.half (specs.word from k)) by in
+    let old = known.loop-i.out in
+    let i = known.loop-i.i in
+    let x = known.quotient-out.result in
+    let inside : i < length old = at_bound old i known.element-out.is in
+    let cell : kernel_specs.number x ≡ gives i =
+      known.quotient-out.ensures.value ∙ ap (λ it. div binary32 it by) known.widen.ensures.value
+        ∙ ap (λ it. div binary32 (halves.half it) by) (sym (read from i known.element-from.value 0 known.element-from.is)) in
+    record {
+      inside = omega only (inside, known.i.is, length-set old i x);
+      over = over-next gives known.args.out.old old i known.i.result x known.loop-i.invariant.over inside known.i.is cell;
+    }

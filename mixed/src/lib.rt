@@ -1,0 +1,275 @@
+//! 16-bit arrays, whose products add up in 32 bits, and steps that skip a gradient
+//! too large for 16 bits.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+use single_optimizers::Adam;
+use singles::Single;
+use std::num::MaybeNan;
+use tensors::Error;
+
+ghost { use Rattle.mixed.specs as specs };
+ghost { use Rattle.single_kernels.specs as kernel_specs };
+ghost { use Rattle.single_optimizers.specs as step_specs };
+ghost { use Rattle.singles.specs as single_specs };
+ghost { use Rattle.tensors.types as tensor_types };
+ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
+ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
+ghost { from RattleIeee.Arithmetic use div, mul };
+ghost { from RattleIeee.Float use binary32 };
+ghost { from native.List use length };
+ghost { from std.Bool use false, true };
+ghost { from std.List use [], ◌∷◌ };
+ghost { from std.Path use ◌≡◌ };
+
+/// 16-bit floats in row-major order. It stores numbers and doesn't calculate.
+#[derive(Clone, Debug, Drop)]
+pub struct Half {
+    shape: Vec<usize>,
+    values: Vec<u16>,
+}
+
+impl Half {
+    /// Round each cell to the nearest 16-bit float, or the even one of two that are
+    /// equally near. A cell from 65520 on becomes infinite.
+    pub fn from_single(from: &Single) -> Self
+        ensures shape { result.shape ≡ from.now.shape }
+        ensures cells { specs.Halved from.now.values result.values }
+    {
+        let cells = from.data();
+        let mut values = Vec::with_capacity(cells.len());
+        let mut i = 0usize;
+        while i < cells.len() {
+            values.push(halves::round(cells[i]));
+            i += 1;
+        }
+        Self { shape: from.shape().to_vec(), values }
+    }
+
+    pub fn shape(&self) -> &[usize]
+        ensures { result.now ≡ self.now.shape }
+    { &self.shape }
+
+    /// The bits of each cell, in the layout of IEEE 754's binary16.
+    pub fn bits(&self) -> &[u16]
+        ensures { result.now ≡ self.now.values }
+    { &self.values }
+
+    /// The same numbers in 32 bits. `Error::Shape` if the lengths of the axes before
+    /// a zero multiply to more than `usize` holds.
+    pub fn to_single(&self) -> Result<Single, Error>
+        ensures made {
+            (it : _) → result ≡ Ok it → (it.shape ≡ self.now.shape) × specs.Promoted self.now.values it.values
+        }
+        ensures told { single_specs.Told (single_specs.Unmade self.now.shape (length self.now.values)) result }
+    {
+        let mut values = Vec::with_capacity(self.values.len());
+        let mut i = 0usize;
+        while i < self.values.len() {
+            values.push(halves::widen(self.values[i]));
+            i += 1;
+        }
+        Single::new(self.shape.to_vec(), values)
+    }
+
+    /// The product of two matrices on up to `threads` threads. The cells are 16-bit
+    /// floats and each product and sum has 32 bits.
+    pub fn matmul(&self, other: &Half, threads: usize) -> Result<Single, Error>
+        ensures product { (it : _) → result ≡ Ok it → specs.Multiplied self.now other.now it.shape it.values }
+        ensures told {
+            single_specs.Told (single_specs.After (single_specs.Unmade self.now.shape (length self.now.values))
+              (single_specs.After (single_specs.Unmade other.now.shape (length other.now.values))
+                (single_specs.Unmultiplied self.now.shape other.now.shape))) result
+        }
+    {
+        let left = match self.to_single() {
+            Ok(it) => it,
+            Err(error) => return Err(error),
+        };
+        let right = match other.to_single() {
+            Ok(it) => it,
+            Err(error) => return Err(error),
+        };
+        left.matmul_on(&right, threads)
+    }
+}
+
+/// How much a loss is enlarged, so that small gradients don't vanish in 16 bits. The
+/// scale is a power of two from 1 to 2^125. It halves when a gradient is too large
+/// and doubles after enough steps without one.
+#[derive(Clone, Debug, Drop)]
+pub struct Scaler {
+    power: u32,
+    good: u32,
+    every: u32,
+}
+
+const MOST: u32 = 125;
+
+impl Scaler {
+    /// Start at the scale `2 ^ power`, and double it after `every` good steps in a
+    /// row. Usual values are 16 and 2000.
+    pub fn new(power: u32, every: u32) -> Self
+        ensures { (result.power ≡ power) × (result.good ≡ 0) × (result.every ≡ every) }
+    { Self { power, good: 0, every } }
+
+    /// The number to multiply the loss by.
+    pub fn scale(&self) -> f32
+        ensures { result ≡ specs.scale self.now.power }
+    {
+        let power = if self.power < MOST { self.power } else { MOST };
+        f32::from_bits((127 + power) * 8388608)
+    }
+
+    /// Multiply each cell by the scale in 32 bits, and then round it to 16.
+    pub fn enlarge(&self, from: &Single) -> Half
+        ensures shape { result.shape ≡ from.now.shape }
+        ensures cells { specs.Enlarged from.now.values (specs.scale self.now.power) result.values }
+    {
+        let scale = self.scale();
+        let cells = from.data();
+        let mut values = Vec::with_capacity(cells.len());
+        let mut i = 0usize;
+        while i < cells.len() {
+            values.push(halves::round(product(cells[i], scale)));
+            i += 1;
+        }
+        Half { shape: from.shape().to_vec(), values }
+    }
+
+    /// Divide a gradient by the scale, in 32 bits. This is exact. `None` if a cell is
+    /// infinite or NaN: leave the weights alone then. The scale changes for the
+    /// next step, except after an error.
+    pub fn restore(&mut self, gradient: &Half) -> Result<Option<Single>, Error>
+        ensures made {
+            (it : _) → result ≡ Ok (Some it)
+              → (it.shape ≡ gradient.now.shape) × specs.AllFinite gradient.now.values
+                × specs.Restored gradient.now.values (specs.scale self.old.power) it.values
+                × (self.new ≡ specs.grown self.old)
+        }
+        ensures skipped { result ≡ Ok None → (specs.AllFinite gradient.now.values → ⊥) × (self.new ≡ specs.shrunk self.old) }
+        ensures kept { (error : _) → result ≡ Err error → self.new ≡ self.old }
+        ensures told {
+            (error : _) → result ≡ Err error → (error ≡ tensor_types.Shape)
+              × (single_specs.Unmade gradient.now.shape (length gradient.now.values) None → ⊥)
+        }
+    {
+        if !all_finite(&gradient.values) {
+            self.shrink();
+            return Ok(None);
+        }
+        let mut values = vec![0.0f32; gradient.values.len()];
+        divide(&mut values, &gradient.values, self.scale());
+        match Single::new(gradient.shape.to_vec(), values) {
+            Ok(it) => {
+                self.grow();
+                Ok(Some(it))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Move 32-bit weights by one step of Adam along a 16-bit gradient of the
+    /// enlarged loss. Returns whether it did. If a cell of the gradient is infinite
+    /// or NaN, the weights and Adam's moments stay as they are and only the scale
+    /// changes. After an error, nothing has changed.
+    pub fn step(&mut self, adam: &mut Adam, weights: &mut Single, gradient: &Half, threads: usize) -> Result<bool, Error>
+        ensures shape { weights.new.shape ≡ weights.old.shape }
+        ensures moved {
+            result ≡ Ok true
+              → specs.AllFinite gradient.now.values × (self.new ≡ specs.grown self.old)
+                × specs.Moved gradient.now.values (specs.scale self.old.power) weights.old.values adam.old adam.new weights.new.values
+        }
+        ensures skipped {
+            result ≡ Ok false
+              → (specs.AllFinite gradient.now.values → ⊥) × (self.new ≡ specs.shrunk self.old)
+                × (weights.new.values ≡ weights.old.values) × (adam.new ≡ adam.old)
+        }
+        ensures kept {
+            (error : _) → result ≡ Err error
+              → (weights.new.values ≡ weights.old.values) × (adam.new ≡ adam.old) × (self.new ≡ self.old)
+        }
+        ensures told {
+            single_specs.Told (single_specs.Unless ((length gradient.now.values ≡ length weights.old.values) × (step_specs.fits adam.old (length weights.old.values) ≡ true))
+              tensor_types.Mismatch single_specs.Passes) result
+        }
+    {
+        let count = weights.data().len();
+        if gradient.values.len() != count || !adam.fits(count) { return Err(Error::Mismatch); }
+        if !all_finite(&gradient.values) {
+            self.shrink();
+            return Ok(false);
+        }
+        let mut change = weights.clone();
+        divide(change.data_mut(), &gradient.values, self.scale());
+        match adam.step_in_place(weights, &change, threads) {
+            Ok(_) => {
+                self.grow();
+                Ok(true)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn grow(&mut self)
+        ensures { self.new ≡ specs.grown self.old }
+    {
+        if self.good < self.every && self.every - self.good > 1 {
+            self.good += 1;
+            return;
+        }
+        self.good = 0;
+        if self.power < MOST { self.power += 1; }
+    }
+
+    fn shrink(&mut self)
+        ensures { self.new ≡ specs.shrunk self.old }
+    {
+        self.good = 0;
+        if self.power > MOST { self.power = MOST; }
+        if self.power > 0 { self.power -= 1; }
+    }
+}
+
+fn all_finite(cells: &[u16]) -> bool
+    ensures yes { result ≡ true → specs.AllFinite cells.now }
+    ensures no { result ≡ false → specs.AllFinite cells.now → ⊥ }
+{
+    let mut i = 0usize;
+    while i < cells.len() {
+        if !halves::is_finite(cells[i]) { return false; }
+        i += 1;
+    }
+    true
+}
+
+/// A plain float with the same value. Which NaN it gives isn't promised.
+#[inline(always)]
+fn plain(value: MaybeNan<f32>) -> f32
+    ensures { kernel_specs.number result ≡ value }
+{
+    f32::from_bits(value.to_bits())
+}
+
+#[inline(always)]
+fn product(x: f32, scale: f32) -> f32
+    ensures { kernel_specs.number result ≡ mul binary32 (kernel_specs.number x) (kernel_specs.number scale) }
+{ plain(MaybeNan::<f32>::new(x) * MaybeNan::<f32>::new(scale)) }
+
+#[inline(always)]
+fn quotient(x: f32, scale: f32) -> f32
+    ensures { kernel_specs.number result ≡ div binary32 (kernel_specs.number x) (kernel_specs.number scale) }
+{ plain(MaybeNan::<f32>::new(x) / MaybeNan::<f32>::new(scale)) }
+
+/// Each 16-bit cell over the scale, written over `out`.
+fn divide(out: &mut [f32], from: &[u16], scale: f32)
+    requires { length out.old ≡ length from.now }
+    ensures { specs.Restored from.now scale out.new }
+{
+    let mut i = 0usize;
+    while i < out.len() {
+        out[i] = quotient(halves::widen(from[i]), scale);
+        i += 1;
+    }
+}

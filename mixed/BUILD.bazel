@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "mixed",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//halves:halves",
+        "//single_kernels:single_kernels",
+        "//single_optimizers:single_optimizers",
+        "//singles:singles",
+        "//tensors:tensors",
+        "@rattle//library/std",
+    ],
+)

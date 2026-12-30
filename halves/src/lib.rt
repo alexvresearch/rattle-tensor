@@ -1,0 +1,102 @@
+//! 16-bit floats, which only store numbers. Arithmetic happens in 32 bits.
+
+#![targets("x86_64-linux")]
+#![total]
+
+ghost { use Rattle.halves.specs as specs };
+ghost { from Rattle.core.specs.Numbers.F64.Plain use is_finite as finite_number };
+ghost { from Prim.Native.Nat use ◌%◌, ◌*◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌ };
+ghost { from RattleIeee.Arithmetic use closest as closest_of };
+ghost { from RattleIeee.Bits use of_fields };
+ghost { from RattleIeee.Float use binary32, canonicalize };
+ghost { from std.Bool use Bool };
+ghost { from std.Path use ◌≡◌ };
+
+/// The 16-bit float nearest to a number, or the even one of two that are equally
+/// near. A number from 65520 on becomes infinite.
+pub fn round(x: f32) -> u16
+    ensures { specs.half result ≡ specs.halved x }
+{
+    let bits = x.to_bits();
+    let sign = bits / 2147483648 * 32768;
+    let exponent = bits % 2147483648 / 8388608;
+    let digits = bits % 8388608;
+    if exponent == 255 {
+        return (if digits == 0 { sign + 31744 } else { 32256 }) as u16;
+    }
+    (sign + rounded_fields(exponent, digits)) as u16
+}
+
+/// The exponent and digits of the 16-bit float nearest to a finite number, in one
+/// word.
+fn rounded_fields(exponent: u32, digits: u32) -> u32
+    requires { (exponent < 255) × (digits < 2 ^ 23) }
+    ensures small { result ≤ 31744 }
+    ensures fields {
+        (s : Bool) → specs.half_fields s (result / 1024) (result % 1024)
+          ≡ specs.halved (of_fields binary32 s exponent digits)
+    }
+{
+    if exponent >= 143 { return 31744; }
+    if exponent >= 113 { return (exponent - 113) * 1024 + closest(8388608 + digits, 13); }
+    if exponent >= 102 { return closest(8388608 + digits, 126 - exponent); }
+    0
+}
+
+/// A number over `2 ^ places`, to the nearest whole number, or the even one of two.
+fn closest(x: u32, places: u32) -> u32
+    requires { (1 ≤ places) × (places < 31) }
+    ensures { result ≡ closest_of x (2 ^ places) }
+{
+    let unit = 1u32 << places;
+    let whole = x / unit;
+    let twice = x % unit * 2;
+    if twice > unit || (twice == unit && whole % 2 == 1) { return whole + 1; }
+    whole
+}
+
+/// Whether 16 bits hold a number, and not an infinity or a NaN.
+pub fn is_finite(half: u16) -> bool
+    ensures { result ≡ finite_number (specs.half half) }
+{
+    half % 32768 < 31744
+}
+
+/// The 32-bit float with the same number.
+pub fn widen(half: u16) -> f32
+    ensures { canonicalize result ≡ specs.half half }
+{
+    let bits = half as u32;
+    let sign = bits / 32768 * 2147483648;
+    f32::from_bits(sign + widened_fields(bits % 32768 / 1024, bits % 1024))
+}
+
+/// The exponent and digits of the equal 32-bit float, in one word.
+fn widened_fields(exponent: u32, digits: u32) -> u32
+    requires { (exponent ≤ 31) × (digits < 1024) }
+    ensures small { result < 2 ^ 31 }
+    ensures fields {
+        (s : Bool) → canonicalize (of_fields binary32 s (result / 2 ^ 23) (result % 2 ^ 23))
+          ≡ specs.half_fields s exponent digits
+    }
+{
+    if exponent == 31 { return 2139095040 + digits * 8192; }
+    if exponent != 0 { return (exponent + 112) * 8388608 + digits * 8192; }
+    if digits == 0 { return 0; }
+    leading_fields(digits)
+}
+
+/// The same for a number below the smallest one with a leading digit: shift the
+/// digits up until there is one.
+fn leading_fields(digits: u32) -> u32
+    requires { (1 ≤ digits) × (digits < 1024) }
+    ensures { specs.Shifted digits result }
+{
+    let mut leading = digits;
+    let mut shift = 0u32;
+    while leading < 1024 {
+        leading *= 2;
+        shift += 1;
+    }
+    (113 - shift) * 8388608 + (leading - 1024) * 8192
+}

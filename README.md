@@ -53,6 +53,7 @@ or check [which errors leave state unchanged](docs/errors.md).
 | Take windows along an axis, or add them back up | `windows`, `unwindow` |
 | Join two arrays along an axis | `join` |
 | Halve the memory with 32-bit floats | [`Single`](examples/singles.rt) and [`Array`](API.md#32-bit-floats-main) (main) |
+| Train 32-bit weights on 16-bit data | [`Half` and `Scaler`](examples/mixed.rt) (main) |
 | Compare the fast kernels with plain ones | [`matmul_with`, `fold_with`](examples/backends.rt) (main) |
 | Take sums, extremes or means along an axis | `fold`, `mean` |
 | Fold all cells into one | `fold_all`, `sum` |

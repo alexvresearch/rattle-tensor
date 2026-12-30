@@ -1,0 +1,70 @@
+pub mod Exact
+
+from Prim.Native.Nat use min, suc, ℕ, ◌+◌, ◌-◌, ◌<◌
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+use Rattle.halves.specs as halves
+from Rattle.mixed.types use Half, Scaler
+from Rattle.single_kernels.specs use Product, item, number
+from Rattle.single_optimizers.specs use Adapted
+from Rattle.single_optimizers.types use Adam
+from RattleIeee.Arithmetic use div, mul
+from RattleIeee.Float use Float, binary32, canonicalize, fin
+from RattleIntegers.Integer use pos
+from native.Bool use ltb
+from native.List use get_or, length
+from std.Bool use cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- The bits at a place.
+abbrev pub word : List ℕ → ℕ → ℕ
+word cells i = get_or cells i 0
+
+-- Each cell of `out` is the 16-bit float nearest to a cell of `values`.
+abbrev pub Halved : (values : List Float) (out : List ℕ) → Type 0
+Halved values out =
+    (length out ≡ length values) × ((i : ℕ) → i < length values → halves.half (word out i) ≡ halves.halved (item values i))
+
+-- The same numbers.
+abbrev pub Promoted : (cells : List ℕ) (out : List Float) → Type 0
+Promoted cells out =
+    (length out ≡ length cells) × ((i : ℕ) → i < length cells → number (item out i) ≡ halves.half (word cells i))
+
+abbrev pub AllFinite : List ℕ → Type 0
+AllFinite cells = (i : ℕ) → i < length cells → is_finite (halves.half (word cells i)) ≡ true
+
+-- A product of the promoted cells, where each step has 32 bits.
+abbrev pub Multiplied : (a b : Half) (shape : List ℕ) (out : List Float) → Type 0
+Multiplied a b shape out =
+    (left : List Float) × (right : List Float) × Promoted a.values left × Promoted b.values right
+      × (rows : ℕ) × (inner : ℕ) × (cols : ℕ)
+      × (a.shape ≡ rows ∷ inner ∷ []) × (b.shape ≡ inner ∷ cols ∷ []) × (shape ≡ rows ∷ cols ∷ [])
+      × Product rows inner cols left right out
+
+-- 2 ^ power, but at most 2 ^ 125.
+abbrev pub scale : ℕ → Float
+scale power = fin false 1 (pos (min power 125))
+
+abbrev pub Enlarged : (values : List Float) (by : Float) (out : List ℕ) → Type 0
+Enlarged values by out =
+    (length out ≡ length values)
+      × ((i : ℕ) → i < length values → halves.half (word out i) ≡ halves.halved (mul binary32 (number (item values i)) (number by)))
+
+abbrev pub Restored : (cells : List ℕ) (by : Float) (out : List Float) → Type 0
+Restored cells by out =
+    (length out ≡ length cells)
+      × ((i : ℕ) → i < length cells → number (item out i) ≡ div binary32 (halves.half (word cells i)) (number by))
+
+-- After a good step: one more, or twice the scale if there have been enough.
+abbrev pub grown : Scaler → Scaler
+grown it =
+    cond (ltb (suc it.good) it.every) (record { power = it.power; good = suc it.good; every = it.every; })
+      (record { power = cond (ltb it.power 125) (suc it.power) it.power; good = 0; every = it.every; })
+
+-- After a gradient that isn't finite: half the scale, but at least 1.
+abbrev pub shrunk : Scaler → Scaler
+shrunk it = record { power = min it.power 125 - 1; good = 0; every = it.every; }
+
+-- One step of Adam along the gradient over the scale.
+abbrev pub Moved : (cells : List ℕ) (by : Float) (weights : List Float) (old new : Adam) (out : List Float) → Type 0
+Moved cells by weights old new out = (change : List Float) × Restored cells by change × Adapted weights change old new out
