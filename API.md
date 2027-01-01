@@ -18,6 +18,11 @@ It has the methods of `Tensor` from `reshape` to `sum`, with the same errors and
 `matmul_with` and `fold_with`. Each step rounds to 32 bits. `Exp`, `Ln` and `Tanh` give the 32-bit float
 nearest to a number within a part in 2⁵² of the real value, as [the contract](single_kernels/specs/Lib.antt) says.
 
+The [32-bit tensor crate](singles/src/lib.rt) proves termination for all
+operations except `matmul`, `matmul_on`, `turned_matmul_on`, `matmul_each`,
+`combine_in_place` and `scale_in_place`. These six retain their panic and
+result guarantees. Even `matmul` calls the worker layer with one thread.
+
 If the type of your data is known only when the program runs, wrap it in `Array::Single` or
 `Array::Double`. Two types never mix by themselves:
 

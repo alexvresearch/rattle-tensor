@@ -2,6 +2,9 @@
 
 ## Unreleased on main
 
+- Prove termination for [32-bit tensor operations](API.md#32-bit-floats-main)
+  that run independently of the worker pool, including conversions to and
+  from 64-bit tensors.
 - Prove termination for the [64-bit tensor operations](API.md#backends-main)
   that run independently of the worker pool, including `matmul_with`.
 
