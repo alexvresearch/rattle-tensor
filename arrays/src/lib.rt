@@ -2,7 +2,7 @@
 //! file. Two types are never mixed without a conversion that you ask for.
 
 #![targets("x86_64-linux")]
-#![never_panics]
+#![total]
 
 use kernels::{Binary, Fold, Unary};
 use singles::Single;
@@ -95,6 +95,8 @@ impl Array {
     }
 
     /// The product of two matrices of the same type.
+    #[partial]
+    #[never_panics]
     pub fn matmul(&self, other: &Array) -> Result<Array, Error>
         ensures product { (it : _) → result ≡ Ok it → specs.Multiplied self.now other.now it }
         ensures told {

@@ -12,7 +12,10 @@ all their operations, including inputs that return a validation error.
 The [optimizer proof scope](API.md#optimizers) now covers individual cell
 updates. Worker progress remains open for scheduled updates and products.
 The [gradient helpers](API.md#gradient-termination) cover serial transforms.
-Worker and solver dependencies remain open.
+[Recording inputs and shape changes](API.md#tape) and converting array
+precision also have
+termination proofs. The full backward pass still depends on worker and
+solver progress.
 
 [Singular vector gradients](API.md#gradients-through-left-singular-vectors) now work for square, tall and wide matrices on main. [`Tape::svd`](examples/svd_loss.rt) combines both vector gradients with the singular values. Eigenvector gradients for distinct eigenvalues are available [standalone](API.md#gradients-through-eigenvectors) and [on the tape](API.md#tape).
 

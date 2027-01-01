@@ -1,7 +1,7 @@
 //! Records operations on arrays, and passes changes back through them.
 
 #![targets("x86_64-linux")]
-#![never_panics]
+#![total]
 
 use kernels::{Binary, Fold, Unary};
 use tensors::{Error, Tensor};
@@ -138,6 +138,8 @@ impl Tape {
     }
 
     /// The matrix product of the arrays at `a` and `b`.
+    #[partial]
+    #[never_panics]
     pub fn matmul(&mut self, a: usize, b: usize, threads: usize) -> Result<usize, Error>
         ensures product {
             (at : _) → result ≡ Ok at → specs.Recorded (Product a b)
@@ -256,6 +258,8 @@ impl Tape {
 
     /// The product of each two matrices at the same place of the arrays at `a`
     /// and `b`.
+    #[partial]
+    #[never_panics]
     pub fn matmul_each(&mut self, a: usize, b: usize, threads: usize) -> Result<usize, Error>
         ensures products {
             (at : _) → result ≡ Ok at → specs.Recorded (Matrices a b)
@@ -318,6 +322,8 @@ impl Tape {
 
     /// The array whose product with the square matrix at `a` is the array at `b`,
     /// which is a vector or a matrix whose columns are solved one by one.
+    #[partial]
+    #[never_panics]
     pub fn solve(&mut self, a: usize, b: usize) -> Result<usize, Error>
         ensures solved {
             (at : _) → result ≡ Ok at → specs.Recorded (Solves a b)
@@ -333,6 +339,8 @@ impl Tape {
     }
 
     /// The matrix whose product with the one at `x` is the identity.
+    #[partial]
+    #[never_panics]
     pub fn inverse(&mut self, x: usize) -> Result<usize, Error>
         ensures inverted {
             (at : _) → result ≡ Ok at → specs.Recorded (Inverts x)
@@ -349,6 +357,8 @@ impl Tape {
     /// The determinant of the matrix at `x`, as an array without axes. It can be
     /// found for a matrix without an inverse. In that case `backward` gives
     /// `Singular` and `backward_with_cofactors` uses the signed minors.
+    #[partial]
+    #[never_panics]
     pub fn determinant(&mut self, x: usize) -> Result<usize, Error>
         ensures weighed {
             (at : _) → result ≡ Ok at → specs.Recorded (Determines x)
@@ -365,6 +375,8 @@ impl Tape {
 
     /// The natural log of the absolute determinant, as an array without axes.
     /// Like the second result of `slogdet`, with `Singular` for a missing pivot.
+    #[partial]
+    #[never_panics]
     pub fn logabsdet(&mut self, x: usize) -> Result<usize, Error>
         ensures logged {
             (at : _) → result ≡ Ok at → specs.Recorded (Logs x)
@@ -381,6 +393,8 @@ impl Tape {
 
     /// The singular values of the matrix at `x`, largest first. The left and right
     /// vectors are recorded before them, as constants.
+    #[partial]
+    #[never_panics]
     pub fn singular_values(&mut self, x: usize) -> Result<usize, Error>
         ensures parted {
             (at : _) → result ≡ Ok at
@@ -399,6 +413,8 @@ impl Tape {
     /// Record a thin SVD and return the left columns, singular values and
     /// right columns. A change through either set of columns needs distinct,
     /// nonzero computed singular values. Use `singular_values` for values alone.
+    #[partial]
+    #[never_panics]
     pub fn svd(&mut self, x: usize) -> Result<(usize, usize, usize), Error>
         ensures parted {
             (at : _) → result ≡ Ok at
@@ -418,6 +434,8 @@ impl Tape {
     /// The eigenvalues of the symmetric matrix at `x`, smallest first. The vectors
     /// are recorded before them, as a constant. Only the lower triangle is read, and
     /// the gradient is symmetric.
+    #[partial]
+    #[never_panics]
     pub fn eigenvalues(&mut self, x: usize) -> Result<usize, Error>
         ensures balanced {
             (at : _) → result ≡ Ok at
@@ -436,6 +454,8 @@ impl Tape {
     /// by increasing eigenvalue. Only the lower triangle is read. Passing a
     /// gradient back to `x` assumes symmetric changes and gives `Singular`
     /// for equal computed eigenvalues.
+    #[partial]
+    #[never_panics]
     pub fn eigenvectors(&mut self, x: usize) -> Result<usize, Error>
         ensures vectors {
             (at : _) → result ≡ Ok at → specs.Recorded (Eigenvectors x)
@@ -464,6 +484,8 @@ impl Tape {
 
     /// Pass a change of one back from the array at `from`, which must have one
     /// cell. The result has the gradient of each array that `from` depends on.
+    #[partial]
+    #[never_panics]
     pub fn backward(&self, from: usize, threads: usize) -> Result<Vec<Option<Tensor>>, Error>
         ensures walked {
             (it : _) → result ≡ Ok it → specs.Backward self.now.steps self.now.values from it
@@ -474,6 +496,8 @@ impl Tape {
     /// Like `backward`, but when a determinant's inverse gives `Singular`,
     /// multiply each cofactor by the change of the determinant. Computing
     /// all the minors takes O(n^5) work, so use this for small matrices.
+    #[partial]
+    #[never_panics]
     pub fn backward_with_cofactors(&self, from: usize, threads: usize) -> Result<Vec<Option<Tensor>>, Error>
         ensures walked {
             (it : _) → result ≡ Ok it → specs.BackwardWith true self.now.steps self.now.values from it
@@ -481,6 +505,8 @@ impl Tape {
         ensures told { tensor_specs.Told (specs.UnbackedWith true self.now.steps self.now.values from) result }
     { self.walk(from, threads, true) }
 
+    #[partial]
+    #[never_panics]
     fn walk(&self, from: usize, threads: usize, cofactors: bool) -> Result<Vec<Option<Tensor>>, Error>
         ensures walked {
             (it : _) → result ≡ Ok it → specs.BackwardWith cofactors self.now.steps self.now.values from it
@@ -510,6 +536,8 @@ impl Tape {
 }
 
 /// Pass the change of the array at `k` back to the arrays that it was made from.
+#[partial]
+#[never_panics]
 fn send(steps: &[Step], values: &[Tensor], k: usize, grads: Vec<Option<Tensor>>, threads: usize, cofactors: bool) -> Result<Vec<Option<Tensor>>, Error>
     ensures long { (it : _) → result ≡ Ok it → length it ≡ length «grads» }
     ensures sent { (it : _) → result ≡ Ok it → specs.Sent cofactors steps.now values.now k «grads» it }
@@ -683,6 +711,8 @@ fn to_right(steps: &[Step], values: &[Tensor], op: Binary, a: usize, b: usize, y
 }
 
 /// The change of the left matrix of a product.
+#[partial]
+#[never_panics]
 fn to_rows(steps: &[Step], values: &[Tensor], a: usize, b: usize, g: &Tensor, threads: usize) -> Result<Option<Tensor>, Error>
     ensures found { (it : _) → result ≡ Ok it → specs.ToRows steps.now values.now a b g.now it }
     ensures told { tensor_specs.Told (specs.UntoRows steps.now values.now a b g.now) result }
@@ -696,6 +726,8 @@ fn to_rows(steps: &[Step], values: &[Tensor], a: usize, b: usize, g: &Tensor, th
 }
 
 /// The change of the right matrix of a product.
+#[partial]
+#[never_panics]
 fn to_columns(steps: &[Step], values: &[Tensor], a: usize, b: usize, g: &Tensor, threads: usize) -> Result<Option<Tensor>, Error>
     ensures found { (it : _) → result ≡ Ok it → specs.ToColumns steps.now values.now a b g.now it }
     ensures told { tensor_specs.Told (specs.UntoColumns steps.now values.now a b g.now) result }
@@ -787,6 +819,8 @@ fn to_back(steps: &[Step], values: &[Tensor], axis: usize, a: usize, b: usize, g
 }
 
 /// The change of the left matrices of `matmul_each`.
+#[partial]
+#[never_panics]
 fn to_rows_each(steps: &[Step], values: &[Tensor], a: usize, b: usize, g: &Tensor, threads: usize) -> Result<Option<Tensor>, Error>
     ensures found { (it : _) → result ≡ Ok it → specs.ToRowsEach steps.now values.now a b g.now it }
     ensures told { tensor_specs.Told (specs.UntoRowsEach steps.now values.now a b g.now) result }
@@ -800,6 +834,8 @@ fn to_rows_each(steps: &[Step], values: &[Tensor], a: usize, b: usize, g: &Tenso
 }
 
 /// The change of the right matrices of `matmul_each`.
+#[partial]
+#[never_panics]
 fn to_columns_each(steps: &[Step], values: &[Tensor], a: usize, b: usize, g: &Tensor, threads: usize) -> Result<Option<Tensor>, Error>
     ensures found { (it : _) → result ≡ Ok it → specs.ToColumnsEach steps.now values.now a b g.now it }
     ensures told { tensor_specs.Told (specs.UntoColumnsEach steps.now values.now a b g.now) result }
@@ -852,6 +888,8 @@ fn to_pad(steps: &[Step], axis: usize, start: usize, end: usize, step: usize, x:
 }
 
 /// The change of an array that gave its largest or smallest cells along an axis.
+#[partial]
+#[never_panics]
 fn to_peak(steps: &[Step], values: &[Tensor], axis: usize, x: usize, y: &Tensor, g: &Tensor, threads: usize) -> Result<Option<Tensor>, Error>
     ensures found { (it : _) → result ≡ Ok it → specs.ToPeak steps.now values.now axis x y.now g.now it }
     ensures told { tensor_specs.Told (specs.UntoPeak steps.now values.now axis x y.now g.now) result }
@@ -883,6 +921,8 @@ struct Both {
 }
 
 /// The changes of both arrays of `solve`. They share one solution.
+#[partial]
+#[never_panics]
 fn to_solve(steps: &[Step], values: &[Tensor], a: usize, b: usize, y: &Tensor, g: &Tensor, threads: usize) -> Result<Both, Error>
     ensures found { (it : _) → result ≡ Ok it → specs.ToSolve steps.now values.now a b y.now g.now it.system it.answer }
     ensures told { tensor_specs.Told (specs.UntoSolve steps.now values.now a b y.now g.now) result }
@@ -896,6 +936,8 @@ fn to_solve(steps: &[Step], values: &[Tensor], a: usize, b: usize, y: &Tensor, g
 }
 
 /// The change of the matrix of a solved system, from the one of its right side.
+#[partial]
+#[never_panics]
 fn to_system(steps: &[Step], a: usize, back: &Tensor, y: &Tensor, threads: usize) -> Result<Option<Tensor>, Error>
     requires inside { a < length steps.now }
     ensures found { (it : _) → result ≡ Ok it → specs.Wanted steps.now a (grad_specs.Outer back.now y.now) it }
@@ -909,6 +951,8 @@ fn to_system(steps: &[Step], a: usize, back: &Tensor, y: &Tensor, threads: usize
 }
 
 /// The change of a matrix that was inverted.
+#[partial]
+#[never_panics]
 fn to_inverse(steps: &[Step], x: usize, y: &Tensor, g: &Tensor, threads: usize) -> Result<Option<Tensor>, Error>
     ensures found { (it : _) → result ≡ Ok it → specs.ToInverse steps.now x y.now g.now it }
     ensures told { tensor_specs.Told (specs.UntoInverse steps.now x y.now g.now) result }
@@ -933,6 +977,8 @@ fn singular(error: Error) -> bool
 
 /// A zero determinant alone can be due to underflow. Only a missing pivot
 /// takes the cofactor path.
+#[partial]
+#[never_panics]
 fn determinant_change(a: &Tensor, y: &Tensor, g: &Tensor, cofactors: bool) -> Result<Tensor, Error>
     ensures passed { (it : _) → result ≡ Ok it → specs.DetChange cofactors a.now y.now g.now it }
     ensures told { tensor_specs.Told (specs.UndetChange cofactors a.now y.now g.now) result }
@@ -948,6 +994,8 @@ fn determinant_change(a: &Tensor, y: &Tensor, g: &Tensor, cofactors: bool) -> Re
 }
 
 /// The change of a matrix that gave its determinant.
+#[partial]
+#[never_panics]
 fn to_determinant(steps: &[Step], values: &[Tensor], x: usize, y: &Tensor, g: &Tensor, cofactors: bool) -> Result<Option<Tensor>, Error>
     ensures found { (it : _) → result ≡ Ok it → specs.ToDeterminant cofactors steps.now values.now x y.now g.now it }
     ensures told { tensor_specs.Told (specs.UntoDeterminant cofactors steps.now values.now x y.now g.now) result }
@@ -961,6 +1009,8 @@ fn to_determinant(steps: &[Step], values: &[Tensor], x: usize, y: &Tensor, g: &T
 }
 
 /// The change of a matrix that gave its log absolute determinant.
+#[partial]
+#[never_panics]
 fn to_logabsdet(steps: &[Step], values: &[Tensor], x: usize, g: &Tensor) -> Result<Option<Tensor>, Error>
     ensures found { (it : _) → result ≡ Ok it → specs.ToLogAbsDet steps.now values.now x g.now it }
     ensures told { tensor_specs.Told (specs.UntoLogAbsDet steps.now values.now x g.now) result }
@@ -974,6 +1024,8 @@ fn to_logabsdet(steps: &[Step], values: &[Tensor], x: usize, g: &Tensor) -> Resu
 }
 
 /// The change of a symmetric matrix that gave its eigenvectors.
+#[partial]
+#[never_panics]
 fn to_eigenvectors(steps: &[Step], values: &[Tensor], x: usize, g: &Tensor) -> Result<Option<Tensor>, Error>
     ensures found { (it : _) → result ≡ Ok it → specs.ToEigenvectors steps.now values.now x g.now it }
     ensures told { tensor_specs.Told (specs.UntoEigenvectors steps.now values.now x g.now) result }
@@ -986,6 +1038,8 @@ fn to_eigenvectors(steps: &[Step], values: &[Tensor], x: usize, g: &Tensor) -> R
     }
 }
 
+#[partial]
+#[never_panics]
 fn vector_gradient(x: &Tensor, left: bool, g: &Tensor) -> Result<Tensor, Error>
     ensures value { (it : _) → result ≡ Ok it → specs.VectorGradient left x.now g.now it }
     ensures told { tensor_specs.Told (specs.NoVectorGradient left x.now g.now) result }
@@ -995,6 +1049,8 @@ fn vector_gradient(x: &Tensor, left: bool, g: &Tensor) -> Result<Tensor, Error>
 }
 
 /// Recompute only when an active vector step reaches a nonconstant input.
+#[partial]
+#[never_panics]
 fn to_singular_vectors(steps: &[Step], values: &[Tensor], x: usize, left: bool, g: &Tensor) -> Result<Option<Tensor>, Error>
     ensures found { (it : _) → result ≡ Ok it → specs.ToSingularVectors steps.now values.now x left g.now it }
     ensures told { tensor_specs.Told (specs.UntoSingularVectors steps.now values.now x left g.now) result }
@@ -1008,6 +1064,8 @@ fn to_singular_vectors(steps: &[Step], values: &[Tensor], x: usize, left: bool, 
 }
 
 /// The change of a matrix that gave its singular values or eigenvalues.
+#[partial]
+#[never_panics]
 fn to_values(steps: &[Step], values: &[Tensor], x: usize, left: usize, right: usize, g: &Tensor, threads: usize) -> Result<Option<Tensor>, Error>
     ensures found { (it : _) → result ≡ Ok it → specs.ToValues steps.now values.now x left right g.now it }
     ensures told { tensor_specs.Told (specs.UntoValues steps.now values.now x left right g.now) result }

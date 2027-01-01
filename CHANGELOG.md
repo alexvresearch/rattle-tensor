@@ -2,6 +2,8 @@
 
 ## Unreleased on main
 
+- Prove termination for [recording inputs and shape changes](API.md#tape)
+  and for array operations other than matrix multiplication.
 - Prove termination for [serial gradient helpers](API.md#gradient-termination)
   that run independently of the worker pool and solver.
 
