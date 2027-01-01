@@ -1,7 +1,7 @@
 //! How a change in an array passes back through the operation that made it.
 
 #![targets("x86_64-linux")]
-#![never_panics]
+#![total]
 
 use kernels::{Binary, Fold, Unary};
 use tensors::{Error, Tensor};
@@ -80,6 +80,8 @@ pub fn through_right(op: Binary, a: &Tensor, b: &Tensor, y: &Tensor, g: &Tensor)
 
 /// Pass `g` back to the left matrix of `matmul`: `g` times `b` with its axes
 /// exchanged.
+#[partial]
+#[never_panics]
 pub fn through_rows(b: &Tensor, g: &Tensor, threads: usize) -> Result<Tensor, Error>
     ensures passed {
         (it : _) → result ≡ Ok it → specs.Rows b.now.shape b.now.values g.now.shape g.now.values it.shape it.values
@@ -94,6 +96,8 @@ pub fn through_rows(b: &Tensor, g: &Tensor, threads: usize) -> Result<Tensor, Er
 
 /// Pass `g` back to the right matrix of `matmul`: `a` with its axes exchanged,
 /// times `g`.
+#[partial]
+#[never_panics]
 pub fn through_columns(a: &Tensor, g: &Tensor, threads: usize) -> Result<Tensor, Error>
     ensures passed {
         (it : _) → result ≡ Ok it → specs.Columns a.now.shape a.now.values g.now.shape g.now.values it.shape it.values
@@ -164,6 +168,8 @@ pub fn through_unslice(axis: usize, start: usize, end: usize, step: usize, g: &T
 /// Pass `g` back through the largest or the smallest cell `y` along an axis of
 /// `x`. The cells that are equal to it share its change equally, and the others
 /// get zero. If a line holds only NaNs, so does its change.
+#[partial]
+#[never_panics]
 pub fn through_peak(axis: usize, x: &Tensor, y: &Tensor, g: &Tensor, threads: usize) -> Result<Tensor, Error>
     ensures passed {
         (it : _) → result ≡ Ok it
@@ -184,6 +190,8 @@ pub fn through_peak(axis: usize, x: &Tensor, y: &Tensor, g: &Tensor, threads: us
 
 /// Pass `g` back to the left matrices of `matmul_each`: `g` times `b` with the
 /// axes of each matrix exchanged.
+#[partial]
+#[never_panics]
 pub fn through_rows_each(b: &Tensor, g: &Tensor, threads: usize) -> Result<Tensor, Error>
     ensures passed {
         (it : _) → result ≡ Ok it → specs.RowsEach b.now.shape b.now.values g.now.shape g.now.values it.shape it.values
@@ -200,6 +208,8 @@ pub fn through_rows_each(b: &Tensor, g: &Tensor, threads: usize) -> Result<Tenso
 
 /// Pass `g` back to the right matrices of `matmul_each`: `a` with the axes of
 /// each matrix exchanged, times `g`.
+#[partial]
+#[never_panics]
 pub fn through_columns_each(a: &Tensor, g: &Tensor, threads: usize) -> Result<Tensor, Error>
     ensures passed {
         (it : _) → result ≡ Ok it → specs.ColumnsEach a.now.shape a.now.values g.now.shape g.now.values it.shape it.values
@@ -216,6 +226,8 @@ pub fn through_columns_each(a: &Tensor, g: &Tensor, threads: usize) -> Result<Te
 
 /// Pass `g` back to the right side of `solve`: the solution for `g` and the
 /// matrix `a` with its axes exchanged.
+#[partial]
+#[never_panics]
 pub fn through_answer(a: &Tensor, g: &Tensor) -> Result<Tensor, Error>
     ensures passed { (it : _) → result ≡ Ok it → specs.Resolved a.now g.now it }
     ensures told { tensor_specs.Told (specs.Unresolved a.now g.now) result }
@@ -241,6 +253,8 @@ fn column(x: &Tensor) -> Tensor
 
 /// Pass a change back to the matrix of `solve`, which gave `x`. `back` is the
 /// change of the right side, from `through_answer`.
+#[partial]
+#[never_panics]
 pub fn through_system(back: &Tensor, x: &Tensor, threads: usize) -> Result<Tensor, Error>
     ensures passed { (it : _) → result ≡ Ok it → specs.Outer back.now x.now it }
     ensures told { tensor_specs.Told (specs.Unouter back.now x.now) result }
@@ -252,6 +266,8 @@ pub fn through_system(back: &Tensor, x: &Tensor, threads: usize) -> Result<Tenso
 }
 
 /// Pass `g` back through `inverse`, which gave `y`.
+#[partial]
+#[never_panics]
 pub fn through_inverse(y: &Tensor, g: &Tensor, threads: usize) -> Result<Tensor, Error>
     ensures passed { (it : _) → result ≡ Ok it → specs.Between y.now g.now it }
     ensures told { tensor_specs.Told (specs.Unbetween y.now g.now) result }
@@ -265,6 +281,8 @@ pub fn through_inverse(y: &Tensor, g: &Tensor, threads: usize) -> Result<Tensor,
 
 /// Pass `g` back through `determinant` of `a`, which gave `y`. Both have one
 /// cell. `Singular` if `a` has no inverse.
+#[partial]
+#[never_panics]
 pub fn through_determinant(a: &Tensor, y: &Tensor, g: &Tensor) -> Result<Tensor, Error>
     ensures passed { (it : _) → result ≡ Ok it → specs.Scaled a.now y.now g.now it }
     ensures told { tensor_specs.Told (specs.Unscaled a.now y.now g.now) result }
@@ -277,6 +295,8 @@ pub fn through_determinant(a: &Tensor, y: &Tensor, g: &Tensor) -> Result<Tensor,
 
 /// Pass the scalar change of a determinant back through its signed minors.
 /// This works for a singular matrix and takes O(n^5) work.
+#[partial]
+#[never_panics]
 pub fn through_cofactors(a: &Tensor, g: &Tensor) -> Result<Tensor, Error>
     ensures passed { (it : _) → result ≡ Ok it → specs.Cofactors a.now g.now it }
     ensures told { tensor_specs.Told (specs.Uncofactored a.now g.now) result }
@@ -289,6 +309,8 @@ pub fn through_cofactors(a: &Tensor, g: &Tensor) -> Result<Tensor, Error>
 
 /// Pass the scalar change of the log absolute determinant back to `a`.
 /// This needs the inverse but never forms the determinant.
+#[partial]
+#[never_panics]
 pub fn through_logabsdet(a: &Tensor, g: &Tensor) -> Result<Tensor, Error>
     ensures passed { (it : _) → result ≡ Ok it → specs.LogScaled a.now g.now it }
     ensures told { tensor_specs.Told (specs.UnlogScaled a.now g.now) result }
@@ -302,6 +324,8 @@ pub fn through_logabsdet(a: &Tensor, g: &Tensor) -> Result<Tensor, Error>
 
 /// Pass `g` back through the singular values of a matrix with these vectors,
 /// or through the eigenvalues of a symmetric one, where both are the same.
+#[partial]
+#[never_panics]
 pub fn through_values(left: &Tensor, right: &Tensor, g: &Tensor, threads: usize) -> Result<Tensor, Error>
     ensures passed { (it : _) → result ≡ Ok it → specs.Rebuilt left.now right.now g.now it }
     ensures told { tensor_specs.Told (specs.Unrebuilt left.now right.now g.now) result }

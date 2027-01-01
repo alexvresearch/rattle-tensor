@@ -426,6 +426,17 @@ Even a repeated eigenvalue can split into nearby values when rounded.
 Use [`Tape::eigenvectors`](#tape) to compute the incoming gradient `g`
 from later operations on the tape.
 
+## Gradient termination
+
+The [gradient helpers](gradients/src/lib.rt) prove termination for the
+backward passes through elementwise maps, binary operations, sums,
+concatenation, slicing and windows. These guarantees cover the helpers
+themselves. They do not cover a complete tape traversal.
+
+Twelve functions retain panic freedom without a termination guarantee.
+These include matrix products and peak gradients that schedule work,
+as well as derivatives that call the linear solver.
+
 ## `Tape`
 
 Records operations on arrays. Each array has a place, counted from zero, and

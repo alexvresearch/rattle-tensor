@@ -2,6 +2,9 @@
 
 ## Unreleased on main
 
+- Prove termination for [serial gradient helpers](API.md#gradient-termination)
+  that run independently of the worker pool and solver.
+
 - Prove termination for [optimizer cell updates](API.md#optimizers) in both
   precisions and for mixed-precision operations that do not depend on workers.
 - Prove termination for [saving and loading tensors](saves/src/lib.rt),
