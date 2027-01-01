@@ -28,6 +28,7 @@ impl-Program-to_bytes = record {
     written : now.bytes ++ specs.parts_bytes (drop now.i now.self.now.parts) ≡ specs.program_bytes now.self.now;
     whole : (k : ℕ) (part : Part) → k < now.i → get_elem? now.self.now.parts k ≡ Some part → specs.Portable part;
   };
+  loop-i-measure = λ now. length now.self.parts - now.i;
 }
 
 abbrev pub impl-Program-load : goal.impl-Program-load-given {0}
@@ -39,6 +40,7 @@ impl-Program-load = record {
       ≡ saves.and_then (specs.next_parts (now.count - length now.parts) now.parts now.from.old.left.now) (λ parts.
           cond (ltb now.output now.count) (Some (record { shape = now.shape; parts = parts.0; output = now.output; }, parts.1)) None);
   };
+  loop-parts-measure = λ now. now.count - length now.parts;
 }
 
 abbrev pub impl-Program-from_tape : goal.impl-Program-from_tape-given {0}
@@ -57,6 +59,7 @@ unsupported = record {
     inside : now.k ≤ suc now.output;
     supported : (j : ℕ) → j < now.k → specs.Stands now.tape.now j None → ⊥;
   };
+  loop-k-measure = λ now. suc now.output - now.k;
 }
 
 abbrev pub same : goal.same-given {0}
@@ -65,6 +68,7 @@ same = record {
     inside : now.i ≤ length now.a.now;
     equal : (k : ℕ) → k < now.i → get_elem? now.b.now k ≡ get_elem? now.a.now k;
   };
+  loop-i-measure = λ now. length now.a - now.i;
 }
 
 abbrev pub alike : goal.alike-given {0}
@@ -73,4 +77,5 @@ alike = record {
     inside : now.i ≤ length now.a.now;
     equal : (k : ℕ) → k < now.i → get_elem? now.b.now k ≡ get_elem? now.a.now k;
   };
+  loop-i-measure = λ now. length now.a - now.i;
 }

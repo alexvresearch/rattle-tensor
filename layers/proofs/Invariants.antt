@@ -20,6 +20,7 @@ random = record {
     each : kernel_specs.Each (specs.cell now.seed now.limit) (length now.cells) now.cells;
     small : specs.finite now.limit ≡ true → (k : ℕ) → k < length now.cells → specs.Inside_limit now.limit (kernel_specs.item now.cells k);
   };
+  loop-cells-measure = λ now. now.count - length now.cells;
 }
 
 abbrev pub impl-Epoch-a-run : (generics : _) → goal.impl-Epoch-a-run-given {0} generics
@@ -28,6 +29,7 @@ impl-Epoch-a-run generics = record {
     history : (n : ℕ) × specs.Visits (generics.F-Fn.post now.args.step.now) n
       now.args.self.old now.self.old now.args.state.old now.state.old;
   };
+  loop-self-measure = λ now. now.self.rows - now.self.seen;
 }
 
 abbrev pub same_name : goal.same_name-given {0}
@@ -36,6 +38,7 @@ same_name = record {
     inside : now.k ≤ length now.a.now;
     equal : (i : ℕ) → i < now.k → get_elem? now.b.now i ≡ get_elem? now.a.now i;
   };
+  loop-k-measure = λ now. length now.a - now.k;
 }
 
 abbrev pub impl-Parameters-index : goal.impl-Parameters-index-given {0}
@@ -44,6 +47,7 @@ impl-Parameters-index = record {
     inside : now.i ≤ length now.self.now.entries;
     skipped : specs.Skipped now.self.now.entries now.name.now now.i;
   };
+  loop-i-measure = λ now. length now.self.entries - now.i;
 }
 
 abbrev pub impl-Parameters-fits : goal.impl-Parameters-fits-given {0}
@@ -52,6 +56,7 @@ impl-Parameters-fits = record {
     inside : now.i ≤ length now.self.now.entries;
     fits : specs.Fits now.self.now.entries now.other.now.entries now.i;
   };
+  loop-i-measure = λ now. length now.self.entries - now.i;
 }
 
 abbrev pub same_axes : goal.same_axes-given {0}
@@ -60,6 +65,7 @@ same_axes = record {
     inside : now.k ≤ length now.a.now;
     equal : (i : ℕ) → i < now.k → get_elem? now.b.now i ≡ get_elem? now.a.now i;
   };
+  loop-k-measure = λ now. length now.a - now.k;
 }
 
 abbrev pub impl-AdamModel-save : goal.impl-AdamModel-save-given {0}
@@ -71,6 +77,7 @@ impl-AdamModel-save = record {
     whole : (k : ℕ) (name : List ℕ) (it : Tensor) (slot : Adam) → k < now.i
       → get_elem? now.self.now.parameters.entries k ≡ Some (name, it) → get_elem? now.self.now.slots k ≡ Some slot → specs.Portable name it slot;
   };
+  loop-i-measure = λ now. length now.self.slots - now.i;
 }
 
 abbrev pub impl-AdamModel-load : goal.impl-AdamModel-load-given {0}
@@ -79,6 +86,7 @@ impl-AdamModel-load = record {
     inside : now.i ≤ now.count;
     told : specs.next_entries (now.count - now.i) now.model now.from.old.left.now ≡ specs.next_model now.args.from.old.left.now;
   };
+  loop-i-measure = λ now. now.count - now.i;
 }
 
 abbrev pub impl-Parameters-agrees : goal.impl-Parameters-agrees-given {0}
@@ -87,6 +95,7 @@ impl-Parameters-agrees = record {
     inside : now.i ≤ length now.self.now.entries;
     agrees : specs.AgreesTo now.i now.self.now.entries now.changes.now;
   };
+  loop-i-measure = λ now. length now.self.entries - now.i;
 }
 
 abbrev pub impl-Parameters-descend : goal.impl-Parameters-descend-given {0}

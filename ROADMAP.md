@@ -13,9 +13,13 @@ The [optimizer proof scope](API.md#optimizers) now covers individual cell
 updates. Worker progress remains open for scheduled updates and products.
 The [gradient helpers](API.md#gradient-termination) cover serial transforms.
 [Recording inputs and shape changes](API.md#tape) and converting array
-precision also have
-termination proofs. The full backward pass still depends on worker and
+precision also have termination proofs. The full backward pass still depends on worker and
 solver progress.
+
+[Program serialization](API.md#exported-networks-main) and
+[parameter lookup](API.md#layers-and-losses) have termination proofs.
+[Epoch runs](API.md#training-and-evaluation-callbacks) terminate for
+terminating callbacks. Executing a program can still require worker progress.
 
 [Singular vector gradients](API.md#gradients-through-left-singular-vectors) now work for square, tall and wide matrices on main. [`Tape::svd`](examples/svd_loss.rt) combines both vector gradients with the singular values. Eigenvector gradients for distinct eigenvalues are available [standalone](API.md#gradients-through-eigenvectors) and [on the tape](API.md#tape).
 

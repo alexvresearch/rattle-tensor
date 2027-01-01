@@ -2,6 +2,10 @@
 
 ## Unreleased on main
 
+- Prove termination for [program serialization](API.md#exported-networks-main),
+  parameter lookup and [Adam model storage](API.md#layers-and-losses).
+  [Epoch runs](API.md#training-and-evaluation-callbacks) also terminate
+  when the callback terminates for every input.
 - Prove termination for [recording inputs and shape changes](API.md#tape)
   and for array operations other than matrix multiplication.
 - Prove termination for [serial gradient helpers](API.md#gradient-termination)

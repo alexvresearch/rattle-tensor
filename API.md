@@ -562,6 +562,9 @@ the input gradient.
 
 ## Layers and losses
 
+Parameter lookup and saving and loading an Adam model terminate. Matrix
+products and scheduled optimizer steps still depend on worker progress.
+
 Calls taking `&mut tape` record operations and return the place of the result.
 After an error, the tape may hold some arrays that the result didn't get to use.
 
@@ -637,6 +640,10 @@ For example, means of 1, 2 and 9 on batches of 2, 2 and 1 rows give
 `(2 × 1 + 2 × 2 + 1 × 9) / 5 = 3`.
 
 ### Training and evaluation callbacks
+
+`Epoch::run` terminates if the `step` callback terminates on every input.
+Each successful batch reduces the number of rows left. A callback that
+uses worker-backed products still depends on worker progress.
 
 `run` calls `step(&mut state, first_row, inputs, targets)` with a zero-based
 starting row and two owned batch tensors. Put the model and any optimizer
@@ -786,6 +793,10 @@ older save, messages of steps after it are `Early` and come again later. Give
 each worker the same number of rows, or the mean is not that of the whole batch.
 
 ## Exported networks (main)
+
+Saving and loading a `Program` terminate, including rejection of invalid
+bytes. Building a program from a tape also runs it. Neither that operation
+nor execution in general has a termination proof for worker-backed products.
 
 [The example](examples/export.rt) trains an image classifier, exports it and
 runs the file without the network's code.

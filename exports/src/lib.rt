@@ -1,7 +1,7 @@
 //! Trained networks as plain lists of operations, to run or to keep in a file.
 
 #![targets("x86_64-linux")]
-#![never_panics]
+#![total]
 
 use kernels::{Binary, Fold, Unary};
 use saves::{put_counts, put_size, put_tensor, Reader};
@@ -67,6 +67,8 @@ impl Program {
     /// gives the output on the tape bit for bit. `Error::Mismatch` if it
     /// doesn't, if a place is not on the tape or if an operation can't be
     /// exported. `unsupported` finds that operation.
+    #[partial]
+    #[never_panics]
     pub fn from_tape(tape: &Tape, input: usize, output: usize) -> Result<Self, Error>
         ensures exported { (it : _) → result ≡ Ok it → specs.Exported tape.now input output it }
         ensures refused { (error : _) → result ≡ Err error → (error ≡ tensor_types.Mismatch) × specs.Unexported tape.now input output }
@@ -108,6 +110,8 @@ impl Program {
 
     /// The output for this input. Matrix products use up to `threads` threads.
     /// `Error::Mismatch` if the shape isn't that of the program.
+    #[partial]
+    #[never_panics]
     pub fn run(&self, input: &Tensor, threads: usize) -> Result<Tensor, Error>
         ensures run { specs.Runs self.now input.now result }
     {
@@ -250,6 +254,8 @@ fn comes_after(part: &Part, k: usize) -> bool
 }
 
 // Work out one operation. Its array goes to the end of the tape.
+#[partial]
+#[never_panics]
 fn play(tape: &mut Tape, part: &Part, input: &Tensor, threads: usize) -> Result<usize, Error>
     ensures played {
         (at : _) → result ≡ Ok at → (made : _) × specs.Makes part.now input.now tape.old.values made × (tape.new.values ≡ tape.old.values ++ made ∷ [])

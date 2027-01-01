@@ -1,7 +1,7 @@
 //! Layers and losses of neural networks, recorded on a tape.
 
 #![targets("x86_64-linux")]
-#![never_panics]
+#![total]
 
 use kernels::{Binary, Fold, Unary};
 use std::num::casts::FloatCast;
@@ -64,6 +64,8 @@ fn average(tape: &mut Tape, x: usize, by: f64) -> Result<usize, Error>
 
 /// A layer that multiplies the rows of `x` by `weights` and adds `start`.
 /// Returns the place of the result.
+#[partial]
+#[never_panics]
 pub fn dense(tape: &mut Tape, x: usize, weights: usize, start: usize, threads: usize) -> Result<usize, Error>
     ensures recorded { (at : _) → result ≡ Ok at → specs.Dense x weights start tape.old tape.new at }
     ensures told { tensor_specs.Told (specs.Undense x weights start tape.old) result }
@@ -217,6 +219,8 @@ fn planes(tape: &mut Tape, x: usize, parts: usize, last: usize) -> Result<usize,
 
 /// `conv2d` with `count` filters of `rows` by `columns` cells.
 #[allow(clippy::too_many_arguments)]
+#[partial]
+#[never_panics]
 fn filtered(tape: &mut Tape, x: usize, weights: usize, start: usize, count: usize, rows: usize, columns: usize, step: usize, edge: usize, threads: usize) -> Result<usize, Error>
     ensures recorded { (at : _) → result ≡ Ok at → specs.Filtered x weights start count rows columns step edge tape.old tape.new at }
     ensures told { tensor_specs.Told (specs.Unfiltered x weights start count rows columns step edge tape.old) result }
@@ -239,6 +243,8 @@ fn filtered(tape: &mut Tape, x: usize, weights: usize, start: usize, count: usiz
 /// whose axes are image, filter, row and column, so a shape of `[filters, 1, 1]`
 /// has one number for each filter.
 #[allow(clippy::too_many_arguments)]
+#[partial]
+#[never_panics]
 pub fn conv2d(tape: &mut Tape, x: usize, weights: usize, start: usize, step: usize, edge: usize, threads: usize) -> Result<usize, Error>
     ensures recorded { (at : _) → result ≡ Ok at → specs.Conv2d x weights start step edge tape.old tape.new at }
     ensures summed { (at : _) → result ≡ Ok at → specs.Convolved x weights start step edge tape.old tape.new at }
@@ -386,6 +392,8 @@ pub fn random(shape: Vec<usize>, limit: f64, seed: u64) -> Result<Tensor, Error>
 
 /// Multiply every matrix of `input` by the same two-dimensional `weights`.
 /// The repeated weights are materialized before the products are computed.
+#[partial]
+#[never_panics]
 pub fn matmul_shared(input: &Tensor, weights: &Tensor, threads: usize) -> Result<Tensor, Error>
     ensures products { (it : _) → result ≡ Ok it → specs.SharedProduct input.now weights.now it }
     ensures told { tensor_specs.Told (specs.UnsharedProduct input.now.shape weights.now.shape) result }
@@ -405,6 +413,8 @@ pub fn matmul_shared(input: &Tensor, weights: &Tensor, threads: usize) -> Result
 }
 
 /// Broadcast only the batch axes, then multiply matching matrices.
+#[partial]
+#[never_panics]
 pub fn matmul_broadcast(left: &Tensor, right: &Tensor, threads: usize) -> Result<Tensor, Error>
     ensures products { (it : _) → result ≡ Ok it → specs.BatchProduct left.now right.now it }
     ensures told { tensor_specs.Told (specs.UnbatchProduct left.now.shape right.now.shape) result }
@@ -415,6 +425,8 @@ pub fn matmul_broadcast(left: &Tensor, right: &Tensor, threads: usize) -> Result
 
 /// Record two broadcasts followed by a matched matrix product. The reverse
 /// walk reduces each change to its input shape with `sum_to`.
+#[partial]
+#[never_panics]
 pub fn matmul_broadcast_on_tape(tape: &mut Tape, a: usize, b: usize, threads: usize) -> Result<usize, Error>
     ensures recorded { (at : _) → result ≡ Ok at → specs.BatchLayer a b tape.old tape.new at }
     ensures told { tensor_specs.Told (specs.UnbatchLayer a b tape.old) result }
@@ -426,6 +438,8 @@ pub fn matmul_broadcast_on_tape(tape: &mut Tape, a: usize, b: usize, threads: us
     record_expanded(tape, a, b, first, second, threads)
 }
 
+#[partial]
+#[never_panics]
 fn record_expanded(tape: &mut Tape, a: usize, b: usize, first: Vec<usize>, second: Vec<usize>, threads: usize) -> Result<usize, Error>
     ensures recorded {
         (at : _) → result ≡ Ok at → specs.ExpandedLayer a b «first» «second» tape.old tape.new at
@@ -466,6 +480,8 @@ fn batch_shapes(left: &Tensor, right: &Tensor) -> Result<(Vec<usize>, Vec<usize>
     Ok((first, second))
 }
 
+#[partial]
+#[never_panics]
 fn expanded_product(left: &Tensor, right: &Tensor, first: Vec<usize>, second: Vec<usize>, threads: usize) -> Result<Tensor, Error>
     ensures products {
         (it : _) → result ≡ Ok it → specs.ExpandedProduct left.now right.now «first» «second» it
@@ -760,6 +776,8 @@ impl Parameters {
     /// Take `rate` times the gradient off each parameter that has one at its
     /// own place in the list. The others stay as they are. On error nothing
     /// changes.
+    #[partial]
+    #[never_panics]
     pub fn descend(&mut self, changes: &[Option<Tensor>], rate: f64, threads: usize) -> Result<(), Error>
         ensures moved { (it : _) → result ≡ Ok it → specs.Descended changes.now rate self.old.entries self.new.entries }
         ensures told { tensor_specs.Told (specs.Unagreed self.old.entries changes.now) result }
@@ -855,6 +873,8 @@ impl AdamModel {
     }
 
     /// Apply the gradient to this parameter alone. Require its full shape.
+    #[partial]
+    #[never_panics]
     pub fn step(&mut self, name: &[u8], gradient: &Tensor, threads: usize) -> Result<(), Error>
         ensures moved { (it : _) → result ≡ Ok it → specs.Trained self.old self.new name.now gradient.now }
         ensures told { tensor_specs.Told (specs.Untrained self.old name.now gradient.now) result }
@@ -869,6 +889,8 @@ impl AdamModel {
     /// Step each parameter that has a gradient at its own place in the list,
     /// in the order of registration. The others stay as they are. On error
     /// nothing changes.
+    #[partial]
+    #[never_panics]
     pub fn follow(&mut self, changes: &[Option<Tensor>], threads: usize) -> Result<(), Error>
         ensures moved { (it : _) → result ≡ Ok it → specs.Followed changes.now self.old self.new }
         ensures told { tensor_specs.Told (specs.Unagreed self.old.parameters.entries changes.now) result }
