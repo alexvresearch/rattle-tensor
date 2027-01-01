@@ -21,6 +21,10 @@ solver progress.
 [Epoch runs](API.md#training-and-evaluation-callbacks) terminate for
 terminating callbacks. Executing a program can still require worker progress.
 
+[Training loops](API.md#training-loops-main) have termination proofs under
+the callback guarantees. [Message handling](API.md#training-on-several-workers-main)
+also terminates. The proof excludes worker-backed aggregation and commits.
+
 [Singular vector gradients](API.md#gradients-through-left-singular-vectors) now work for square, tall and wide matrices on main. [`Tape::svd`](examples/svd_loss.rt) combines both vector gradients with the singular values. Eigenvector gradients for distinct eigenvalues are available [standalone](API.md#gradients-through-eigenvectors) and [on the tape](API.md#tape).
 
 [Ragged batches](API.md#ragged-batches-main) on main support one variable axis, masked padding and explicit gradients. The [sales example](examples/ragged.rt) includes an empty row.

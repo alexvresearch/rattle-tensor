@@ -2,7 +2,7 @@
 //! whatever happens to their messages on the way.
 
 #![targets("x86_64-linux")]
-#![never_panics]
+#![total]
 
 use kernels::Binary;
 use layers::AdamModel;
@@ -170,6 +170,8 @@ fn part(slot: &Option<Vec<Option<Tensor>>>, place: usize) -> Option<&Tensor>
     changes[place].as_ref()
 }
 
+#[partial]
+#[never_panics]
 fn add(sum: &mut Option<Tensor>, change: &Tensor, threads: usize)
     requires same { (old : _) → sum.old ≡ Some old → change.now.shape ≡ old.shape }
     ensures { (it : _) × (sum.new ≡ Some it) × specs.Added sum.old change.now it }
@@ -182,6 +184,8 @@ fn add(sum: &mut Option<Tensor>, change: &Tensor, threads: usize)
 
 // The sum of one parameter's gradients in the order of the workers, or nothing
 // if no worker has one.
+#[partial]
+#[never_panics]
 fn sum(arrived: &[Option<Vec<Option<Tensor>>>], place: usize, threads: usize) -> Option<Tensor>
     requires alike { specs.Alike arrived.now place }
     ensures { specs.Summed place arrived.now result }
@@ -242,6 +246,8 @@ impl Rounds {
     }
 
     // The mean of each parameter's gradients.
+    #[partial]
+    #[never_panics]
     fn means(&self, threads: usize) -> Vec<Option<Tensor>>
         ensures { specs.Means self.now.arrived (length self.now.model.parameters.entries) result }
         ensures { layer_specs.Agrees self.now.model.parameters.entries result }
@@ -258,6 +264,8 @@ impl Rounds {
 
     /// Take one step with Adam once every worker's gradients are here. Then
     /// wait for the next ones. If it returns `Held`, nothing changed.
+    #[partial]
+    #[never_panics]
     pub fn commit(&mut self, threads: usize) -> Result<(), Held>
         ensures done { (it : _) → result ≡ Ok it → specs.Committed self.old self.new }
         ensures kept { (held : _) → result ≡ Err held → self.new ≡ self.old }

@@ -17,6 +17,7 @@ nobody = record {
     inside : length now.arrived ≤ now.args.workers;
     empty : now.arrived ≡ replicate (length now.arrived) None;
   };
+  loop-arrived-measure = λ now. now.workers - length now.arrived;
 }
 
 abbrev pub sum : goal.sum-given {0}
@@ -34,6 +35,7 @@ put_changes = record {
     written : now.bytes.old ≡ now.args.bytes.old ++ specs.changes_bytes (take now.place now.changes.now);
     whole : (place : ℕ) → place < now.place → specs.Sendable (get_or now.changes.now place None);
   };
+  loop-place-measure = λ now. length now.changes - now.place;
 }
 
 abbrev pub next_changes : goal.next_changes-given {0}
@@ -43,6 +45,7 @@ next_changes = record {
     told : joined now.changes (saves.next_many specs.next_change (now.count - length now.changes) now.from.old.left.now)
       ≡ saves.next_many specs.next_change now.args.count now.args.from.old.left.now;
   };
+  loop-changes-measure = λ now. now.count - length now.changes;
 }
 
 abbrev pub impl-Rounds-missing : goal.impl-Rounds-missing-given {0}
@@ -50,6 +53,7 @@ impl-Rounds-missing = record {
   loop-worker = λ now. record {
     here : (worker : ℕ) → worker < now.worker → (changes : specs.Changes) × (get_or now.self.now.arrived worker None ≡ Some changes);
   };
+  loop-worker-measure = λ now. length now.self.arrived - now.worker;
 }
 
 abbrev pub impl-Rounds-means : goal.impl-Rounds-means-given {0}

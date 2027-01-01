@@ -2,6 +2,8 @@
 
 ## Unreleased on main
 
+- Prove termination for [training and evaluation loops](API.md#training-loops-main)
+  with terminating callbacks and for [round storage and message delivery](API.md#training-on-several-workers-main).
 - Prove termination for [program serialization](API.md#exported-networks-main),
   parameter lookup and [Adam model storage](API.md#layers-and-losses).
   [Epoch runs](API.md#training-and-evaluation-callbacks) also terminate

@@ -1,7 +1,7 @@
 //! Fits named parameters over shuffled epochs that can stop and start again.
 
 #![targets("x86_64-linux")]
-#![never_panics]
+#![total]
 
 use exports::Program;
 use layers::{batch_end, mix, AdamModel, Epoch, Parameters};
@@ -16,6 +16,7 @@ ghost { use Rattle.kernels.specs as kernel_specs };
 ghost { use Rattle.tensors.specs as tensor_specs };
 ghost { use Rattle.tensors.types as tensor_types };
 ghost { use Rattle.training.specs as specs };
+ghost { use Rattle.training.types as types };
 ghost { from Prim.Native.Nat use ◌-◌, ◌<◌, ◌≤◌ };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
 ghost { from native.List use get_elem?, get_or, length };
@@ -163,6 +164,7 @@ impl Fit {
         ensures passed {
             specs.Pass (F-Fn.post step.now) (C-Fn.post after.now) inputs.now targets.now self.old self.new state.old state.new result
         }
+        ensures grown { result ≡ Ok types.Complete → length self.old.means < length self.new.means }
     {
         if !same(inputs.shape(), &self.inputs) || !same(targets.shape(), &self.targets) { return Err(Error::Mismatch); }
         let Some(seed) = self.seed else { return self.cover(state, inputs, targets, step, after); };
@@ -187,6 +189,7 @@ impl Fit {
         ensures covered {
             specs.Covers (F-Fn.post step.now) (C-Fn.post after.now) inputs.now targets.now self.old self.new state.old state.new result
         }
+        ensures grown { result ≡ Ok types.Complete → length self.old.means < length self.new.means }
     {
         let mut epoch = match Epoch::at(inputs, targets, self.size, self.seen, self.total) { Ok(it) => it, Err(_) => unreachable!() };
         let ran = epoch.run(state, step);
@@ -373,6 +376,8 @@ where
 /// The gradient of each parameter for one batch, in the order of registration,
 /// and the loss. Nothing is updated, so that several workers can each take a part
 /// of a batch and `Rounds` can add up what they find.
+#[partial]
+#[never_panics]
 pub fn gradients<N, L>(parameters: &Parameters, x: Tensor, y: Tensor, network: &N, loss: &L, threads: usize) -> Result<(Vec<Option<Tensor>>, f64), Error>
 where
     N: Fn<0>(&mut Tape, Places<'_>, usize) -> Result<usize, Error>,
@@ -392,6 +397,8 @@ where
 /// `network(tape, places, input)` records the network and returns the place of
 /// its output. `loss(tape, output, targets)` records the loss, one cell, and
 /// returns its place. On error the model doesn't change.
+#[partial]
+#[never_panics]
 pub fn learn<N, L>(model: &mut AdamModel, x: Tensor, y: Tensor, network: &N, loss: &L, threads: usize) -> Result<f64, Error>
 where
     N: Fn<0>(&mut Tape, Places<'_>, usize) -> Result<usize, Error>,
@@ -409,6 +416,8 @@ where
 }
 
 /// Like `learn`, but take `rate` times the gradient off each parameter.
+#[partial]
+#[never_panics]
 pub fn learn_by_descent<N, L>(parameters: &mut Parameters, rate: f64, x: Tensor, y: Tensor, network: &N, loss: &L, threads: usize) -> Result<f64, Error>
 where
     N: Fn<0>(&mut Tape, Places<'_>, usize) -> Result<usize, Error>,
@@ -457,6 +466,9 @@ where
     ensures visited {
         specs.GradesBatch (N-Fn.post network.now) (L-Fn.post loss.now) parameters.now epoch.old epoch.new result
     }
+    ensures grown {
+        (it : _) → result ≡ Ok it → (epoch.old.seen < epoch.new.seen) × (epoch.new.rows ≡ epoch.old.rows)
+    }
 {
     let pair = match epoch.batch() { Ok(it) => it, Err(error) => return Err(error) };
     let Some((x, y)) = pair else { unreachable!() };
@@ -498,6 +510,8 @@ where
 ///
 /// `Error::Mismatch` if `network` records something that can't be exported,
 /// such as solving.
+#[partial]
+#[never_panics]
 pub fn export<N>(parameters: &Parameters, sample: &Tensor, network: &N) -> Result<Program, Error>
 where
     N: Fn<0>(&mut Tape, Places<'_>, usize) -> Result<usize, Error>,

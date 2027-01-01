@@ -723,6 +723,12 @@ bytes with the lowest first. A list or a name starts with its length.
 
 ## Training loops (main)
 
+`Fit::run`, `evaluate` and `predict` have termination guarantees when the
+callbacks they take terminate on every input. A completed training pass adds
+a mean and a successful evaluation batch advances the row count. A callback
+that runs backpropagation or a worker update still needs its own progress
+guarantee.
+
 [The example](examples/training_loop.rt) trains a small network over shuffled
 rows, scores held-out rows after each epoch, keeps the best weights, saves to a
 file, goes on from it and stops early.
@@ -764,6 +770,9 @@ A snapshot has no data in it. Pass the same data after a restart: `run` checks
 only the shapes. The file is `RTR1`, the `Fit`, the note and the model.
 
 ## Training on several workers (main)
+
+Delivering a message and saving or loading a round terminate. Aggregating
+the gradients and committing an update still require worker progress.
 
 [`Rounds`](examples/together.rt) keeps one model that a fixed number of workers
 train together. For each step every worker finds the gradients of its own rows.

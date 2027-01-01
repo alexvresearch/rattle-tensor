@@ -4,7 +4,7 @@ use Rattle.training.crate.given {𝓁} as goal
 use Rattle.kernels.specs as kernel_specs
 use Rattle.layers.specs as layer_specs
 use Rattle.training.specs as specs
-from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.kernels.specs use none
 from Rattle.shapes.specs use cells
 from Rattle.tapes.types use Fixed, Input
@@ -21,11 +21,13 @@ shuffled = record {
     inside : length now.order ≤ now.count;
     order : now.order ≡ specs.upto (length now.order);
   };
+  loop-order-measure = λ now. now.count - length now.order;
   loop-left = λ now. record {
     inside : now.left ≤ now.count;
     walk : specs.walk now.left now.state now.order ≡ specs.shuffle now.args.count now.args.seed;
     once : specs.Once now.count now.order;
   };
+  loop-left-measure = λ now. now.left;
 }
 
 abbrev pub take_rows : goal.take_rows-given {0}
@@ -35,6 +37,7 @@ take_rows = record {
     values : now.values ≡ specs.gathered now.table.now.values (cells (drop 1 now.table.now.shape)) (take now.i now.rows.now);
     below : specs.Below (get_or now.table.now.shape 0 0) (take now.i now.rows.now);
   };
+  loop-i-measure = λ now. length now.rows - now.i;
 }
 
 abbrev pub impl-Fit-run : (generics : _) → goal.impl-Fit-run-given {0} generics
@@ -43,6 +46,7 @@ impl-Fit-run generics = record {
     history : (count : ℕ) × specs.Epochs (generics.F-Fn.post now.args.step.now) (generics.C-Fn.post now.args.after.now)
       now.args.inputs.now now.args.targets.now count now.args.self.old now.self.old now.args.state.old now.state.old;
   };
+  loop-self-measure = λ now. now.epochs - length now.self.means;
 }
 
 abbrev pub same : goal.same-given {0}
@@ -51,6 +55,7 @@ same = record {
     inside : now.i ≤ length now.a.now;
     equal : (k : ℕ) → k < now.i → get_elem? now.b.now k ≡ get_elem? now.a.now k;
   };
+  loop-i-measure = λ now. length now.a - now.i;
 }
 
 abbrev pub started : goal.started-given {0}
@@ -60,6 +65,7 @@ started = record {
     steps : now.tape.steps ≡ replicate now.i (cond now.learns Input Fixed);
     values : now.tape.values ≡ specs.tensors (take now.i now.parameters.now.entries);
   };
+  loop-i-measure = λ now. length now.parameters.entries - now.i;
 }
 
 abbrev pub evaluate : (generics : _) → goal.evaluate-given {0} generics
@@ -69,6 +75,7 @@ evaluate generics = record {
       (specs.Grading (generics.N-Fn.post now.args.network.now) (generics.L-Fn.post now.args.loss.now) now.args.parameters.now) count
       now.epoch-initial now.epoch tt tt;
   };
+  loop-epoch-measure = λ now. now.rows - now.epoch.seen;
 }
 
 abbrev pub predict : (generics : _) → goal.predict-given {0} generics
@@ -78,4 +85,5 @@ predict generics = record {
     pieces : (count : ℕ) × specs.Pieces (generics.N-Fn.post now.args.network.now) now.args.parameters.now now.args.inputs.now now.args.size
       count now.seen now.tail now.values;
   };
+  loop-seen-measure = λ now. now.rows - now.seen;
 }
