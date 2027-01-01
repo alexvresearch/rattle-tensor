@@ -3,7 +3,7 @@ mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.tensors.crate.given {𝓁} as goal
 use Rattle.tensors.specs as specs
 use Rattle.shapes.specs as shape_specs
-from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from native.List use drop, get_elem?, get_or, length
 from std.Path use ◌≡◌
 
@@ -13,6 +13,7 @@ same = record {
     inside : now.k ≤ length now.a.now;
     equal : (i : ℕ) → i < now.k → get_elem? now.b.now i ≡ get_elem? now.a.now i;
   };
+  loop-k-measure = λ now. length now.a - now.k;
 }
 
 abbrev pub impl-Tensor-sum_to : goal.impl-Tensor-sum_to-given {0}
@@ -23,6 +24,7 @@ impl-Tensor-sum_to = record {
     folds : specs.Flattens now.own now.axis now.self.now.shape;
     reduced : specs.Reduced now.own now.axis now.self.now.shape now.self.now.values now.so_far.shape now.so_far.values;
   };
+  loop-axis-measure = λ now. now.rank - now.axis;
 }
 
 abbrev pub contains : goal.contains-given {0}
@@ -31,6 +33,7 @@ contains = record {
     inside : now.k ≤ length now.shape.now;
     below : (k : ℕ) → k < now.k → get_or now.index.now k 0 < get_or now.shape.now k 0;
   };
+  loop-k-measure = λ now. length now.shape - now.k;
 }
 
 abbrev pub position : goal.position-given {0}
@@ -40,4 +43,5 @@ position = record {
     remains : now.at + shape_specs.offset (drop now.k now.index.now) (drop now.k now.steps.now)
         ≡ now.start + shape_specs.offset now.index.now now.steps.now;
   };
+  loop-k-measure = λ now. length now.index - now.k;
 }

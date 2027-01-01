@@ -3,6 +3,10 @@
 The aim is a complete tensor library in plain Rattle. Each step comes with its
 proofs.
 
+The [64-bit tensor crate](API.md#backends-main) now proves termination
+for operations that run without the worker pool. The remaining six
+methods need a termination guarantee from the worker layer.
+
 [Singular vector gradients](API.md#gradients-through-left-singular-vectors) now work for square, tall and wide matrices on main. [`Tape::svd`](examples/svd_loss.rt) combines both vector gradients with the singular values. Eigenvector gradients for distinct eigenvalues are available [standalone](API.md#gradients-through-eigenvectors) and [on the tape](API.md#tape).
 
 [Ragged batches](API.md#ragged-batches-main) on main support one variable axis, masked padding and explicit gradients. The [sales example](examples/ragged.rt) includes an empty row.

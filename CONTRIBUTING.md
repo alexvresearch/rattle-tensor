@@ -28,8 +28,10 @@ The optional [Threads adapter](tiles/README.md#check-the-proofs) has its own
 target. Its contracts cover row partitioning and ordered products on return.
 When a call meets a function's requirements, the library is proved to stay
 inside its slices, not to overflow an integer and not to panic. The crates with
-`#![total]` at the top, such as `shapes`, `kernels` and `halves`, are also proved to
-finish. The proofs of `solving` rest on the contracts of the linear algebra library,
+[`#![total]`](tensors/src/lib.rt) at the top, such as `shapes`, `kernels` and `halves`, also
+require a proof of termination by default. In `tensors`, six
+[worker-dependent methods](API.md#backends-main) carry `#[partial]` and
+retain `#[never_panics]`. The proofs of `solving` rest on the contracts of the linear algebra library,
 and `./run prove` checks those as well.
 
 | Function | What its contract covers |

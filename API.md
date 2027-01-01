@@ -86,6 +86,13 @@ Times in microseconds, [measured](benches/mixed.rt) on one thread of an Apple M-
 
 `Backend` picks the kernels for one call of `matmul_with` or `fold_with`.
 
+For a matrix product with a proof of termination, use `matmul_with`.
+The [64-bit tensor crate](tensors/src/lib.rt) also proves termination
+for its other operations except the six that rely on worker progress.
+Those are `matmul`, `matmul_on`, `turned_matmul_on`, `matmul_each`,
+`combine_in_place` and `scale_in_place`. They retain their panic and
+result guarantees.
+
 | Backend | Name | Kernels |
 | --- | --- | --- |
 | `Backend::Avx2` | `avx2` | Four and eight numbers at a time. `matmul`, `matmul_on` and `fold` use these |

@@ -1,7 +1,12 @@
 //! Arrays of 64-bit floats with any number of axes, stored in row-major order.
+//!
+//! The six methods that call the workers crate directly or through
+//! `matmul_on` guarantee panic freedom. Their termination depends on
+//! worker progress. For a matrix product with a termination guarantee,
+//! use `matmul_with`.
 
 #![targets("x86_64-linux")]
-#![never_panics]
+#![total]
 
 use std::num::MaybeNan;
 use std::num::casts::FloatCast;
@@ -207,6 +212,8 @@ impl Tensor {
     }
 
     /// The product of two matrices.
+    #[partial]
+    #[never_panics]
     pub fn matmul(&self, other: &Tensor) -> Result<Self, Error>
         ensures product {
             (it : _) → result ≡ Ok it
@@ -218,6 +225,8 @@ impl Tensor {
     { self.matmul_on(other, 1) }
 
     /// The same product on up to `threads` threads.
+    #[partial]
+    #[never_panics]
     pub fn matmul_on(&self, other: &Tensor, threads: usize) -> Result<Self, Error>
         ensures product {
             (it : _) → result ≡ Ok it
@@ -267,6 +276,8 @@ impl Tensor {
     /// The matrix product of this matrix, with its axes exchanged, and `other`. It
     /// gives the same as `swap_axes(0, 1)` and then `matmul_on`, without a copy of
     /// the matrix.
+    #[partial]
+    #[never_panics]
     pub fn turned_matmul_on(&self, other: &Tensor, threads: usize) -> Result<Self, Error>
         ensures product {
             (it : _) → result ≡ Ok it
@@ -296,6 +307,8 @@ impl Tensor {
 
     /// The product of each two matrices at the same place. The last two axes are
     /// the matrices, and the axes before them must be the same in both arrays.
+    #[partial]
+    #[never_panics]
     pub fn matmul_each(&self, other: &Tensor, threads: usize) -> Result<Self, Error>
         ensures products {
             (it : _) → result ≡ Ok it
@@ -518,6 +531,8 @@ impl Tensor {
 
     /// `combine`, written over this array, on up to `threads` threads. It needs no
     /// new memory. Both arrays must have the same shape, or this one stays as it was.
+    #[partial]
+    #[never_panics]
     pub fn combine_in_place(&mut self, op: Binary, other: &Tensor, threads: usize) -> Result<(), Error>
         ensures shape { self.new.shape ≡ self.old.shape }
         ensures cells {
@@ -536,6 +551,8 @@ impl Tensor {
     }
 
     /// `scale`, written over this array, on up to `threads` threads.
+    #[partial]
+    #[never_panics]
     pub fn scale_in_place(&mut self, op: Binary, by: f64, threads: usize)
         ensures shape { self.new.shape ≡ self.old.shape }
         ensures cells { kernel_specs.Each (kernel_specs.scaled op self.old.values by) (length self.old.values) self.new.values }

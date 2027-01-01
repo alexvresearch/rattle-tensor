@@ -2,6 +2,9 @@
 
 ## Unreleased on main
 
+- Prove termination for the [64-bit tensor operations](API.md#backends-main)
+  that run independently of the worker pool, including `matmul_with`.
+
 - [`Rounds`](API.md#training-on-several-workers-main) trains one model with several workers.
   Lost, repeated and late messages and restarts are proved not to change the result.
   `gradients` gives the gradients of a batch without an update.
