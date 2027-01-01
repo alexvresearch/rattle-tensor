@@ -55,6 +55,7 @@ impl<'a, T, W: Work<T>> HasKey for Job<'a, T, W> {
 }
 
 impl<'a, T, W: Work<T>> Job<'a, T, W> {
+    #[total]
     fn new(work: &'a W, index: usize, part: &'a mut [T]) -> Self
         requires { W-Work.ready work.now index part.old }
         ensures { (result.work.now ≡ work.now) × (result.index ≡ index) × (result.whole.1 ≡ part) }
@@ -78,6 +79,7 @@ impl<'a, T, W: Work<T>> Job<'a, T, W> {
 }
 
 /// Cuts a slice into jobs of `size` items. The last may be shorter.
+#[total]
 fn split<'a, T, W: Work<T>>(items: &'a mut [T], size: usize, work: &'a W) -> Vec<KeyedMutex<Job<'a, T, W>>>
     requires positive { 0 < size }
     requires ready { specs.Waits (W-Work.ready work.now) size 0 items.old }

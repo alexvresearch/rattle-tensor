@@ -11,6 +11,9 @@ and [tensor storage](saves/src/lib.rt) crates now prove termination for
 all their operations, including inputs that return a validation error.
 The [optimizer proof scope](API.md#optimizers) now covers individual cell
 updates. Worker progress remains open for scheduled updates and products.
+Preparing jobs and managing helper offers now have termination proofs.
+Proving that scheduled jobs finish still requires progress guarantees for
+callbacks and synchronization.
 The [gradient helpers](API.md#gradient-termination) cover serial transforms.
 [Recording inputs and shape changes](API.md#tape) and converting array
 precision also have termination proofs. The full backward pass still depends on worker and

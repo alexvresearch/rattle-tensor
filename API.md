@@ -98,6 +98,12 @@ Those are `matmul`, `matmul_on`, `turned_matmul_on`, `matmul_each`,
 `combine_in_place` and `scale_in_place`. They retain their panic and
 result guarantees.
 
+Six [worker setup functions](crew/src/lib.rt) now prove termination.
+The crew constructs a helper and can open, close or take offers on its
+board. The [slice code](pieces/src/lib.rt) splits the input into jobs
+and constructs each job. Executing a job still depends on the callback
+and the scheduler. The guarantee excludes waiting for locks or workers.
+
 | Backend | Name | Kernels |
 | --- | --- | --- |
 | `Backend::Avx2` | `avx2` | Four and eight numbers at a time. `matmul`, `matmul_on` and `fold` use these |

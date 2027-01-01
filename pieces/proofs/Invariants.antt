@@ -22,6 +22,7 @@ split generics = record {
       → specs.Cuts now.size 0 (each (λ job. (job.first.index, job.first.whole.1)) now.jobs ++ tail)
           now.args.items.old now.args.items.new;
   };
+  loop-rest-measure = λ now. length now.rest;
 }
 
 abbrev pub finish :

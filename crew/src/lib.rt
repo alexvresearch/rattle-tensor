@@ -94,6 +94,7 @@ struct Helper {
 }
 
 impl Helper {
+    #[total]
     fn new(work: Deferred) -> Self
         requires { work ≡ false }
         ensures { result.work ≡ work }
@@ -151,6 +152,7 @@ static NEWS: AtomicUsize = AtomicUsize::new(0);
 
 impl Board {
     /// Puts the helpers on offer. The answer names them for `close`.
+    #[total]
     fn open(&mut self, helpers: Vec<Helper>) -> u64
         ensures id { result ≡ self.old.next_id }
         ensures next { self.new.next_id ≡ (self.old.next_id + 1) % 2 ^ 64 }
@@ -166,6 +168,7 @@ impl Board {
     }
 
     /// Takes back the helpers of one call that no thread has taken.
+    #[total]
     fn close(&mut self, id: u64) -> Vec<Helper>
         ensures split { specs.Closed id self.old.offers result self.new.offers }
         ensures rest { (self.new.next_id ≡ self.old.next_id) × (self.new.looking ≡ self.old.looking) × (self.new.threads ≡ self.old.threads) }
@@ -185,6 +188,7 @@ impl Board {
     }
 
     /// Takes the newest helper. A caller takes back its own, so none waits for long.
+    #[total]
     fn take(&mut self) -> Option<Helper>
         ensures none { result ≡ None → (self.old.offers ≡ []) × (self.new.offers ≡ []) }
         ensures some { (helper : _) → result ≡ Some helper → (offer : _) × (offer.helper ≡ helper) × (self.old.offers ≡ self.new.offers ++ offer ∷ []) }

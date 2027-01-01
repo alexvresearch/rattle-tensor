@@ -2,6 +2,9 @@
 
 ## Unreleased on main
 
+- Prove termination for worker offer management, slice partitioning and
+  job construction in [crew](crew/src/lib.rt) and [pieces](pieces/src/lib.rt).
+
 - Prove termination for [training and evaluation loops](API.md#training-loops-main)
   with terminating callbacks and for [round storage and message delivery](API.md#training-on-several-workers-main).
 - Prove termination for [program serialization](API.md#exported-networks-main),
