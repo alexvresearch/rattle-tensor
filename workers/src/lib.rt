@@ -1,7 +1,11 @@
 //! Matrix products and changes to each cell on several cores.
+//!
+//! Work on one part terminates. A function that can share work among threads
+//! states in `total_if` when it is sure to return.
 
 #![targets("x86_64-linux")]
 #![never_panics]
+#![total]
 
 use kernels::{Binary, Panel};
 
@@ -34,6 +38,10 @@ pub fn matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, cols: usiz
     requires right { length right.now ≡ inner * cols }
     requires fits { rows * cols < 2 ^ 64 }
     ensures { kernel_specs.Product rows inner cols left.now right.now result }
+    total_if {
+        (rows < 8) ⊎ (cols ≡ 0)
+          ⊎ (((threads < 2) ⊎ (rows * inner * cols < 2000000)) × (length left.now < 100000) × (rows * cols < 100000))
+    }
 {
     let steps = rows.saturating_mul(inner).saturating_mul(cols);
     // On one thread, only a table that doesn't fit in the cache is worth cutting up.
@@ -80,6 +88,7 @@ pub fn turned_matmul(left: &[f64], right: &[f64], rows: usize, inner: usize, col
     requires right { length right.now ≡ inner * cols }
     requires fits { rows * cols < 2 ^ 64 }
     ensures { kernel_specs.Product rows inner cols (specs.turned rows inner left.now) right.now result }
+    total_if { (rows ≡ 0) ⊎ (cols ≡ 0) }
 {
     let steps = rows.saturating_mul(inner).saturating_mul(cols);
     let mut out = vec![0.0; rows * cols];
@@ -137,6 +146,11 @@ pub fn change<F: Drop + Fn<0>(usize, &mut [f64]) + Sync>(a: &mut [f64], least: u
     requires accepts { (arguments : _) → F-Fn.pre f arguments }
     requires never_panics { (call : _) (it : _) (arguments : _) → F-Fn.call-allows call it arguments panic → ⊥ }
     ensures { specs.Changed (λ first before after. F-Fn.post f (first, record { old = before; new = after }) tt) a.old a.new }
+    total_if {
+        ((threads < 2) ⊎ (length a.old < least) ⊎ (length a.old ≡ 0))
+          × ((call : _) (new : _) → F-Fn.call-total_if call (record { now = f }) (0, record { old = a.old; new = new }))
+          × ((call : _) → F-Drop.drop-total_if call f)
+    }
 {
     if threads < 2 || a.len() < least || a.len() == 0 { f(0, a); return; }
     let threads = threads.min(256);
@@ -167,6 +181,7 @@ pub fn within(list: &[f64], first: usize, count: usize) -> &[f64]
 pub fn zip_in(op: Binary, a: &mut [f64], b: &[f64], threads: usize)
     requires paired { length a.old ≡ length b.now }
     ensures { kernel_specs.Each (kernel_specs.zipped op a.old b.now) (length a.old) a.new }
+    total_if { (threads < 2) ⊎ (length a.old < 300000) }
 {
     change(
         a,
@@ -190,6 +205,7 @@ fn zip_part(op: Binary, b: &[f64], first: usize, part: &mut [f64])
 /// on up to `threads` threads.
 pub fn scale_in(op: Binary, a: &mut [f64], b: f64, threads: usize)
     ensures { kernel_specs.Each (kernel_specs.scaled op a.old b) (length a.old) a.new }
+    total_if { (threads < 2) ⊎ (length a.old < 300000) }
 {
     change(
         a,
@@ -208,6 +224,10 @@ pub fn stack(left: &[f64], right: &[f64], count: usize, rows: usize, inner: usiz
     requires right { length right.now ≡ count * (inner * cols) }
     requires fits { rows * cols < 2 ^ 64 }
     ensures { specs.Stacked count rows inner cols left.now right.now result }
+    total_if {
+        (count ≡ 0) ⊎ (rows < 8) ⊎ (cols ≡ 0)
+          ⊎ (((threads < 2) ⊎ (rows * inner * cols < 2000000)) × (rows * inner < 100000) × (rows * cols < 100000))
+    }
 {
     let mut out = Vec::with_capacity(count.saturating_mul(rows * cols));
     let mut s = 0usize;

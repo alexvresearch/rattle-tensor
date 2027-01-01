@@ -2,6 +2,10 @@
 
 ## Unreleased on main
 
+- Prove termination on [serial worker paths](API.md#backends-main) for
+  both precisions. The single-precision worker tests now exercise 32-bit
+  products against the 32-bit kernels.
+
 - Prove termination for worker offer management, slice partitioning and
   job construction in [crew](crew/src/lib.rt) and [pieces](pieces/src/lib.rt).
 

@@ -98,6 +98,25 @@ Those are `matmul`, `matmul_on`, `turned_matmul_on`, `matmul_each`,
 `combine_in_place` and `scale_in_place`. They retain their panic and
 result guarantees.
 
+The [64-bit workers](workers/src/lib.rt) and [32-bit workers](single_workers/src/lib.rt)
+prove termination on the following paths. These conditions apply to the
+worker functions themselves. The six tensor methods above still have their
+original contracts.
+
+| Worker call | Sufficient condition for termination |
+| --- | --- |
+| `within` and the three internal row and slice helpers | All valid inputs |
+| `matmul` | Fewer than 8 rows, zero output columns, or the small product case below |
+| `stack` | Zero matrices or the `matmul` condition for one product |
+| `turned_matmul` | Zero rows or zero output columns |
+| `zip_in`, `scale_in` | Fewer than 2 threads or fewer than 300,000 cells |
+| `change` | Fewer than 2 threads, fewer than `least` cells or empty input. The callback and its destructor must also terminate. |
+
+A small product has fewer than 100,000 cells in each of the left matrix
+and the output. It also needs either fewer than 2 threads or fewer than
+2,000,000 steps, computed as `rows * inner * cols`. For example, multiplying
+a 20 × 30 matrix by a 30 × 40 matrix meets all three size bounds.
+
 Six [worker setup functions](crew/src/lib.rt) now prove termination.
 The crew constructs a helper and can open, close or take offers on its
 board. The [slice code](pieces/src/lib.rt) splits the input into jobs
