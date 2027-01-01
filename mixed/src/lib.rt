@@ -1,8 +1,11 @@
 //! 16-bit arrays, whose products add up in 32 bits, and steps that skip a gradient
 //! too large for 16 bits.
+//!
+//! Termination of `Half::matmul` and `Scaler::step` depends on worker
+//! progress through `Single::matmul_on` and `Adam::step_in_place`.
 
 #![targets("x86_64-linux")]
-#![never_panics]
+#![total]
 
 use single_optimizers::Adam;
 use singles::Single;
@@ -75,6 +78,8 @@ impl Half {
 
     /// The product of two matrices on up to `threads` threads. The cells are 16-bit
     /// floats and each product and sum has 32 bits.
+    #[partial]
+    #[never_panics]
     pub fn matmul(&self, other: &Half, threads: usize) -> Result<Single, Error>
         ensures product { (it : _) → result ≡ Ok it → specs.Multiplied self.now other.now it.shape it.values }
         ensures told {
@@ -174,6 +179,8 @@ impl Scaler {
     /// enlarged loss. Returns whether it did. If a cell of the gradient is infinite
     /// or NaN, the weights and Adam's moments stay as they are and only the scale
     /// changes. After an error, nothing has changed.
+    #[partial]
+    #[never_panics]
     pub fn step(&mut self, adam: &mut Adam, weights: &mut Single, gradient: &Half, threads: usize) -> Result<bool, Error>
         ensures shape { weights.new.shape ≡ weights.old.shape }
         ensures moved {

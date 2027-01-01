@@ -829,6 +829,14 @@ this version and checks that it still loads and gives the same output.
 
 ## Optimizers
 
+Both [64-bit](optimizers/src/lib.rt) and [32-bit](single_optimizers/src/lib.rt)
+optimizers prove termination of individual cell updates. The methods that
+schedule those updates still depend on worker progress. That includes
+`descent` and both `step` methods even when they request one thread.
+The [mixed-precision](mixed/src/lib.rt) crate proves termination except
+for `Half::matmul` and `Scaler::step`, which also use workers. These
+exceptions retain their existing panic and result guarantees.
+
 Each takes an array and its gradient, and returns the changed array or writes over it.
 The raw optimizers check cell counts, including the length of any stored
 state. A mismatch gives `Error::Mismatch` and leaves the weights and

@@ -1,7 +1,11 @@
 //! Ways to change arrays along their gradients.
+//!
+//! The cell updates prove termination. The threaded helpers and their
+//! callers depend on worker progress, including `descent` and both
+//! `step` methods, which request one thread.
 
 #![targets("x86_64-linux")]
-#![never_panics]
+#![total]
 
 use saves::{put_float, put_floats, Reader};
 use std::num::MaybeNan;
@@ -54,6 +58,8 @@ fn descend_in(w: &mut [f64], g: &[f64], rate: f64)
 }
 
 /// The same on up to `threads` threads.
+#[partial]
+#[never_panics]
 fn descend_on(w: &mut [f64], g: &[f64], rate: f64, threads: usize)
     requires { (length g.now ≡ length w.old) }
     ensures {
@@ -101,6 +107,8 @@ fn blend_in(old: &mut [f64], g: &[f64], keep: f64, part: f64)
 }
 
 /// The same on up to `threads` threads.
+#[partial]
+#[never_panics]
 fn blend_on(old: &mut [f64], g: &[f64], keep: f64, part: f64, threads: usize)
     requires { (length g.now ≡ length old.old) }
     ensures {
@@ -148,6 +156,8 @@ fn blend_squares_in(old: &mut [f64], g: &[f64], keep: f64, part: f64)
 }
 
 /// The same on up to `threads` threads.
+#[partial]
+#[never_panics]
 fn blend_squares_on(old: &mut [f64], g: &[f64], keep: f64, part: f64, threads: usize)
     requires { (length g.now ≡ length old.old) }
     ensures {
@@ -195,6 +205,8 @@ fn adapt_in(w: &mut [f64], m: &[f64], s: &[f64], rate: f64, scale: f64, small: f
 }
 
 /// The same on up to `threads` threads.
+#[partial]
+#[never_panics]
 fn adapt_on(w: &mut [f64], m: &[f64], s: &[f64], rate: f64, scale: f64, small: f64, threads: usize)
     requires { (length m.now ≡ length w.old) × (length s.now ≡ length w.old) }
     ensures {
@@ -219,6 +231,8 @@ fn adapt_on(w: &mut [f64], m: &[f64], s: &[f64], rate: f64, scale: f64, small: f
 }
 
 /// Each cell less `rate` times its gradient.
+#[partial]
+#[never_panics]
 pub fn descent(weights: &Tensor, gradient: &Tensor, rate: f64) -> Result<Tensor, Error>
     ensures moved {
         (it : _) → result ≡ Ok it
@@ -235,6 +249,8 @@ pub fn descent(weights: &Tensor, gradient: &Tensor, rate: f64) -> Result<Tensor,
 }
 
 /// `descent`, written over the weights, on up to `threads` threads.
+#[partial]
+#[never_panics]
 pub fn descent_in_place(weights: &mut Tensor, gradient: &Tensor, rate: f64, threads: usize) -> Result<(), Error>
     ensures shape { weights.new.shape ≡ weights.old.shape }
     ensures moved {
@@ -268,6 +284,8 @@ impl Momentum {
     { Self { rate, keep, speed: vec![0.0; weights.data().len()] } }
 
     /// The array after one step.
+    #[partial]
+    #[never_panics]
     pub fn step(&mut self, weights: &Tensor, gradient: &Tensor) -> Result<Tensor, Error>
         ensures moved {
             (it : _) → result ≡ Ok it
@@ -288,6 +306,8 @@ impl Momentum {
     }
 
     /// `step`, written over the weights, on up to `threads` threads.
+    #[partial]
+    #[never_panics]
     pub fn step_in_place(&mut self, weights: &mut Tensor, gradient: &Tensor, threads: usize) -> Result<(), Error>
         ensures shape { weights.new.shape ≡ weights.old.shape }
         ensures moved {
@@ -339,6 +359,8 @@ impl Adam {
     }
 
     /// The array after one step.
+    #[partial]
+    #[never_panics]
     pub fn step(&mut self, weights: &Tensor, gradient: &Tensor) -> Result<Tensor, Error>
         ensures moved {
             (it : _) → result ≡ Ok it → (it.shape ≡ weights.now.shape)
@@ -355,6 +377,8 @@ impl Adam {
     }
 
     /// `step`, written over the weights, on up to `threads` threads.
+    #[partial]
+    #[never_panics]
     pub fn step_in_place(&mut self, weights: &mut Tensor, gradient: &Tensor, threads: usize) -> Result<(), Error>
         ensures shape { weights.new.shape ≡ weights.old.shape }
         ensures moved {
@@ -400,6 +424,8 @@ impl Adam {
     }
 
     /// Take in a gradient. Returns the rate and the scale for this step.
+    #[partial]
+    #[never_panics]
     fn learn(&mut self, gradient: &[f64], threads: usize) -> (f64, f64)
         requires { (length gradient.now ≡ length self.old.means) × (length gradient.now ≡ length self.old.squares) }
         ensures { specs.Learned gradient.now self.old self.new result.0 result.1 }
