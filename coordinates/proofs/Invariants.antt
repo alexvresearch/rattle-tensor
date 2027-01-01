@@ -3,7 +3,7 @@ mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.coordinates.crate.given {𝓁} as goal
 use Rattle.coordinates.specs as specs
 use Rattle.kernels.specs as kernels
-from Prim.Native.Nat use ◌≤◌, ◌*◌
+from Prim.Native.Nat use ◌-◌, ◌≤◌, ◌*◌
 from native.List use length
 from std.Path use ◌≡◌
 
@@ -13,6 +13,7 @@ valid = record {
     inside : now.k ≤ length now.entries.now;
     done : specs.Valid now.rows now.cols now.entries.now now.k;
   };
+  loop-k-measure = λ now. length now.entries - now.k;
 }
 
 abbrev pub place : goal.place-given {0}
@@ -22,6 +23,7 @@ place = record {
     long : length now.out.old ≡ now.rows * now.width;
     done : specs.Placed now.e now.w.now now.width now.args.out.old now.j now.out.old;
   };
+  loop-j-measure = λ now. now.width - now.j;
 }
 
 abbrev pub apply : goal.apply-given {0}
@@ -31,6 +33,7 @@ apply = record {
     long : length now.out.old ≡ now.rows * now.width;
     done : specs.Applied now.entries.now now.w.now now.width now.args.out.old now.k now.out.old;
   };
+  loop-k-measure = λ now. length now.entries - now.k;
 }
 
 abbrev pub dot : goal.dot-given {0}
@@ -39,6 +42,7 @@ dot = record {
     inside : now.j ≤ now.width;
     done : now.sum ≡ specs.dot now.e now.w.now now.g.now now.width now.j;
   };
+  loop-j-measure = λ now. now.width - now.j;
 }
 
 abbrev pub back : goal.back-given {0}
@@ -47,4 +51,5 @@ back = record {
     inside : now.k ≤ length now.entries.now;
     done : kernels.Each (specs.derivative now.entries.now now.w.now now.g.now now.width) now.k now.out;
   };
+  loop-k-measure = λ now. length now.entries - now.k;
 }

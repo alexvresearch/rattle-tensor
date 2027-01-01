@@ -169,6 +169,14 @@ says where the exact rules are.
 Dividing by zero gives an infinity or
 a NaN, as for any 64-bit float.
 
+## Termination of storage and indexing operations (main)
+
+Every call covered by the [ragged batch](ragged/proofs/Invariants.antt),
+[coordinate](coordinates/proofs/Invariants.antt) and [byte storage](saves/proofs/Invariants.antt)
+contracts is proved to finish. This includes validation of invalid offsets,
+coordinates and truncated buffers. The storage guarantee covers processing
+bytes in memory. File reads and writes have their own progress requirements.
+
 ## Ragged batches (main)
 
 A [batch of sales](examples/ragged.rt) has one variable length per

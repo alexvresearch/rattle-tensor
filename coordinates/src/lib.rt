@@ -2,7 +2,7 @@
 //! duplicates and explicit zeros. Missing coordinates do no arithmetic.
 
 #![targets("x86_64-linux")]
-#![never_panics]
+#![total]
 
 use std::num::MaybeNan;
 use tensors::{Error, Tensor};

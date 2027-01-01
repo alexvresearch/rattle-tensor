@@ -1,7 +1,7 @@
 //! Compact rows of f64 with a single variable-length axis.
 
 #![targets("x86_64-linux")]
-#![never_panics]
+#![total]
 
 use std::num::MaybeNan;
 

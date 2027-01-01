@@ -6,7 +6,9 @@ proofs.
 The [32-bit](API.md#32-bit-floats-main) and [64-bit](API.md#backends-main)
 tensor crates prove termination for operations that run without the worker
 pool. Six methods in each crate need a termination guarantee from the
-worker layer.
+worker layer. The [ragged](ragged/src/lib.rt), [coordinate](coordinates/src/lib.rt)
+and [tensor storage](saves/src/lib.rt) crates now prove termination for
+all their operations, including inputs that return a validation error.
 
 [Singular vector gradients](API.md#gradients-through-left-singular-vectors) now work for square, tall and wide matrices on main. [`Tape::svd`](examples/svd_loss.rt) combines both vector gradients with the singular values. Eigenvector gradients for distinct eigenvalues are available [standalone](API.md#gradients-through-eigenvectors) and [on the tape](API.md#tape).
 

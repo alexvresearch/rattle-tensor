@@ -2,6 +2,9 @@
 
 ## Unreleased on main
 
+- Prove termination for [saving and loading tensors](saves/src/lib.rt),
+  [sparse coordinates](API.md#sparse-coordinates-main) and
+  [ragged batches](API.md#ragged-batches-main).
 - Prove termination for [32-bit tensor operations](API.md#32-bit-floats-main)
   that run independently of the worker pool, including conversions to and
   from 64-bit tensors.

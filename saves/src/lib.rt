@@ -1,7 +1,7 @@
 //! Arrays as bytes. Every number takes eight bytes, lowest byte first.
 
 #![targets("x86_64-linux")]
-#![never_panics]
+#![total]
 
 use tensors::Tensor;
 

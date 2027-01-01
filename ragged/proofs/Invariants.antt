@@ -3,7 +3,7 @@ mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.ragged.crate.given {𝓁} as goal
 use Rattle.ragged.specs as specs
 use Rattle.kernels.specs as kernels
-from Prim.Native.Nat use ℕ, ◌≤◌, ◌<◌
+from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌, ◌<◌
 from native.List use length, get_elem?, replicate
 from std.List use ◌++◌
 from std.Path use ◌≡◌
@@ -14,6 +14,7 @@ valid = record {
     inside : now.i ≤ now.rows;
     ordered : specs.Ordered now.o.now now.n now.i;
   };
+  loop-i-measure = λ now. now.rows - now.i;
 }
 
 abbrev pub total : goal.total-given {0}
@@ -22,6 +23,7 @@ total = record {
     inside : now.k ≤ length now.v.now;
     sum : kernels.number now.sum ≡ specs.total now.v.now now.k;
   };
+  loop-k-measure = λ now. length now.v - now.k;
 }
 
 abbrev pub repeat : goal.repeat-given {0}
@@ -30,6 +32,7 @@ repeat = record {
     inside : now.k ≤ now.count;
     filled : now.out.old ≡ now.args.out.old ++ replicate now.k now.x;
   };
+  loop-k-measure = λ now. now.count - now.k;
 }
 
 abbrev pub mark : goal.mark-given {0}
@@ -38,6 +41,7 @@ mark = record {
     inside : now.k ≤ now.count;
     filled : now.out.old ≡ now.args.out.old ++ replicate now.k now.x;
   };
+  loop-k-measure = λ now. now.count - now.k;
 }
 
 abbrev pub same : goal.same-given {0}
@@ -46,6 +50,7 @@ same = record {
     inside : now.k ≤ length now.a.now;
     equal : (i : ℕ) → i < now.k → get_elem? now.b.now i ≡ get_elem? now.a.now i;
   };
+  loop-k-measure = λ now. length now.a - now.k;
 }
 
 abbrev pub impl-RaggedBatch-layout : goal.impl-RaggedBatch-layout-given {0}
@@ -54,6 +59,7 @@ impl-RaggedBatch-layout = record {
     inside : now.i ≤ now.rows;
     fits : specs.Fits now.self.now.offsets now.width now.i;
   };
+  loop-i-measure = λ now. now.rows - now.i;
 }
 
 abbrev pub impl-RaggedBatch-segment_sums : goal.impl-RaggedBatch-segment_sums-given {0}
@@ -62,6 +68,7 @@ impl-RaggedBatch-segment_sums = record {
     inside : now.i ≤ now.rows;
     each : kernels.Each (specs.sum now.self.now.offsets now.self.now.values) now.i now.out;
   };
+  loop-i-measure = λ now. now.rows - now.i;
 }
 
 abbrev pub impl-RaggedBatch-sum_backward : goal.impl-RaggedBatch-sum_backward-given {0}
@@ -70,6 +77,7 @@ impl-RaggedBatch-sum_backward = record {
     inside : now.i ≤ now.rows;
     cells : now.out ≡ specs.broadcast now.self.now.offsets now.grad.now now.i;
   };
+  loop-i-measure = λ now. now.rows - now.i;
 }
 
 abbrev pub impl-RaggedBatch-mask : goal.impl-RaggedBatch-mask-given {0}
@@ -78,6 +86,7 @@ impl-RaggedBatch-mask = record {
     inside : now.i ≤ now.rows;
     cells : now.out ≡ specs.bits now.self.now.offsets now.width now.i;
   };
+  loop-i-measure = λ now. now.rows - now.i;
 }
 
 abbrev pub impl-RaggedBatch-pad : goal.impl-RaggedBatch-pad-given {0}
@@ -86,6 +95,7 @@ impl-RaggedBatch-pad = record {
     inside : now.i ≤ now.rows;
     cells : now.out ≡ specs.padded now.self.now.offsets now.self.now.values now.width now.fill now.i;
   };
+  loop-i-measure = λ now. now.rows - now.i;
 }
 
 abbrev pub impl-RaggedBatch-pad_backward : goal.impl-RaggedBatch-pad_backward-given {0}
@@ -94,4 +104,5 @@ impl-RaggedBatch-pad_backward = record {
     inside : now.i ≤ now.rows;
     cells : now.out ≡ specs.gathered now.self.now.offsets now.grad.now now.width now.i;
   };
+  loop-i-measure = λ now. now.rows - now.i;
 }
