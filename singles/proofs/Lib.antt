@@ -6,6 +6,7 @@ use Rattle.shapes.specs as shape_specs
 use Rattle.single_stretching.specs as stretch_specs
 use Rattle.single_workers.specs as worker_specs
 use Rattle.singles.specs as specs
+use Rattle.tensors.specs as tensor_specs
 from Rattle.kernels.types use Binary, fold-Fold as Fold, Sum
 from Rattle.single_stretching.specs.Covering use covers-left, covers-right, source-whole
 from Rattle.shapes.specs.Places use
@@ -960,6 +961,30 @@ matrix-end shape slice front last rank x y rank-is enough same front-is last-is 
 two-more : (list : List ℕ) (x y : ℕ) → list ++ x ∷ [] ++ y ∷ [] ≡ list ++ x ∷ y ∷ []
 two-more [] x y = refl
 two-more (a ∷ list) x y = ap (λ it. a ∷ it) (two-more list x y)
+
+pub impl-Single-matmul_each-stack-values-ends : goal.impl-Single-matmul_each-stack-values-ends-goal
+impl-Single-matmul_each-stack-values-ends known direct =
+    let rank = known.len-rank.ensures.value in
+    let front = known.split_at-front.ensures.front ∙ ap₂ (λ n a. take (n - 2) a) rank known.deref.ensures.value in
+    let last = known.split_at-front.ensures.rest ∙ ap₂ (λ n a. drop (n - 2) a) rank known.deref.ensures.value in
+    let end = known.split_at-others.ensures.rest ∙ ap₂ (λ n b. drop (n - 2) b) rank known.deref-2.ensures.value in
+    let count = known.count-count.ensures.value known.in-Some.field-0 known.in-Some.is ∙ ap shape_specs.cells front in
+    let a = known.split_at-front.result.1.now in
+    let b = known.split_at-others.result.1.now in
+    let rows = nat-read a 0 known.element-last.value known.element-last.is in
+    let inner = nat-read a 1 known.element-last-2.value known.element-last-2.is in
+    let cols = nat-read b 1 known.element-end.value known.element-end.is in
+    let threads = known.args.threads in
+    elim direct [
+      | inl empty ↦ inl (count ∙ empty)
+      | inr small ↦
+        let pair : tensor_specs.DirectMatrix threads a b =
+          subst (tensor_specs.DirectMatrix threads a) (sym end)
+            (subst (λ x. tensor_specs.DirectMatrix threads x (drop (length known.args.self.now.shape - 2) known.args.other.now.shape)) (sym last) small) in
+        inr (subst (tensor_specs.DirectProduct threads known.element-last.value known.element-last-2.value) cols
+          (subst (λ i. tensor_specs.DirectProduct threads known.element-last.value i (get_or b 1 0)) inner
+            (subst (λ r. tensor_specs.DirectProduct threads r (get_or a 1 0) (get_or b 1 0)) rows pair)))
+      ]
 
 pub impl-Single-matmul_each-stack-values-requires-clause-left : goal.impl-Single-matmul_each-stack-values-requires-clause-left-goal
 impl-Single-matmul_each-stack-values-requires-clause-left known =

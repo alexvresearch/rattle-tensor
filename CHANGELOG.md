@@ -2,6 +2,10 @@
 
 ## Unreleased on main
 
+- Extend [termination guarantees](API.md#backends-main) to the six public
+  tensor methods that use workers in each precision. The conditions cover
+  direct matrix products, empty outputs and serial in-place updates.
+
 - Prove termination on [serial worker paths](API.md#backends-main) for
   both precisions. The single-precision worker tests now exercise 32-bit
   products against the 32-bit kernels.

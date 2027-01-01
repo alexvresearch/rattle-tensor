@@ -18,10 +18,9 @@ It has the methods of `Tensor` from `reshape` to `sum`, with the same errors and
 `matmul_with` and `fold_with`. Each step rounds to 32 bits. `Exp`, `Ln` and `Tanh` give the 32-bit float
 nearest to a number within a part in 2⁵² of the real value, as [the contract](single_kernels/specs/Lib.antt) says.
 
-The [32-bit tensor crate](singles/src/lib.rt) proves termination for all
-operations except `matmul`, `matmul_on`, `turned_matmul_on`, `matmul_each`,
-`combine_in_place` and `scale_in_place`. These six retain their panic and
-result guarantees. Even `matmul` calls the worker layer with one thread.
+The [32-bit tensor crate](singles/src/lib.rt) has the same
+[termination conditions](#backends-main) as the 64-bit crate for the six
+methods that use workers. All other methods prove termination unconditionally.
 
 If the type of your data is known only when the program runs, wrap it in `Array::Single` or
 `Array::Double`. Two types never mix by themselves:
@@ -91,31 +90,30 @@ Times in microseconds, [measured](benches/mixed.rt) on one thread of an Apple M-
 
 `Backend` picks the kernels for one call of `matmul_with` or `fold_with`.
 
-For a matrix product with a proof of termination, use `matmul_with`.
-The [64-bit tensor crate](tensors/src/lib.rt) also proves termination
-for its other operations except the six that rely on worker progress.
-Those are `matmul`, `matmul_on`, `turned_matmul_on`, `matmul_each`,
-`combine_in_place` and `scale_in_place`. They retain their panic and
-result guarantees.
+The [64-bit](tensors/src/lib.rt) and [32-bit](singles/src/lib.rt) tensor
+methods below prove termination under the same conditions as their
+[64-bit](workers/src/lib.rt) and [32-bit](single_workers/src/lib.rt) workers.
+Their panic and result guarantees hold for every input. All other tensor
+methods, including `Tensor::matmul_with`, prove termination unconditionally.
 
-The [64-bit workers](workers/src/lib.rt) and [32-bit workers](single_workers/src/lib.rt)
-prove termination on the following paths. These conditions apply to the
-worker functions themselves. The six tensor methods above still have their
-original contracts.
-
-| Worker call | Sufficient condition for termination |
-| --- | --- |
-| `within` and the three internal row and slice helpers | All valid inputs |
-| `matmul` | Fewer than 8 rows, zero output columns, or the small product case below |
-| `stack` | Zero matrices or the `matmul` condition for one product |
-| `turned_matmul` | Zero rows or zero output columns |
-| `zip_in`, `scale_in` | Fewer than 2 threads or fewer than 300,000 cells |
-| `change` | Fewer than 2 threads, fewer than `least` cells or empty input. The callback and its destructor must also terminate. |
+| Tensor or Single method | Worker call | Sufficient condition for termination |
+| --- | --- | --- |
+| `matmul`, `matmul_on` | `matmul` | Fewer than 8 rows, zero output columns, or a small product as defined below |
+| `matmul_each` | `stack` | Zero matrices or the `matmul_on` condition for one product |
+| `turned_matmul_on` | `turned_matmul` | Zero output rows or zero output columns |
+| `combine_in_place`, `scale_in_place` | `zip_in`, `scale_in` | Fewer than 2 threads or fewer than 300,000 cells |
 
 A small product has fewer than 100,000 cells in each of the left matrix
 and the output. It also needs either fewer than 2 threads or fewer than
 2,000,000 steps, computed as `rows * inner * cols`. For example, multiplying
 a 20 × 30 matrix by a 30 × 40 matrix meets all three size bounds.
+`matmul` uses one thread, so only the two cell bounds apply to its small
+product case. Larger products can still use jobs even on one thread.
+
+Within the workers, `within` and the three row and slice helpers terminate
+for all valid inputs. `change` terminates for fewer than 2 threads, fewer
+than `least` cells or empty input, provided the callback and its destructor
+also terminate.
 
 Six [worker setup functions](crew/src/lib.rt) now prove termination.
 The crew constructs a helper and can open, close or take offers on its

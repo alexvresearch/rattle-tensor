@@ -1,8 +1,6 @@
 //! Arrays of 32-bit floats with any number of axes, stored in row-major order.
-//!
-//! Six methods depend on progress in `single_workers`, including
-//! `matmul` through `matmul_on`. They retain their panic and result
-//! guarantees. All other operations also prove termination.
+//! The six methods that use workers state in `total_if` when they are
+//! sure to return. Their panic and result guarantees apply to all inputs.
 
 #![targets("x86_64-linux")]
 #![total]
@@ -19,13 +17,15 @@ ghost { use Rattle.single_kernels.specs as kernel_specs };
 ghost { use Rattle.kernels.types as kernel_types };
 ghost { use Rattle.singles.specs as specs };
 ghost { use Rattle.singles.types as types };
+ghost { use Rattle.tensors.specs as tensor_specs };
 ghost { use Rattle.tensors.types as tensor_types };
 ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌ };
 ghost { from RattleIeee.Convert use of_int };
 ghost { from RattleIeee.Float use Float, binary32 };
 ghost { from RattleIntegers.Integer use pos };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some };
-ghost { from native.List use get_elem?, length, set };
+ghost { from native.List use get_elem?, get_or, length, set };
+ghost { from std.Logic use ◌⊎◌ };
 ghost { from std.Bool use false, true };
 ghost { from std.List use List, [], ◌∷◌ };
 ghost { from std.Path use ◌≡◌ };
@@ -254,7 +254,6 @@ impl Single {
     }
 
     /// The product of two matrices.
-    #[partial]
     #[never_panics]
     pub fn matmul(&self, other: &Single) -> Result<Self, Error>
         ensures product {
@@ -264,10 +263,10 @@ impl Single {
                 × kernel_specs.Product rows inner cols self.now.values other.now.values it.values
         }
         ensures told { specs.Told (specs.Unmultiplied self.now.shape other.now.shape) result }
+        total_if { tensor_specs.DirectMatrix 1 self.now.shape other.now.shape }
     { self.matmul_on(other, 1) }
 
     /// The same product on up to `threads` threads.
-    #[partial]
     #[never_panics]
     pub fn matmul_on(&self, other: &Single, threads: usize) -> Result<Self, Error>
         ensures product {
@@ -277,6 +276,7 @@ impl Single {
                 × kernel_specs.Product rows inner cols self.now.values other.now.values it.values
         }
         ensures told { specs.Told (specs.Unmultiplied self.now.shape other.now.shape) result }
+        total_if { tensor_specs.DirectMatrix threads self.now.shape other.now.shape }
     {
         if self.shape.len() != 2 || other.shape.len() != 2 { return Err(Error::Mismatch); }
         let rows = self.shape[0];
@@ -294,7 +294,6 @@ impl Single {
     /// The matrix product of this matrix, with its axes exchanged, and `other`. It
     /// gives the same as `swap_axes(0, 1)` and then `matmul_on`, without a copy of
     /// the matrix.
-    #[partial]
     #[never_panics]
     pub fn turned_matmul_on(&self, other: &Single, threads: usize) -> Result<Self, Error>
         ensures product {
@@ -307,6 +306,7 @@ impl Single {
         ensures told {
             specs.Told (specs.After (specs.Unswapped 0 1 self.now.shape) (specs.Unmultiplied (shape_specs.swap self.now.shape 0 1) other.now.shape)) result
         }
+        total_if { (get_or self.now.shape 1 0 ≡ 0) ⊎ (get_or other.now.shape 1 0 ≡ 0) }
     {
         if self.shape.len() < 2 { return Err(Error::Mismatch); }
         if shapes::strides(&self.shape).is_none() { return Err(Error::Shape); }
@@ -325,7 +325,6 @@ impl Single {
 
     /// The product of each two matrices at the same place. The last two axes are
     /// the matrices, and the axes before them must be the same in both arrays.
-    #[partial]
     #[never_panics]
     pub fn matmul_each(&self, other: &Single, threads: usize) -> Result<Self, Error>
         ensures products {
@@ -333,6 +332,7 @@ impl Single {
               → specs.Products self.now.shape self.now.values other.now.shape other.now.values it.shape it.values
         }
         ensures told { specs.Told (specs.UnmultipliedEach self.now.shape other.now.shape) result }
+        total_if { tensor_specs.DirectStack threads self.now.shape other.now.shape }
     {
         let rank = self.shape.len();
         if rank < 2 || other.shape.len() != rank { return Err(Error::Mismatch); }
@@ -549,7 +549,6 @@ impl Single {
 
     /// `combine`, written over this array, on up to `threads` threads. It needs no
     /// new memory. Both arrays must have the same shape, or this one stays as it was.
-    #[partial]
     #[never_panics]
     pub fn combine_in_place(&mut self, op: Binary, other: &Single, threads: usize) -> Result<(), Error>
         ensures shape { self.new.shape ≡ self.old.shape }
@@ -560,6 +559,7 @@ impl Single {
         }
         ensures kept { (error : _) → result ≡ Err error → self.new.values ≡ self.old.values }
         ensures told { specs.Told (specs.Unless (other.now.shape ≡ self.old.shape) tensor_types.Mismatch specs.Passes) result }
+        total_if { (threads < 2) ⊎ (length self.old.values < 300000) }
     {
         if !self.same_shape(other) { return Err(Error::Mismatch); }
         // The same shape has as many cells.
@@ -569,11 +569,11 @@ impl Single {
     }
 
     /// `scale`, written over this array, on up to `threads` threads.
-    #[partial]
     #[never_panics]
     pub fn scale_in_place(&mut self, op: Binary, by: f32, threads: usize)
         ensures shape { self.new.shape ≡ self.old.shape }
         ensures cells { kernel_specs.Each (kernel_specs.scaled op self.old.values by) (length self.old.values) self.new.values }
+        total_if { (threads < 2) ⊎ (length self.old.values < 300000) }
     {
         single_workers::scale_in(op, &mut self.values, by, threads);
     }
