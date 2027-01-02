@@ -19,8 +19,10 @@ Proving that scheduled jobs finish still requires progress guarantees for
 callbacks and synchronization.
 The [gradient helpers](API.md#gradient-termination) cover serial transforms.
 [Recording inputs and shape changes](API.md#tape) and converting array
-precision also have termination proofs. The full backward pass still depends on worker and
-solver progress.
+precision also have termination proofs. All [equation solvers](API.md#solving-equations)
+and the derivative routines in that crate now prove termination. The
+full backward pass still depends on workers and on the termination
+contracts of the gradient helpers.
 
 [Program serialization](API.md#exported-networks-main) and
 [parameter lookup](API.md#layers-and-losses) have termination proofs.

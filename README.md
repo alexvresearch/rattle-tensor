@@ -182,8 +182,9 @@ an apple costs 1.00, bread costs 2.00
 y = 1.96x + 1.06
 ```
 
-The runner fetches [Rattle Linear Algebra 0.2.1](https://github.com/alexvresearch/rattle-linear-algebra/releases/tag/v0.2.1)
-at a fixed commit. A tape can record `solve`, `inverse` and `determinant`.
+On main, the runner fetches Rattle Linear Algebra at development commit
+[`eb08d56`](https://github.com/alexvresearch/rattle-linear-algebra/commit/eb08d564bb985d5bd4e84614e75591936527bed7).
+A tape can record `solve`, `inverse` and `determinant`.
 
 A parallelogram whose adjacent sides lie on the same line has zero area.
 Moving one side can still change its signed area. On main, run

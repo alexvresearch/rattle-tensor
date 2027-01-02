@@ -12,6 +12,7 @@ finite = record {
     inside : now.k ≤ length now.values.now;
     done : specs.Finite now.values.now now.k;
   };
+  loop-k-measure = λ now. length now.values - now.k;
 }
 
 abbrev pub crossings : goal.crossings-given {0}
@@ -20,6 +21,7 @@ crossings = record {
     inside : now.j ≤ now.end;
     done : now.negative ≡ specs.crossings now.order.now now.row now.start now.j;
   };
+  loop-j-measure = λ now. now.end - now.j;
 }
 
 abbrev pub signed : goal.signed-given {0}
@@ -29,6 +31,7 @@ signed = record {
     sign : now.negative ≡ specs.negative now.size now.cells.now now.order.now now.i;
     total : now.sum ≡ specs.logs now.size now.cells.now now.i;
   };
+  loop-i-measure = λ now. now.size - now.i;
 }
 
 abbrev pub minor : goal.minor-given {0}
@@ -37,6 +40,7 @@ minor = record {
     inside : now.k ≤ (now.size - 1) * (now.size - 1);
     done : specs.Entries (specs.Retained now.size now.values.now now.row now.col) now.k now.cells;
   };
+  loop-k-measure = λ now. now.count - now.k;
 }
 
 abbrev pub determinant_gradient : goal.determinant_gradient-given {0}
@@ -45,6 +49,7 @@ determinant_gradient = record {
     inside : now.k ≤ length now.a.now.values;
     done : specs.Entries (specs.Cofactor (get_or now.a.now.shape 0 0) now.a.now.values) now.k now.out;
   };
+  loop-k-measure = λ now. length now.values - now.k;
 }
 
 abbrev pub rotations : goal.rotations-given {0}
@@ -53,6 +58,7 @@ rotations = record {
     inside : now.k ≤ length now.cells.now;
     done : specs.Entries (specs.Rotation now.values.now now.cells.now) now.k now.out;
   };
+  loop-k-measure = λ now. length now.cells - now.k;
 }
 
 abbrev pub tilts : goal.tilts-given {0}
@@ -61,6 +67,7 @@ tilts = record {
     inside : now.k ≤ length now.cells.now;
     done : specs.Entries (specs.Tilt now.values.now now.cells.now) now.k now.out;
   };
+  loop-k-measure = λ now. length now.cells - now.k;
 }
 
 abbrev pub extend_columns : goal.extend_columns-given {0}
@@ -69,4 +76,5 @@ extend_columns = record {
     inside : now.k ≤ length now.cells.now;
     done : specs.Entries (specs.Extended now.values.now now.cells.now now.g.now now.back.now) now.k now.out;
   };
+  loop-k-measure = λ now. length now.cells - now.k;
 }

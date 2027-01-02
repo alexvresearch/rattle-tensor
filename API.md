@@ -321,6 +321,11 @@ This call runs outside the tape.
 
 ## Solving equations
 
+On main, all 14 public functions in [solving](solving/src/lib.rt) prove
+termination, including the determinant, eigenvector and singular vector
+derivatives. An iteration can finish by reporting an error. The proof
+does not establish numerical accuracy or convergence.
+
 These take arrays with two axes. `b` can also be a vector, an array with one axis.
 
 | Call | Result |
@@ -466,8 +471,8 @@ Records operations on arrays. Each array has a place, counted from zero, and
 operations take and return places.
 
 The [tape](tapes/src/lib.rt) proves termination for recording inputs,
-elementwise operations and shape changes. The backward pass can reach
-matrix products and solvers, so it has no general termination guarantee.
+elementwise operations and shape changes. The backward pass can reach worker-backed
+matrix products, so it has no general termination guarantee.
 The [runtime array](arrays/src/lib.rt) operations prove termination for
 both precisions except for `Array::matmul`, which needs worker progress.
 

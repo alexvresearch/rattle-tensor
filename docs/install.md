@@ -69,7 +69,7 @@ These commands run assertions using the ordinary example compiler.
 
 To check the orders proof separately, use the Rattle checkout described
 above and a clean Linear Algebra checkout at
-[`0667bb8`](https://github.com/alexvresearch/rattle-linear-algebra/commit/0667bb891d44a280c71ae41c54eb0dd2bc57a916).
+[`eb08d56`](https://github.com/alexvresearch/rattle-linear-algebra/commit/eb08d564bb985d5bd4e84614e75591936527bed7).
 Set `RATTLE_SOURCE` to the absolute path of the upstream `rattle` directory
 and `LINEAR_ALGEBRA_SOURCE` to the absolute path of Linear Algebra.
 

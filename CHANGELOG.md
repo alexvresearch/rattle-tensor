@@ -2,6 +2,11 @@
 
 ## Unreleased on main
 
+- Prove termination for the [solver-backed tensor operations](solving/src/lib.rt),
+  including `inverse` and both singular vector gradients. Development builds
+  now use Linear Algebra commit
+  [`eb08d56`](https://github.com/alexvresearch/rattle-linear-algebra/commit/eb08d564bb985d5bd4e84614e75591936527bed7).
+
 - Extend [termination guarantees](API.md#backends-main) to the six public
   tensor methods that use workers in each precision. The conditions cover
   direct matrix products, empty outputs and serial in-place updates.
