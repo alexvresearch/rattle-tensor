@@ -23,6 +23,8 @@ operation is proved as it is added.
 [Compile a downstream library](docs/install.md#compile-a-separate-project-from-main)
 or check [which errors leave state unchanged](docs/errors.md).
 
+[Version 0.7.0](CHANGELOG.md) includes the features marked as available on main.
+
 ## What works today
 
 | Task | Call |
@@ -96,7 +98,7 @@ You can also [use a compiler that you built](docs/install.md#use-a-compiler-that
 from Anthropic's source, without Docker.
 
 ```sh
-git clone https://github.com/alexvresearch/rattle-tensor.git
+git clone --branch v0.7.0 https://github.com/alexvresearch/rattle-tensor.git
 cd rattle-tensor
 ./run
 ```
@@ -183,7 +185,7 @@ y = 1.96x + 1.06
 ```
 
 On main, the runner fetches Rattle Linear Algebra at development commit
-[`eb08d56`](https://github.com/alexvresearch/rattle-linear-algebra/commit/eb08d564bb985d5bd4e84614e75591936527bed7).
+[`d467fbb`](https://github.com/alexvresearch/rattle-linear-algebra/commit/d467fbb43415aa5d49e37642741016e75b3da45e).
 A tape can record `solve`, `inverse` and `determinant`.
 
 A parallelogram whose adjacent sides lie on the same line has zero area.

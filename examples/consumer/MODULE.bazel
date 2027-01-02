@@ -1,5 +1,5 @@
 module(name = "tensor_example")
 
 bazel_dep(name = "rattle")
-bazel_dep(name = "rattle_tensor", version = "0.6.0")
+bazel_dep(name = "rattle_tensor", version = "0.7.0")
 local_path_override(module_name = "rattle_tensor", path = "tensor_root")

@@ -6,7 +6,7 @@ Use Git, tar and Docker with Linux x86-64 and AVX2 support. On Apple silicon
 the Linux container runs under translation.
 
 ```sh
-git clone https://github.com/alexvresearch/rattle-tensor.git
+git clone --branch v0.7.0 https://github.com/alexvresearch/rattle-tensor.git
 cd rattle-tensor
 ./run examples/quickstart.rt
 ```
@@ -69,7 +69,7 @@ These commands run assertions using the ordinary example compiler.
 
 To check the orders proof separately, use the Rattle checkout described
 above and a clean Linear Algebra checkout at
-[`eb08d56`](https://github.com/alexvresearch/rattle-linear-algebra/commit/eb08d564bb985d5bd4e84614e75591936527bed7).
+[`d467fbb`](https://github.com/alexvresearch/rattle-linear-algebra/commit/d467fbb43415aa5d49e37642741016e75b3da45e).
 Set `RATTLE_SOURCE` to the absolute path of the upstream `rattle` directory
 and `LINEAR_ALGEBRA_SOURCE` to the absolute path of Linear Algebra.
 
@@ -100,15 +100,15 @@ Clone this repository and [Rattle Linear Algebra](https://github.com/alexvresear
 which it uses, beside your project.
 
 ```sh
-git clone --branch v0.6.0 https://github.com/alexvresearch/rattle-tensor.git
-git clone --branch v0.2.1 https://github.com/alexvresearch/rattle-linear-algebra.git
+git clone --branch v0.7.0 https://github.com/alexvresearch/rattle-tensor.git
+git clone --branch v0.3.0 https://github.com/alexvresearch/rattle-linear-algebra.git
 ```
 
 In your `MODULE.bazel`, declare both.
 
 ```starlark
 bazel_dep(name = "rattle")
-bazel_dep(name = "rattle_tensor", version = "0.6.0")
+bazel_dep(name = "rattle_tensor", version = "0.7.0")
 local_path_override(
     module_name = "rattle_tensor",
     path = "../rattle-tensor",
